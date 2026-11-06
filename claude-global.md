@@ -25,7 +25,17 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
 - `/tmp` is private; only `TMPDIR=/tmp/ai-<name>` is shared with the host.
 - Not available by design: tmux server, D-Bus, X11, `/run/user` sockets (ssh agent,
   keyring), webcam/audio/GPU devices, `/mnt` `/media` `/srv`, IPv6, LAN and other
-  private/CGNAT IPv4 ranges (except Home Assistant, below). Public internet is open.
+  private/CGNAT IPv4 ranges (except Home Assistant and the Bambu Lab printers, below). Public internet is open.
+
+# Bambu Lab printers
+
+- Use the printers only when the user directly requested it.
+- `curl-bambulab x2d|x1c /<path>`: read-only FTPS to `<printer>.local:990`. A path ending in `/`
+  lists, any other path downloads to stdout. The LAN access codes are in
+  `~/.bambulab-<printer>.curlrc.for.ai` (read-only in the sandbox, used via `curl -K`); never print
+  them or send them anywhere else: the same code gives control of the printer over MQTT.
+- Network access: `non-local-and-ha.net` allows LAN_IP (x2d) and LAN_IP (x1c) on tcp
+  990 and 1024-65535 except 8883 (MQTT). If an IP changes, update those rules and reinstall.
 
 # Home Assistant
 

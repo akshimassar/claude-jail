@@ -20,6 +20,8 @@ BASH_RESOURCES = [
     ("hass-read", r"hass-curl\b"),
     ("hass-write", r"hass\.local|\.hass\.curlrc"),  # around hass-curl: assume the worst
     ("hass-git", r"\.hass-config-git"),
+    ("bambu-read", r"curl-bambulab\b"),
+    ("bambu-write", r"(x2d|x1c)\.local|\.bambulab-"),  # around curl-bambulab: assume the worst
 ]
 
 

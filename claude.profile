@@ -13,6 +13,10 @@ whitelist ${HOME}/.cache/claude
 # Home Assistant: curl wrapper and its token (curl config with the Authorization header)
 whitelist-ro ${HOME}/local/bin/hass-curl
 whitelist-ro ${HOME}/.hass.curlrc.for.ai
+# Bambu Lab printers: curl wrapper and one curl config per printer (user bblp, LAN access code)
+whitelist-ro ${HOME}/local/bin/curl-bambulab
+whitelist-ro ${HOME}/.bambulab-x2d.curlrc.for.ai
+whitelist-ro ${HOME}/.bambulab-x1c.curlrc.for.ai
 # Home Assistant config sync (hass-sync, host-only): bare repo deployed to HA (read-only),
 # and Claude's clone that the host fetches from
 whitelist-ro ${HOME}/.hass-config-git

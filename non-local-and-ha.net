@@ -1,4 +1,4 @@
-# Non-local filter plus Home Assistant (hass.local). Used by claude.profile.
+# Non-local filter plus Home Assistant (hass.local) and Bambu Lab printers. Used by claude.profile.
 *filter
 :INPUT DROP [0:0]
 :FORWARD DROP [0:0]
@@ -16,6 +16,16 @@
 
 # Home Assistant (hass.local; keep it fixed with a DHCP reservation)
 -A OUTPUT -p tcp -d LAN_IP --dport 80 -j ACCEPT
+
+# Bambu Lab printers (x2d.local, x1c.local; keep them fixed with DHCP
+# reservations). FTPS control on 990; passive data ports are not fixed, so high ports stay open
+# except 8883, the MQTT port that controls the printer with the same access code.
+-A OUTPUT -p tcp -d LAN_IP --dport 8883 -j REJECT
+-A OUTPUT -p tcp -d LAN_IP --dport 8883 -j REJECT
+-A OUTPUT -p tcp -d LAN_IP --dport 990 -j ACCEPT
+-A OUTPUT -p tcp -d LAN_IP --dport 990 -j ACCEPT
+-A OUTPUT -p tcp -d LAN_IP --dport 1024:65535 -j ACCEPT
+-A OUTPUT -p tcp -d LAN_IP --dport 1024:65535 -j ACCEPT
 
 # Block local/reserved destinations outright
 -A OUTPUT -d 10.0.0.0/8      -j REJECT

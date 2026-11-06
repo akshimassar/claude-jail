@@ -1,0 +1,29 @@
+#!/bin/sh
+# curl-bambulab x2d|x1c /<path>
+# Read-only curl to a Bambu Lab printer's FTPS storage: a path ending in / lists, any other path
+# downloads to stdout. The host is fixed and the LAN access code comes from the curl config file,
+# so the code cannot be sent to any other host. No curl options are accepted, which refuses
+# uploads and raw FTP commands (-T, -Q, ...).
+set -eu
+
+die() { echo "curl-bambulab: $*" >&2; exit 2; }
+
+[ $# -eq 2 ] || die "usage: curl-bambulab x2d|x1c /<path>"
+printer="$1"
+path="$2"
+case "$printer" in
+  x2d|x1c) ;;
+  *) die "unknown printer: $printer" ;;
+esac
+case "$path" in
+  /*) ;;
+  *) die "path must start with /" ;;
+esac
+case "$path" in
+  *..*|*://*|*@*|*%*|*\?*|*\#*|*\;*|*[[:cntrl:]]*) die "unsafe path" ;;
+esac
+
+CFG="$HOME/.bambulab-$printer.curlrc.for.ai"
+# The printers use self-signed certificates, hence --insecure. Printer file names contain spaces.
+exec curl -sS --max-time 300 --insecure --globoff -K "$CFG" \
+  "ftps://$printer.local:990$(printf %s "$path" | sed 's/ /%20/g')"
