@@ -29,9 +29,11 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
 
 # Bambu Lab printers
 
-- Use the printers only when the user directly requested it.
-- `curl-bambulab x2d|x1c /<path>`: read-only FTPS to `<printer>.local:990`. A path ending in `/`
-  lists, any other path downloads to stdout. The LAN access codes are in
+- Use the printers only when the user directly requested it. Uploads, deletes and renames need
+  their own ask naming the file and the action.
+- `curl-bambulab x2d|x1c /<path> [-T file] [-Q ftp-command] [--ftp-create-dirs] [-l]`: FTPS to
+  `<printer>.local:990`. A path ending in `/` lists, any other path downloads to stdout, `-T`
+  uploads, `-Q` sends FTP commands (e.g. `-Q 'DELE /cache/a.3mf'`). The LAN access codes are in
   `~/.bambulab-<printer>.curlrc.for.ai` (read-only in the sandbox, used via `curl -K`); never print
   them or send them anywhere else: the same code gives control of the printer over MQTT.
 - Network access: `non-local-and-ha.net` allows LAN_IP (x2d) and LAN_IP (x1c) on tcp

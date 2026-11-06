@@ -1,16 +1,17 @@
 #!/bin/sh
-# curl-bambulab x2d|x1c /<path>
-# Read-only curl to a Bambu Lab printer's FTPS storage: a path ending in / lists, any other path
-# downloads to stdout. The host is fixed and the LAN access code comes from the curl config file,
-# so the code cannot be sent to any other host. No curl options are accepted, which refuses
-# uploads and raw FTP commands (-T, -Q, ...).
+# curl-bambulab x2d|x1c /<path> [-T file] [-Q ftp-command] [--ftp-create-dirs] [-l]
+# curl to a Bambu Lab printer's FTPS storage: a path ending in / lists, any other path downloads
+# to stdout, -T uploads and -Q sends FTP commands (DELE, RNFR, RNTO, MKD, RMD, ...). The host is
+# fixed and the LAN access code comes from the curl config file, so the code cannot be sent to any
+# other host.
 set -eu
 
 die() { echo "curl-bambulab: $*" >&2; exit 2; }
 
-[ $# -eq 2 ] || die "usage: curl-bambulab x2d|x1c /<path>"
+[ $# -ge 2 ] || die "usage: curl-bambulab x2d|x1c /<path> [-T file] [-Q ftp-command] [--ftp-create-dirs] [-l]"
 printer="$1"
 path="$2"
+shift 2
 case "$printer" in
   x2d|x1c) ;;
   *) die "unknown printer: $printer" ;;
@@ -23,7 +24,24 @@ case "$path" in
   *..*|*://*|*@*|*%*|*\?*|*\#*|*\;*|*[[:cntrl:]]*) die "unsafe path" ;;
 esac
 
+# Only these curl options are accepted; everything else (extra URLs, -K, --next, -o, ...) is refused.
+n=$#
+i=0
+while [ $i -lt $n ]; do
+  opt="$1"; shift; i=$((i+1))
+  case "$opt" in
+    --ftp-create-dirs|-l|--list-only) set -- "$@" "$opt" ;;
+    -T|--upload-file|-Q|--quote)
+      [ $i -lt $n ] || die "$opt needs a value"
+      val="$1"; shift; i=$((i+1))
+      case "$val" in *[[:cntrl:]]*) die "unsafe value" ;; esac
+      set -- "$@" "$opt" "$val"
+      ;;
+    *) die "option refused: $opt" ;;
+  esac
+done
+
 CFG="$HOME/.bambulab-$printer.curlrc.for.ai"
 # The printers use self-signed certificates, hence --insecure. Printer file names contain spaces.
-exec curl -sS --max-time 300 --insecure --globoff -K "$CFG" \
+exec curl -sS --max-time 300 --insecure --globoff -K "$CFG" "$@" \
   "ftps://$printer.local:990$(printf %s "$path" | sed 's/ /%20/g')"
