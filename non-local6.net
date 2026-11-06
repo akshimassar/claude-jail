@@ -1,0 +1,11 @@
+# IPv6: none needed; block everything except loopback (LAN devices are
+# reachable over link-local fe80:: otherwise). Used by claude.profile.
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+-A INPUT  -i lo -j ACCEPT
+-A OUTPUT -o lo -j ACCEPT
+# fail fast instead of timing out
+-A OUTPUT -j REJECT
+COMMIT

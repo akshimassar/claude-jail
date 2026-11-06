@@ -1,0 +1,73 @@
+#!/bin/bash
+# Install the Claude firejail launcher, profile, netfilter and global CLAUDE.md from this directory.
+# For each file: show a colored diff against the installed copy (a missing file counts
+# as empty), ask before replacing, and back up the existing file when it differs.
+#
+# Env: CLAUDE_BIN_DIR (default ~/local/bin), CLAUDE_FIREJAIL_DIR (default ~/.config/firejail)
+set -eu
+
+SRC="$(cd "$(dirname "$0")" && pwd -P)"
+BIN_DIR="${CLAUDE_BIN_DIR:-$HOME/local/bin}"
+FJ_DIR="${CLAUDE_FIREJAIL_DIR:-$HOME/.config/firejail}"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+
+# name  destination dir  mode  [installed name, default: name]
+FILES="
+claude                $BIN_DIR 755
+claude-bin            $BIN_DIR 755
+claude-freeze         $BIN_DIR 755
+hass-curl             $BIN_DIR 755
+hass-sync             $BIN_DIR 755
+claude.profile        $FJ_DIR  644
+non-local.net         $FJ_DIR  644
+non-local-and-ha.net  $FJ_DIR  644
+non-local6.net        $FJ_DIR  644
+claude-global.md      $HOME/.claude 644 CLAUDE.md
+"
+
+install_one() {
+  name="$1"; dir="$2"; mode="$3"; dest="${4:-$1}"
+  src="$SRC/$name"; dst="$dir/$dest"
+
+  [ -f "$src" ] || { echo "Missing $src" >&2; return 1; }
+
+  if [ -e "$dst" ]; then
+    cmp -s "$src" "$dst" && [ "$(stat -c %a "$dst")" = "$mode" ] && { echo "unchanged  $dst"; return 0; }
+    old="$dst"
+  else
+    old=/dev/null
+  fi
+
+  if ! cmp -s "$src" "$old"; then
+    echo
+    echo "=== $dst"
+    diff -u --color=always --label "$dst" --label "$src" "$old" "$src" || true
+    echo
+    printf 'Replace %s? [y/N] ' "$dst"
+    read -r answer || answer=n
+    case "$answer" in
+      y|Y) ;;
+      *) echo "skipped    $dst"; return 0 ;;
+    esac
+    if [ -e "$dst" ]; then
+      cp -p "$dst" "$dst.bak.$STAMP"
+      chmod a-x "$dst.bak.$STAMP"
+      echo "backup     $dst.bak.$STAMP"
+    fi
+  fi
+
+  mkdir -p "$dir"
+  install -m "$mode" "$src" "$dst"
+  echo "installed  $dst"
+}
+
+while read -r name dir mode dest <&3; do
+  [ -n "$name" ] || continue
+  install_one "$name" "$dir" "$mode" $dest
+done 3<<EOF
+$FILES
+EOF
+
+echo
+echo "Running AI-* sessions keep the old profile until restarted."
+

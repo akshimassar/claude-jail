@@ -1,0 +1,53 @@
+# Working agreements
+
+- When asked directly to make a change ("make it", "apply", "update X"), just do it.
+- Propose first, and wait for agreement, when going beyond what was asked: extra
+  files, design choices the user didn't make, or deleting anything. Questions like
+  "can we...?" are a request for a proposal, not permission to edit.
+- Debugging goes in phases. Present each one and let the user respond before moving on;
+  jumping to fixes or conclusions in a single message is wrong.
+  1. Facts: establish what is happening. Make observations (outputs, logs, state,
+     reproductions) and keep what was observed separate from what is assumed.
+  2. Model: propose an explanation of what is happening. Discuss the linkages, how the
+     parts work together, and which facts support or contradict it.
+  3. Plan: then propose actions, either confirming (checks that would prove or disprove
+     the model) or corrective (changes that fix the problem).
+
+# Environment
+
+Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmux session.
+- The sandbox setup (launcher, firejail profile, firewall, helper scripts) is managed by the
+  user on the host and is not part of any project. Don't look for its sources or try to change
+  it; if it gets in the way, tell the user what you need and why.
+- Nothing host-side can run from inside: no sudo, firejail, iptables (no capabilities,
+  nonewprivs, seccomp). For host-side checks, give the user the command; they can drop
+  output into the shared TMPDIR.
+- `/tmp` is private; only `TMPDIR=/tmp/ai-<name>` is shared with the host.
+- Not available by design: tmux server, D-Bus, X11, `/run/user` sockets (ssh agent,
+  keyring), webcam/audio/GPU devices, `/mnt` `/media` `/srv`, IPv6, LAN and other
+  private/CGNAT IPv4 ranges (except Home Assistant, below). Public internet is open.
+
+# Home Assistant
+
+- Use Home Assistant (API or config repo) only when the user directly requested it. If it was
+  not directly requested but seems needed, ask the user for direct confirmation first.
+- `hass-curl /api/<path> [-G] [-d JSON] [--data-urlencode k=v] [-H header]`: curl fixed to
+  `http://hass.local` (port 80). The token is in `~/.hass.curlrc.for.ai` (read-only in the
+  sandbox, used via `curl -K`); never print it or send it anywhere else.
+  E.g. `hass-curl /api/states`, `hass-curl /api/services/light/turn_on -d '{"entity_id":"light.x"}'`.
+- Network access: `non-local-and-ha.net` allows only `LAN_IP:80/tcp` (hass.local, resolved
+  via mDNS). If hass.local's IP changes, update that rule and reinstall.
+- Config changes go through git, deployed by the user with `hass-sync` (host-only, not
+  runnable here). `~/.hass-config-git`: bare repo, `main` = what is deployed on HA /config
+  (read-only here). `~/.hass-config-git-for-ai`: my clone (origin = the bare repo); commit on
+  `main`, after `git fetch origin && git rebase origin/main` (picks up UI edits once the user ran
+  `hass-sync pull`). `hass-sync push` fetches my main, requires a fast-forward touching only
+  allowed paths as regular files, shows the diff, asks, pushes, checks config (rolls back if
+  invalid) and reloads.
+- Tracked: configuration.yaml, automations/scripts/scenes.yaml, climate.yaml,
+  light_double_click.yaml, automations/, templates/, packages/, blueprints/. No secrets.yaml,
+  .storage, databases, custom_components or zigbee2mqtt.
+- Pushable: climate.yaml, light_double_click.yaml, automations/, templates/, packages/. The UI
+  editors rewrite automations/scripts/scenes.yaml, so those and blueprints/ are context only;
+  configuration.yaml is changed by the user. New config goes in packages/<topic>.yaml (needs
+  `homeassistant: packages: !include_dir_named packages` in configuration.yaml).

@@ -1,0 +1,84 @@
+# --- Claude permanent Firejail profile ---
+# Base
+
+
+whitelist-ro ${HOME}/local/bin/claude-bin
+whitelist ${HOME}/.claude
+whitelist ${HOME}/.claude.json
+whitelist ${HOME}/.config/claude
+whitelist ${HOME}/.local/state/claude
+whitelist ${HOME}/.local/share/claude
+whitelist ${HOME}/.cache/claude
+
+# Home Assistant: curl wrapper and its token (curl config with the Authorization header)
+whitelist-ro ${HOME}/local/bin/hass-curl
+whitelist-ro ${HOME}/.hass.curlrc.for.ai
+# Home Assistant config sync (hass-sync, host-only): bare repo deployed to HA (read-only),
+# and Claude's clone that the host fetches from
+whitelist-ro ${HOME}/.hass-config-git
+whitelist ${HOME}/.hass-config-git-for-ai
+
+#read-only ${HOME}/.config
+#read-write ${HOME}/.config/Cursor
+
+blacklist ${HOME}/Downloads
+blacklist ${HOME}/Documents
+blacklist ${HOME}/Pictures
+blacklist ${HOME}/Videos
+
+# ---------- Mounted drives ----------
+blacklist /mnt
+blacklist /media
+blacklist /run/media
+blacklist /srv
+
+# ---------- /tmp ----------
+# Private /tmp: hides the host tmux server, X11 and dbus-* sockets and other apps'
+# temp files. The launcher whitelists /tmp/ai-<name> and sets TMPDIR to it.
+private-tmp
+# private-tmp keeps /tmp/.X11-unix visible; x11 none hides it plus ~/.Xauthority
+# and unsets DISPLAY/XAUTHORITY (see man firejail-profile)
+x11 none
+# TMUX is kept: Claude needs it to detect tmux (passthrough, truecolor); the socket
+# it points to is hidden by private-tmp anyway
+rmenv TMUX_PANE
+
+# ---------- /run/user ----------
+# Whitelisting one empty dir hides everything else in /run/user/$UID: session
+# D-Bus, ssh agent (gcr/ssh), keyring, IDE/askpass, pipewire, at-spi sockets.
+mkdir ${RUNUSER}/ai-jail
+whitelist ${RUNUSER}/ai-jail
+# Voice mode: ALSA default (99-pulseaudio-default.conf) -> pulse plugin -> pipewire-pulse.
+# Pulse protocol is audio-only, unlike pipewire-0 which also exposes cameras.
+whitelist ${RUNUSER}/pulse/native
+dbus-user none
+dbus-system none
+
+# ---------- Devices ----------
+# No webcam, U2F keys, input devices or GPU. Sound is allowed for voice mode
+# (nosound would also block the pipewire socket above)
+private-dev
+novideo
+nou2f
+noinput
+no3d
+
+# ---------- Networking ----------
+net eno1
+netfilter ${HOME}/.config/firejail/non-local-and-ha.net
+netfilter6 ${HOME}/.config/firejail/non-local6.net
+
+# ---------- Hostname / DNS ----------
+noblacklist /usr/bin/hostname
+noblacklist /etc/hostname
+noblacklist /etc/hosts
+#noblacklist /etc/resolv.conf
+
+# ---------- Hardening ----------
+nonewprivs
+nogroups
+caps.drop all
+# seccomp/restrict-namespaces do not filter socket types (only `protocol` does),
+# so netlink should keep working
+seccomp
+restrict-namespaces

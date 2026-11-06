@@ -1,0 +1,401 @@
+#!/usr/bin/env python3
+"""Freeze/thaw a sandboxed claude running in a systemd user scope, and show
+per-pane input state from its pty.
+
+  claude-freeze status [SCOPE]
+  claude-freeze freeze [SCOPE]
+  claude-freeze thaw   [SCOPE]
+  claude-freeze watch  [SCOPE] [--quiet 1m] [--idle 15m]
+  claude-freeze report               # all ai-*.scope units
+
+SCOPE defaults to $AI_SCOPE, else AI_SCOPE from the current tmux session's
+environment (tmux show-environment), so it works from any window of the session.
+
+Host-only (needs systemctl --user). The pty is found from the processes in the
+scope (their fd 0), so it is the pane claude runs in, not the whole tmux session.
+  input idle:    pty atime, updated when the program reads input (8 s steps)
+  output idle:   pty mtime, updated when the program writes output (8 s steps)
+  pending input: bytes typed but not yet read (FIONREAD), e.g. while frozen
+
+report: one line per ai-*.scope: tmux session, freezer state, whether a watch runs
+for it, input/output idle, pending input, memory and CPU time.
+
+watch: freezes the scope after --quiet without input or output, or after --idle
+without input even if there is output, whichever comes first (0 disables a rule).
+Then it blocks in poll() on the pty and thaws as soon as input is waiting.
+The queued bytes are not consumed; claude reads them after the thaw. Thaws on exit.
+Keeps running across claude restarts: while the scope is not running, it waits for it.
+"""
+import argparse
+import fcntl
+import os
+import re
+import select
+import signal
+import struct
+import subprocess
+import sys
+import termios
+import time
+
+CGROUP_ROOT = "/sys/fs/cgroup"
+# While frozen, poll() wakes this often to notice an external thaw or a stopped scope
+FROZEN_RECHECK = 60
+# While the scope (or its pty) is missing, watch checks for it this often
+SCOPE_RECHECK = 5
+
+
+def systemctl(*args, check=True):
+    return subprocess.run(["systemctl", "--user", *args],
+                          capture_output=True, text=True, check=check)
+
+
+def show(unit, prop):
+    return systemctl("show", "-p", prop, "--value", unit).stdout.strip()
+
+
+def show_props(unit, *props):
+    out = systemctl("show", *(f"-p{p}" for p in props), unit).stdout
+    return dict(line.partition("=")[::2] for line in out.splitlines())
+
+
+def scope_pids(unit):
+    cg = show(unit, "ControlGroup")
+    if not cg:
+        return []
+    pids = []
+    for dirpath, _, files in os.walk(CGROUP_ROOT + cg):
+        if "cgroup.procs" in files:
+            with open(os.path.join(dirpath, "cgroup.procs")) as f:
+                pids += [int(line) for line in f if line.strip()]
+    return pids
+
+
+def comm(pid):
+    try:
+        with open(f"/proc/{pid}/comm") as f:
+            return f.read().strip()
+    except OSError:
+        return "?"
+
+
+def find_tty(pids):
+    """Return (fd0 link, /dev/pts path, stat) of the first readable process on a pts.
+
+    /proc/PID/fd/0 is used instead of the /dev/pts path, so it also works across
+    the jail's mount namespace. firejail itself is setuid and not readable; skip it.
+    """
+    for pid in pids:
+        link = f"/proc/{pid}/fd/0"
+        try:
+            st = os.stat(link)
+            target = os.readlink(link)
+        except OSError:
+            continue
+        if target.startswith("/dev/pts/"):
+            return link, target, st
+    return None, None, None
+
+
+def open_tty(link):
+    return os.open(link, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+
+
+def pending_input(link):
+    fd = open_tty(link)
+    try:
+        buf = fcntl.ioctl(fd, termios.FIONREAD, b"\0\0\0\0")
+        return struct.unpack("i", buf)[0]
+    finally:
+        os.close(fd)
+
+
+def fmt_secs(secs):
+    secs = int(secs)
+    if secs < 60:
+        return f"{secs}s"
+    if secs < 3600:
+        return f"{secs // 60}m{secs % 60:02d}s"
+    return f"{secs // 3600}h{secs % 3600 // 60:02d}m"
+
+
+def fmt_bytes(n):
+    for unit in ("B", "K", "M", "G"):
+        if n < 1024 or unit == "G":
+            return f"{n:.0f}{unit}" if unit == "B" else f"{n:.1f}{unit}"
+        n /= 1024
+
+
+def ago(t):
+    return f"{int(time.time() - t)}s ago ({time.strftime('%H:%M:%S', time.localtime(t))})"
+
+
+def log(msg):
+    print(f"{time.strftime('%H:%M:%S')} {msg}", flush=True)
+
+
+def tmux_in_scope(unit):
+    tmux = [p for p in scope_pids(unit) if comm(p).startswith("tmux")]
+    if tmux:
+        print(f"Refusing: tmux ({tmux}) is in {unit}; freezing it would "
+              f"freeze every session.", file=sys.stderr)
+    return bool(tmux)
+
+
+def default_scope():
+    if os.environ.get("AI_SCOPE"):
+        return os.environ["AI_SCOPE"]
+    if os.environ.get("TMUX"):
+        line = subprocess.run(["tmux", "show-environment", "AI_SCOPE"],
+                              capture_output=True, text=True).stdout.strip()
+        if line.startswith("AI_SCOPE="):
+            return line.partition("=")[2]
+    return None
+
+
+def cmd_status(unit, args):
+    state = show(unit, "ActiveState")
+    print(f"scope:         {unit} ({state or 'unknown'}), "
+          f"freezer: {show(unit, 'FreezerState') or '?'}")
+    pids = scope_pids(unit)
+    print(f"processes:     {' '.join(f'{p}:{comm(p)}' for p in pids) or 'none'}")
+    link, target, st = find_tty(pids)
+    if link is None:
+        print("pty:           not found (no readable process with a /dev/pts stdin)")
+        return 1
+    print(f"pty:           {target} (via {link})")
+    print(f"input read:    {ago(st.st_atime)}")
+    print(f"output write:  {ago(st.st_mtime)}")
+    try:
+        print(f"pending input: {pending_input(link)} bytes")
+    except OSError as e:
+        print(f"pending input: error: {e}")
+    return 0
+
+
+def tmux_sessions_by_scope():
+    """Map scope name -> tmux session name, from each session's AI_SCOPE."""
+    out = subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"],
+                         capture_output=True, text=True).stdout
+    result = {}
+    for name in out.split():
+        line = subprocess.run(["tmux", "show-environment", "-t", f"={name}", "AI_SCOPE"],
+                              capture_output=True, text=True).stdout.strip()
+        if line.startswith("AI_SCOPE="):
+            result[line.partition("=")[2]] = name
+    return result
+
+
+def watched_scopes():
+    """Scope names with a running `claude-freeze watch` (explicit arg or AI_SCOPE)."""
+    result = set()
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit() or int(pid) == os.getpid():
+            continue
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                argv = [a.decode(errors="replace") for a in f.read().split(b"\0") if a]
+        except OSError:
+            continue
+        i = next((i for i, a in enumerate(argv) if os.path.basename(a) == "claude-freeze"), None)
+        if i is None or "watch" not in argv[i + 1:]:
+            continue
+        rest = argv[argv.index("watch", i) + 1:]
+        positional = [a for j, a in enumerate(rest)
+                      if not a.startswith("-") and not (j and rest[j - 1] in ("--idle", "--quiet"))]
+        if positional:
+            result.add(positional[0].removesuffix(".scope"))
+            continue
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                for var in f.read().split(b"\0"):
+                    if var.startswith(b"AI_SCOPE="):
+                        result.add(var[9:].decode(errors="replace"))
+        except OSError:
+            pass
+    return result
+
+
+def cmd_report(unit, args):
+    out = systemctl("list-units", "--all", "--type=scope", "--plain", "--no-legend",
+                    "ai-*.scope").stdout
+    units = [line.split()[0] for line in out.splitlines() if line.strip()]
+    if not units:
+        print("no ai-*.scope units")
+        return 0
+    sessions = tmux_sessions_by_scope()
+    watched = watched_scopes()
+    now = time.time()
+    rows = [("SCOPE", "TMUX", "STATE", "WATCH", "INPUT", "OUTPUT", "PENDING", "MEM", "CPU")]
+    for u in units:
+        name = u.removesuffix(".scope")
+        props = show_props(u, "ActiveState", "FreezerState", "MemoryCurrent", "CPUUsageNSec")
+        state = props.get("FreezerState") or "?"
+        if props.get("ActiveState") != "active":
+            state = props.get("ActiveState") or "?"
+        link, _, st = find_tty(scope_pids(u))
+        if link is None:
+            inp = outp = pend = "-"
+        else:
+            inp, outp = fmt_secs(now - st.st_atime), fmt_secs(now - st.st_mtime)
+            try:
+                pend = str(pending_input(link))
+            except OSError:
+                pend = "?"
+        mem, cpu = props.get("MemoryCurrent", ""), props.get("CPUUsageNSec", "")
+        rows.append((
+            name, sessions.get(name, "-"), state, "yes" if name in watched else "no",
+            inp, outp, pend,
+            fmt_bytes(int(mem)) if mem.isdigit() else "-",
+            fmt_secs(int(cpu) / 1e9) if cpu.isdigit() else "-",
+        ))
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    for r in rows:
+        print("  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip())
+    return 0
+
+
+def cmd_freeze(unit, args):
+    if tmux_in_scope(unit):
+        return 1
+    systemctl("freeze", unit)
+    print(f"{unit}: {show(unit, 'FreezerState')}")
+    return 0
+
+
+def cmd_thaw(unit, args):
+    systemctl("thaw", unit)
+    print(f"{unit}: {show(unit, 'FreezerState')}")
+    return 0
+
+
+def wait_for_input(unit, fd):
+    """Block until input is queued on the pty, the pty closes or the scope stops/thaws."""
+    p = select.poll()
+    p.register(fd, select.POLLIN)
+    while True:
+        events = p.poll(FROZEN_RECHECK * 1000)
+        if events:
+            log("input waiting" if events[0][1] & select.POLLIN else "pty closed")
+            return
+        if show(unit, "ActiveState") != "active":
+            log("scope stopped")
+            return
+        if show(unit, "FreezerState") != "frozen":
+            log("thawed externally")
+            return
+
+
+def cmd_watch(unit, args):
+    rules = []
+    if args.quiet:
+        rules.append(f"{fmt_secs(args.quiet)} without input or output")
+    if args.idle:
+        rules.append(f"{fmt_secs(args.idle)} without input")
+    if not rules:
+        print("Both --quiet and --idle are 0; nothing to watch.", file=sys.stderr)
+        return 2
+    log(f"watching {unit}: freeze after {' or '.join(rules)}")
+
+    frozen = False
+    waiting = None
+
+    def on_signal(signum, frame):
+        raise SystemExit(0)
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGHUP, on_signal)
+
+    try:
+        while True:
+            if show(unit, "ActiveState") == "active":
+                link, target, st = find_tty(scope_pids(unit))
+                missing = "pty" if link is None else None
+            else:
+                missing = "scope"
+            if missing:
+                if waiting != missing:
+                    log(f"waiting for {missing}")
+                    waiting = missing
+                time.sleep(SCOPE_RECHECK)
+                continue
+            if waiting:
+                log(f"found {target}")
+                waiting = None
+            # Each rule gives a deadline; the earliest one that has passed freezes
+            deadlines = []
+            if args.quiet:
+                deadlines.append((max(st.st_atime, st.st_mtime) + args.quiet, "quiet"))
+            if args.idle:
+                deadlines.append((st.st_atime + args.idle, "idle"))
+            deadline, rule = min(deadlines)
+            remaining = deadline - time.time()
+            if remaining > 0:
+                time.sleep(remaining + 1)
+                continue
+
+            if tmux_in_scope(unit):
+                return 1
+            # Open before freezing; the fd keeps working while the scope is frozen
+            fd = open_tty(link)
+            try:
+                systemctl("freeze", unit)
+                frozen = True
+                now = time.time()
+                log(f"frozen by {rule} rule ({target}: input {fmt_secs(now - st.st_atime)}, "
+                    f"output {fmt_secs(now - st.st_mtime)} ago)")
+                wait_for_input(unit, fd)
+            finally:
+                os.close(fd)
+            systemctl("thaw", unit, check=False)
+            frozen = False
+            log("thawed")
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        if frozen:
+            systemctl("thaw", unit, check=False)
+            log("thawed on exit")
+
+
+def duration(s):
+    m = re.fullmatch(r"(\d+)([smh]?)", s)
+    if not m:
+        raise argparse.ArgumentTypeError(f"bad duration '{s}' (use e.g. 90, 90s, 15m, 1h)")
+    return int(m[1]) * {"": 1, "s": 1, "m": 60, "h": 3600}[m[2]]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("command", choices=["status", "freeze", "thaw", "watch", "report"])
+    ap.add_argument("scope", nargs="?",
+                    help="systemd user scope (default: AI_SCOPE from env or tmux)")
+    ap.add_argument("--quiet", type=duration, default=duration("1m"),
+                    help="watch: freeze after this long without input or output "
+                         "(default 1m, 0 disables)")
+    ap.add_argument("--idle", type=duration, default=duration("15m"),
+                    help="watch: freeze after this long without input, even with output "
+                         "(default 15m, 0 disables)")
+    args = ap.parse_args()
+
+    unit = None
+    if args.command == "report":
+        if args.scope:
+            ap.error("report takes no SCOPE")
+    else:
+        if args.scope is None:
+            args.scope = default_scope()
+            if not args.scope:
+                ap.error("no SCOPE given and AI_SCOPE is not set (env or tmux session)")
+        unit = args.scope if args.scope.endswith(".scope") else args.scope + ".scope"
+    cmds = {"status": cmd_status, "freeze": cmd_freeze, "thaw": cmd_thaw,
+            "watch": cmd_watch, "report": cmd_report}
+    try:
+        return cmds[args.command](unit, args)
+    except subprocess.CalledProcessError as e:
+        print(f"systemctl {' '.join(e.cmd[2:])} failed: {e.stderr.strip()}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

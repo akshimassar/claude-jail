@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+import os
+import sys
+import subprocess
+from pathlib import Path
+import shlex
+import stat
+
+home = Path.home().resolve()
+cwd = Path.cwd().resolve()
+
+
+def validate_dir(path, home, label="directory", interactive=True):
+    """Validate that *path* is inside home, is not home itself, and warn on hidden dirs.
+
+    Returns True if OK to proceed, False if the user declined.
+    Exits the process on hard errors (outside home, is home itself).
+    *interactive*: when True, prompt the user on hidden-dir; when False, allow silently.
+    """
+    try:
+        rel = path.relative_to(home)
+    except ValueError:
+        print(f"Error: {label} '{path}' is not inside your home directory '{home}'.",
+              file=sys.stderr)
+        sys.exit(1)
+
+    if not rel.parts:
+        print(f"Error: Running directly in home directory is not allowed.",
+              file=sys.stderr)
+        sys.exit(1)
+
+    first = rel.parts[0]
+    if first.startswith("."):
+        if interactive:
+            try:
+                answer = input(
+                    f"Warning: {label} is inside hidden directory '{home / first}'.\n"
+                    f"Continue? [y/N]: "
+                )
+            except (EOFError, KeyboardInterrupt):
+                print(file=sys.stderr)
+                sys.exit(1)
+            if answer.strip().lower() != "y":
+                sys.exit(0)
+        # non-interactive (--no-tmux re-entry): allow silently
+
+    return True
+
+
+def resolve_dir_arg(argv, start=1):
+    """Find the first positional arg that is an existing directory.
+
+    Returns (resolved_path, remaining_args) or (None, argv[start:]).
+    """
+    remaining = argv[start:]
+    for i, arg in enumerate(argv[start:]):
+        if arg.startswith("-"):
+            continue
+        candidate = Path(arg)
+        if not candidate.is_absolute():
+            candidate = cwd / candidate
+        candidate = candidate.resolve()
+        if candidate.is_dir():
+            rest = argv[start:start + i] + argv[start + i + 1:]
+            return candidate, rest
+        break
+    return None, remaining
+
+
+# ---------------------------------------------------------------------------
+# Shell completion hook
+# ---------------------------------------------------------------------------
+if len(sys.argv) > 1 and sys.argv[1] == "--get-yargs-completions":
+    try:
+        entries = []
+        for entry in cwd.iterdir():
+            if entry.name.startswith("."):
+                continue
+            name = entry.name + "/" if entry.is_dir() else entry.name
+            entries.append(name)
+        for name in sorted(entries):
+            print(name)
+    except OSError:
+        sys.exit(1)
+    sys.exit(0)
+
+# ---------------------------------------------------------------------------
+# Detect --no-tmux (internal re-entry flag)
+# ---------------------------------------------------------------------------
+no_tmux_flag = False
+if len(sys.argv) > 1 and sys.argv[1] == "--no-tmux":
+    no_tmux_flag = True
+    sys.argv.pop(1)
+
+# ---------------------------------------------------------------------------
+# Determine work directory: positional arg > AI_DIR > cwd
+# ---------------------------------------------------------------------------
+dir_arg, remaining_args = resolve_dir_arg(sys.argv)
+
+if dir_arg is not None:
+    work_dir = dir_arg
+elif os.environ.get("AI_DIR"):
+    env_dir = Path(os.environ["AI_DIR"])
+    if not env_dir.is_absolute():
+        env_dir = cwd / env_dir
+    env_dir = env_dir.resolve()
+    if env_dir.is_dir():
+        work_dir = env_dir
+    else:
+        print(f"Warning: AI_DIR='{os.environ['AI_DIR']}' is not a valid directory, using cwd.",
+              file=sys.stderr)
+        work_dir = cwd
+else:
+    work_dir = cwd
+
+# If work_dir == cwd, treat as "no explicit target" (avoids the relative-path-
+# is-empty bug that previously fired "target is the home directory itself").
+has_explicit_target = (work_dir != cwd)
+
+# Project name: used for the tmux session (AI-<name>) and the jail's TMPDIR
+# (/tmp/ai-<name>). Collisions are caught at the tmux session level below.
+ai_name = work_dir.name.replace(".", "_").replace(":", "_")
+
+# Jail name, same as the tmux session/TMPDIR, restricted to safe chars. Named so the
+# sandbox can be found from the host (firejail --list, --netfilter.print, --join-network).
+# Also the systemd user scope (<jail_name>.scope) for claude-freeze, passed to it as
+# AI_SCOPE in the tmux session environment.
+jail_name = "ai-" + "".join(c if c.isalnum() or c in "-_" else "_" for c in ai_name)
+
+# ---------------------------------------------------------------------------
+# Tmux wrapper (only when not already inside tmux and not re-entry)
+# ---------------------------------------------------------------------------
+if not no_tmux_flag and os.environ.get("TMUX") is None:
+    session_name = f"AI-{ai_name}"
+    # A plain -t also matches by prefix, so AI-hass would find AI-hass-something. "=" makes it
+    # exact; commands taking a window or pane target also need the ":" to read it as a session.
+    session_target = f"={session_name}"
+    session_window_target = f"{session_target}:"
+
+    # Check if session already exists
+    result = subprocess.run(
+        ["tmux", "has-session", "-t", session_target],
+        capture_output=True
+    )
+
+    if result.returncode == 0:
+        # Same name may belong to a different directory: compare its AI_DIR
+        result = subprocess.run(
+            ["tmux", "show-environment", "-t", session_target, "AI_DIR"],
+            capture_output=True, text=True
+        )
+        line = result.stdout.strip()
+        existing_dir = line.partition("=")[2] if line.startswith("AI_DIR=") else None
+        if existing_dir != str(work_dir):
+            print(f"Error: session '{session_name}' already exists for "
+                  f"'{existing_dir or 'unknown directory'}', not '{work_dir}'.",
+                  file=sys.stderr)
+            sys.exit(1)
+        print(f"Attaching to existing session '{session_name}'...", file=sys.stderr)
+        os.execvp("tmux", ["tmux", "attach-session", "-t", session_target])
+
+    # Validate work_dir interactively before creating tmux session
+    validate_dir(work_dir, home, label="Working directory", interactive=True)
+
+    script_path = Path(__file__).resolve()
+
+    # Build the claude command with --no-tmux to avoid recursion
+    claude_args = [str(script_path), "--no-tmux", str(work_dir)] + remaining_args
+    claude_cmd = " ".join(shlex.quote(arg) for arg in claude_args)
+
+    # Set AI_DIR so restarts inside tmux remember the directory
+    env_export = f"export AI_DIR={shlex.quote(str(work_dir))}"
+    shell_cmd = f"{env_export}; {claude_cmd}; exec bash"
+
+    # Create tmux session
+    subprocess.run([
+        "tmux", "new-session", "-d", "-s", session_name, "-n", "claude",
+        "-e", f"AI_DIR={work_dir}",
+        "-e", f"AI_SCOPE={jail_name}",
+        "-c", str(cwd), "bash", "-c", shell_cmd,
+        ";", "set-option", "-t", session_window_target, "allow-rename", "off",
+        ";", "set-option", "-t", session_window_target, "automatic-rename", "off"
+    ], check=True)
+
+    # Create second window with regular terminal in work_dir
+    subprocess.run([
+        "tmux", "new-window", "-t", session_window_target, "-n", "terminal",
+        "-c", str(work_dir)
+    ], check=True)
+
+    # Third window: claude-freeze watch (freezes the sandbox when its pane gets no input).
+    # -d keeps it out of the current/last window pair, so claude <-> terminal stays one
+    # last-window away. AI_SCOPE comes from the session environment.
+    freeze = script_path.parent / "claude-freeze"
+    if freeze.exists():
+        subprocess.run([
+            "tmux", "new-window", "-d", "-t", session_window_target, "-n", "freeze",
+            "-c", str(work_dir), "bash", "-c", f"{shlex.quote(str(freeze))} watch; exec bash"
+        ], check=True)
+
+    # Select the first window (claude)
+    subprocess.run([
+        "tmux", "select-window", "-t", f"{session_window_target}claude"
+    ], check=True)
+
+    os.execvp("tmux", ["tmux", "attach-session", "-t", session_target])
+
+# ---------------------------------------------------------------------------
+# Validation (runs inside tmux / --no-tmux re-entry, or when tmux is skipped)
+# ---------------------------------------------------------------------------
+# For cwd: always validate
+validate_dir(cwd, home, label="Current directory", interactive=not no_tmux_flag)
+
+# For explicit target: validate too
+if has_explicit_target:
+    # Must be inside cwd
+    try:
+        work_dir.relative_to(cwd)
+    except ValueError:
+        print(f"Error: '{work_dir}' is not inside current directory '{cwd}'.",
+              file=sys.stderr)
+        sys.exit(1)
+    validate_dir(work_dir, home, label="Target directory", interactive=not no_tmux_flag)
+
+# ---------------------------------------------------------------------------
+# Launch firejail
+# ---------------------------------------------------------------------------
+if has_explicit_target:
+    claude_cmd = " ".join(["/home/user/local/bin/claude-bin",
+                           *(shlex.quote(arg) for arg in remaining_args)])
+    shell_cmd = f"cd {shlex.quote(str(work_dir))} && exec {claude_cmd}"
+    tail = ["/bin/bash", "-c", shell_cmd]
+else:
+    tail = ["/home/user/local/bin/claude-bin", *remaining_args]
+
+# Per-project temp dir, shared with the host: /tmp inside the jail is private
+# (private-tmp in the profile), only this directory is whitelisted into it.
+jail_tmp = Path("/tmp") / f"ai-{ai_name}"
+try:
+    jail_tmp.mkdir(mode=0o700)
+except FileExistsError:
+    pass
+st = jail_tmp.lstat()
+if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+    print(f"Error: '{jail_tmp}' is not a directory owned by you; refusing to use it.",
+          file=sys.stderr)
+    sys.exit(1)
+os.chmod(jail_tmp, 0o700)
+
+# Own systemd user scope, so claude-freeze can freeze the whole sandbox (cgroup freezer).
+# systemd-run --scope execs the command in place, keeping the tty; --collect drops the unit
+# even if it failed, so the name is free for the next start.
+cmd = [
+    "systemd-run", "--user", "--scope", "--collect", "--quiet", f"--unit={jail_name}", "--",
+    "firejail",
+    "--profile=claude",
+    f"--name={jail_name}",
+    f"--whitelist={cwd}",
+    f"--whitelist={jail_tmp}",
+    f"--env=TMPDIR={jail_tmp}",
+    "--",
+    *tail,
+]
+print(f"Starting sandboxed app in '{work_dir}' (jail={jail_name}, TMPDIR={jail_tmp})...",
+      file=sys.stderr)
+
+os.execvp(cmd[0], cmd)

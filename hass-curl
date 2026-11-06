@@ -1,0 +1,44 @@
+#!/bin/sh
+# hass-curl /api/<path> [-G] [-d JSON] [--data-urlencode k=v] [-H header]
+# curl restricted to the Home Assistant API. The host is fixed and the Bearer token comes from the
+# curl config file, so the token cannot be sent to any other host. Used with the allow rule
+# Bash(hass-curl /api/*).
+set -eu
+
+HOST=http://hass.local
+CFG="$HOME/.hass.curlrc.for.ai"
+
+die() { echo "hass-curl: $*" >&2; exit 2; }
+
+[ $# -ge 1 ] || die "usage: hass-curl /api/<path> [-G] [-d JSON] [--data-urlencode k=v] [-H header]"
+path="$1"; shift
+case "$path" in
+  /api/*) ;;
+  *) die "path must start with /api/" ;;
+esac
+case "$path" in
+  *..*|*://*|*@*|*' '*) die "unsafe path" ;;
+esac
+
+# Only these curl options are accepted; everything else (extra URLs, -K, --next, -X, -o, ...) is refused.
+n=$#
+i=0
+while [ $i -lt $n ]; do
+  opt="$1"; shift; i=$((i+1))
+  case "$opt" in
+    -G) set -- "$@" -G ;;
+    -d|--data|--data-urlencode|-H|--header)
+      [ $i -lt $n ] || die "$opt needs a value"
+      val="$1"; shift; i=$((i+1))
+      case "$opt" in
+        -d|--data) case "$val" in @*) die "file upload refused" ;; esac ;;
+        --data-urlencode) case "${val%%=*}" in *@*) die "file upload refused" ;; esac ;;
+        -H|--header) case "$val" in [Aa]uthorization:*|[Hh]ost:*) die "header refused" ;; esac ;;
+      esac
+      set -- "$@" "$opt" "$val"
+      ;;
+    *) die "option refused: $opt" ;;
+  esac
+done
+
+exec curl -sS --fail-with-body --max-time 30 -K "$CFG" "$@" "$HOST$path"

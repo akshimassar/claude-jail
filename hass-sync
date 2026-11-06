@@ -1,0 +1,191 @@
+#!/bin/bash
+# hass-sync init|pull|push
+# Host-side (outside the sandbox) sync of the Home Assistant YAML config through git:
+#
+#   HA /config (git, receive.denyCurrentBranch=updateInstead)
+#     <-ssh->  host bare clone ~/.hass-config-git (trusted; whitelisted read-only into the sandbox)
+#     <-fetch- sandbox clone ~/.hass-config-git-for-ai (Claude commits on main)
+#
+# Git commands are never run inside the sandbox clone: its .git/config and hooks are writable
+# from the sandbox and would run here with the host's ssh key. It is only fetched from.
+#
+#   init  one-time: create the repo in HA /config (allowlist .gitignore), the host bare clone
+#         and the sandbox clone
+#   pull  commit pending UI edits on HA and fetch them into the host clone
+#   push  pull; fetch the sandbox main; require a fast-forward that touches only allowed paths
+#         with regular files; show it, ask, push to HA; check config (roll back if invalid);
+#         reload, optionally restart
+#
+# Env: HASS_SSH (default hass.local, ssh config Host), HASS_CONFIG_DIR (/config), HASS_URL (http://hass.local),
+#      HASS_HOST_REPO (~/.hass-config-git), HASS_AI_REPO (~/.hass-config-git-for-ai),
+#      HASS_CURLRC (~/.hass.curlrc.for.ai)
+set -euo pipefail
+
+HASS_SSH="${HASS_SSH:-hass.local}"
+HA_DIR="${HASS_CONFIG_DIR:-/config}"
+HA_URL="${HASS_URL:-http://hass.local}"
+HOST_REPO="${HASS_HOST_REPO:-$HOME/.hass-config-git}"
+AI_REPO="${HASS_AI_REPO:-$HOME/.hass-config-git-for-ai}"
+CURLRC="${HASS_CURLRC:-$HOME/.hass.curlrc.for.ai}"
+
+# Paths the sandbox may change. UI-managed files (automations/scripts/scenes.yaml, blueprints/),
+# configuration.yaml and .gitignore are changed on HA or by hand only.
+allowed() {
+  case "$1" in
+    .git*|*/.git*) return 1 ;;  # .gitattributes could hide later diffs, .gitignore/.gitmodules
+    climate.yaml|light_double_click.yaml|automations/*|templates/*|packages/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Tracked in the HA repo; everything else (secrets.yaml, .storage, databases, logs, tts, www,
+# custom_components, zigbee2mqtt) stays out of git and never reaches the sandbox.
+GITIGNORE='/*
+!/.gitignore
+!/configuration.yaml
+!/automations.yaml
+!/scripts.yaml
+!/scenes.yaml
+!/climate.yaml
+!/light_double_click.yaml
+!/automations/
+!/templates/
+!/packages/
+!/blueprints/'
+
+die() { echo "hass-sync: $*" >&2; exit 1; }
+
+ask() {
+  printf '%s [y/N] ' "$1"
+  read -r answer || answer=n
+  case "$answer" in y|Y) return 0 ;; *) return 1 ;; esac
+}
+
+hgit() { git -C "$HOST_REPO" "$@"; }
+
+# POST to the HA API with the token from the curl config; prints the response body.
+api() { curl -sS --fail-with-body --max-time 120 -K "$CURLRC" -X POST "$HA_URL$1"; }
+
+# Commit pending UI edits in HA /config, so they are in history and pushes stay fast-forwards.
+ha_commit_ui() {
+  ssh "$HASS_SSH" sh -s <<EOF
+set -eu
+cd '$HA_DIR'
+git add -A
+git diff --cached --quiet || git commit -q -m "UI changes \$(date '+%F %T')"
+EOF
+}
+
+cmd_init() {
+  [ ! -e "$HOST_REPO" ] || die "$HOST_REPO already exists"
+  [ ! -e "$AI_REPO" ] || die "$AI_REPO already exists"
+  echo "Will create a git repo in $HASS_SSH:$HA_DIR with this .gitignore (tracks only these):"
+  printf '%s\n' "$GITIGNORE" | sed 's/^/  /'
+  ask "Proceed?" || exit 0
+
+  {
+    printf "set -eu\ncd '%s'\n" "$HA_DIR"
+    echo '[ ! -e .git ] || { echo "$PWD/.git already exists" >&2; exit 1; }'
+    printf "cat > .gitignore <<'GITIGNORE_EOF'\n%s\nGITIGNORE_EOF\n" "$GITIGNORE"
+    cat <<'EOF'
+git init -q -b main
+git config receive.denyCurrentBranch updateInstead
+git config receive.fsckObjects true
+git config user.name "Home Assistant"
+git config user.email "hass@hass.local"
+git add -A
+git commit -q -m "Initial import"
+echo "Tracked files:"
+git ls-files | sed 's/^/  /'
+EOF
+  } | ssh "$HASS_SSH" sh -s
+
+  git clone -q --bare "$HASS_SSH:$HA_DIR" "$HOST_REPO"
+  git clone -q "$HOST_REPO" "$AI_REPO"
+  # ~/.gitconfig is not visible in the sandbox
+  git -C "$AI_REPO" config user.name "Claude"
+  git -C "$AI_REPO" config user.email "claude@sandbox"
+  echo
+  echo "Created $HOST_REPO and $AI_REPO."
+  echo "Restart Claude sessions: claude.profile whitelists them only if they existed at start."
+}
+
+cmd_pull() {
+  [ -d "$HOST_REPO" ] || die "$HOST_REPO missing; run: hass-sync init"
+  before=$(hgit rev-parse main)
+  ha_commit_ui
+  hgit fetch -q origin main:main
+  if [ "$(hgit rev-parse main)" = "$before" ]; then
+    echo "No new changes on HA. HA is at: $(hgit log --oneline -1 main)"
+  else
+    echo "Copied new changes from HA to the host repo. HA is at: $(hgit log --oneline -1 main)"
+  fi
+}
+
+cmd_push() {
+  cmd_pull
+  hgit -c fetch.fsckObjects=true fetch -q "file://$AI_REPO" +main:refs/ai/main
+  base=$(hgit rev-parse main)
+  new=$(hgit rev-parse refs/ai/main)
+  [ "$base" != "$new" ] || { echo "Nothing to push."; return 0; }
+  hgit merge-base --is-ancestor "$base" "$new" ||
+    die "sandbox main is not based on the deployed main; rebase it on origin/main first"
+
+  # Linear history, and every commit (not just the net diff) touches only allowed paths with
+  # regular files (or deletions); unusual names arrive quoted and fail
+  [ -z "$(hgit rev-list --merges "$base..$new")" ] || die "merge commits are not allowed; rebase instead"
+  raw=$(hgit log --format= --raw --no-renames "$base..$new")
+  bad=0
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    meta="${line%%$'\t'*}"; path="${line#*$'\t'}"
+    mode=$(echo "$meta" | cut -d' ' -f2)
+    if ! allowed "$path"; then echo "  not allowed: $path" >&2; bad=1
+    elif [ "$mode" != 100644 ] && [ "$mode" != 000000 ]; then echo "  bad mode $mode: $path" >&2; bad=1
+    fi
+  done <<<"$raw"
+  [ "$bad" = 0 ] || die "refusing to push"
+
+  echo
+  hgit log --reverse --format='%h %an: %s' "$base..$new"
+  echo
+  hgit diff --stat "$base" "$new"
+  echo
+  hgit --no-pager diff --color=always "$base" "$new" | less -R
+  risky=$(hgit diff "$base" "$new" |
+    grep -E '^\+.*(shell_command|command_line|rest_command|python_script|!secret|!include|!env_var)' || true)
+  if [ -n "$risky" ]; then
+    echo "Added lines that can run commands, send data or read secrets; review carefully:" >&2
+    printf '%s\n' "$risky" | sed 's/^/  /' >&2
+  fi
+  ask "Push to $HASS_SSH:$HA_DIR?" || exit 0
+
+  hgit push -q origin "$new:refs/heads/main" ||
+    die "push refused (UI edit in the meantime?); run hass-sync push again"
+  hgit update-ref refs/heads/main "$new" "$base"
+
+  echo "Checking config..."
+  result=$(api /api/config/core/check_config) || die "config check request failed; files are deployed, check HA manually"
+  if ! printf '%s' "$result" | python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("result") != "valid")'; then
+    echo "$result" >&2
+    echo "Config invalid, rolling back to $(hgit log --oneline -1 "$base")" >&2
+    hgit push -q --force origin "$base:refs/heads/main" ||
+      die "ROLLBACK FAILED: invalid config is deployed at $(hgit rev-parse --short "$new"); fix on HA"
+    hgit update-ref refs/heads/main "$base" "$new"
+    exit 1
+  fi
+  echo "Config valid, reloading YAML..."
+  api /api/services/homeassistant/reload_all >/dev/null
+  echo "Deployed to HA and reloaded: $(hgit log --oneline -1 main)"
+  if ask "Restart Home Assistant (only needed for non-reloadable changes)?"; then
+    api /api/services/homeassistant/restart >/dev/null ||
+      echo "Restart requested (an error here is usual: HA drops the connection while restarting)"
+  fi
+}
+
+case "${1:-}" in
+  init) cmd_init ;;
+  pull) cmd_pull ;;
+  push) cmd_push ;;
+  *) echo "usage: hass-sync init|pull|push" >&2; exit 2 ;;
+esac
