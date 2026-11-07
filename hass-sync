@@ -18,7 +18,7 @@
 #
 # Env: HASS_SSH (default hass.local, ssh config Host), HASS_CONFIG_DIR (/config), HASS_URL (http://hass.local),
 #      HASS_HOST_REPO (~/.hass-config-git), HASS_AI_REPO (~/.hass-config-git-for-ai),
-#      HASS_CURLRC (~/.hass.curlrc.for.ai)
+#      HASS_CURLRC (~/.hass.curlrc.admin)
 set -euo pipefail
 
 HASS_SSH="${HASS_SSH:-hass.local}"
@@ -26,7 +26,7 @@ HA_DIR="${HASS_CONFIG_DIR:-/config}"
 HA_URL="${HASS_URL:-http://hass.local}"
 HOST_REPO="${HASS_HOST_REPO:-$HOME/.hass-config-git}"
 AI_REPO="${HASS_AI_REPO:-$HOME/.hass-config-git-for-ai}"
-CURLRC="${HASS_CURLRC:-$HOME/.hass.curlrc.for.ai}"
+CURLRC="${HASS_CURLRC:-$HOME/.hass.curlrc.admin}"
 
 # Paths the sandbox may change. UI-managed files (automations/scripts/scenes.yaml, blueprints/)
 # are changed on HA or by hand only. The root .gitignore is allowed, push warns about it.
