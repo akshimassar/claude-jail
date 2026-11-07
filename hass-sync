@@ -33,7 +33,7 @@ CURLRC="${HASS_CURLRC:-$HOME/.hass.curlrc.for.ai}"
 allowed() {
   case "$1" in
     .git*|*/.git*) return 1 ;;  # .gitattributes could hide later diffs, .gitignore/.gitmodules
-    climate.yaml|light_double_click.yaml|automations/*|templates/*|packages/*) return 0 ;;
+    climate.yaml|light_double_click.yaml|automations/*|templates/*|packages/*|dashboards/*) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -51,6 +51,7 @@ GITIGNORE='/*
 !/automations/
 !/templates/
 !/packages/
+!/dashboards/
 !/blueprints/'
 
 die() { echo "hass-sync: $*" >&2; exit 1; }
