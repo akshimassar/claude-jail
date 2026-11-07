@@ -59,11 +59,10 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
 - Tracked: configuration.yaml, automations/scripts/scenes.yaml, climate.yaml,
   light_double_click.yaml, automations/, templates/, packages/, dashboards/, blueprints/. No
   secrets.yaml, .storage, databases, custom_components or zigbee2mqtt.
-- Pushable: climate.yaml, light_double_click.yaml, automations/, templates/, packages/,
-  dashboards/. The UI editors rewrite automations/scripts/scenes.yaml, so those and blueprints/
-  are context only; configuration.yaml is changed by the user. New config goes in
-  packages/<topic>.yaml (needs `homeassistant: packages: !include_dir_named packages` in
-  configuration.yaml).
+- Pushable: configuration.yaml, root .gitignore, climate.yaml, light_double_click.yaml,
+  automations/, templates/, packages/, dashboards/. The UI editors rewrite automations/scripts/scenes.yaml, so those and
+  blueprints/ are context only. New config goes in packages/<topic>.yaml (needs
+  `homeassistant: packages: !include_dir_named packages` in configuration.yaml).
 - Dashboards: YAML file in dashboards/<name>.yaml (not in packages/), registered under
   `lovelace: dashboards:` in a package; the url key needs a hyphen. A new dashboard needs a
   restart; an edit shows on browser refresh. check_config does not validate dashboard files.

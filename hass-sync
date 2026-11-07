@@ -28,12 +28,13 @@ HOST_REPO="${HASS_HOST_REPO:-$HOME/.hass-config-git}"
 AI_REPO="${HASS_AI_REPO:-$HOME/.hass-config-git-for-ai}"
 CURLRC="${HASS_CURLRC:-$HOME/.hass.curlrc.for.ai}"
 
-# Paths the sandbox may change. UI-managed files (automations/scripts/scenes.yaml, blueprints/),
-# configuration.yaml and .gitignore are changed on HA or by hand only.
+# Paths the sandbox may change. UI-managed files (automations/scripts/scenes.yaml, blueprints/)
+# are changed on HA or by hand only. The root .gitignore is allowed, push warns about it.
 allowed() {
   case "$1" in
-    .git*|*/.git*) return 1 ;;  # .gitattributes could hide later diffs, .gitignore/.gitmodules
-    climate.yaml|light_double_click.yaml|automations/*|templates/*|packages/*|dashboards/*) return 0 ;;
+    .gitignore) return 0 ;;
+    .git*|*/.git*) return 1 ;;  # .gitattributes could hide later diffs, .gitmodules
+    configuration.yaml|climate.yaml|light_double_click.yaml|automations/*|templates/*|packages/*|dashboards/*) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -154,10 +155,15 @@ cmd_push() {
   echo
   hgit --no-pager diff --color=always "$base" "$new" | less -R
   risky=$(hgit diff "$base" "$new" |
-    grep -E '^\+.*(shell_command|command_line|rest_command|python_script|!secret|!include|!env_var)' || true)
+    grep -E '^\+.*(shell_command|command_line|rest_command|python_script|!secret|!include|!env_var|auth_providers|allowlist_external|trusted_)' || true)
   if [ -n "$risky" ]; then
     echo "Added lines that can run commands, send data or read secrets; review carefully:" >&2
     printf '%s\n' "$risky" | sed 's/^/  /' >&2
+  fi
+  ignored=$(hgit diff "$base" "$new" -- .gitignore | grep -E '^[-+]' | grep -vE '^(\+\+\+ b/|--- a/)' || true)
+  if [ -n "$ignored" ]; then
+    echo "Changed .gitignore lines; the next pull commits what they expose, and it reaches the sandbox:" >&2
+    printf '%s\n' "$ignored" | sed 's/^/  /' >&2
   fi
   ask "Push to $HASS_SSH:$HA_DIR?" || exit 0
 
