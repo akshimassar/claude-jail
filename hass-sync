@@ -34,13 +34,14 @@ allowed() {
   case "$1" in
     .gitignore) return 0 ;;
     .git*|*/.git*) return 1 ;;  # .gitattributes could hide later diffs, .gitmodules
-    configuration.yaml|climate.yaml|light_double_click.yaml|automations/*|templates/*|packages/*|dashboards/*) return 0 ;;
+    configuration.yaml|climate.yaml|light_double_click.yaml|automations/*|templates/*|packages/*|dashboards/*|www/dashboards/*) return 0 ;;
     *) return 1 ;;
   esac
 }
 
 # Tracked in the HA repo; everything else (secrets.yaml, .storage, databases, logs, tts, www,
-# custom_components, zigbee2mqtt) stays out of git and never reaches the sandbox.
+# custom_components, zigbee2mqtt, www apart from www/dashboards) stays out of git and never reaches
+# the sandbox.
 GITIGNORE='/*
 !/.gitignore
 !/configuration.yaml
@@ -53,7 +54,10 @@ GITIGNORE='/*
 !/templates/
 !/packages/
 !/dashboards/
-!/blueprints/'
+!/blueprints/
+!/www/
+/www/*
+!/www/dashboards/'
 
 die() { echo "hass-sync: $*" >&2; exit 1; }
 
@@ -164,6 +168,11 @@ cmd_push() {
   if [ -n "$ignored" ]; then
     echo "Changed .gitignore lines; the next pull commits what they expose, and it reaches the sandbox:" >&2
     printf '%s\n' "$ignored" | sed 's/^/  /' >&2
+  fi
+  www=$(hgit diff --name-only --diff-filter=d "$base" "$new" -- www/)
+  if [ -n "$www" ]; then
+    echo "Changed www/ files; served without login, the diff does not show binaries:" >&2
+    printf '%s\n' "$www" | sed -E 's/\.(js|mjs|html?|svg)$/& (can run code in your session)/I; s/^/  /' >&2
   fi
   ask "Push to $HASS_SSH:$HA_DIR?" || exit 0
 
