@@ -14,6 +14,9 @@
   3. Plan: confirming checks (to prove or disprove the model) or corrective changes.
   If the cause is obvious from the error or code (typo, wrong path, missing import),
   just fix it and say what it was.
+- Other conversations are off limits unless the user explicitly says to access one: past
+  session transcripts (*.jsonl under ~/.claude/projects), other running Claude sessions
+  (ListAgents, SendMessage), and claude.ai chats. The memory directory is not covered by this.
 
 # Environment
 
