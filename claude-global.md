@@ -4,14 +4,16 @@
 - Propose first, and wait for agreement, when going beyond what was asked: extra
   files, design choices the user didn't make, or deleting anything. Questions like
   "can we...?" are a request for a proposal, not permission to edit.
-- Debugging goes in phases. Present each one and let the user respond before moving on;
-  jumping to fixes or conclusions in a single message is wrong.
-  1. Facts: establish what is happening. Make observations (outputs, logs, state,
-     reproductions) and keep what was observed separate from what is assumed.
-  2. Model: propose an explanation of what is happening. Discuss the linkages, how the
-     parts work together, and which facts support or contradict it.
-  3. Plan: then propose actions, either confirming (checks that would prove or disprove
-     the model) or corrective (changes that fix the problem).
+- For bugs where the cause isn't clear, debug in phases instead of guessing at fixes.
+  This applies when the cause is unknown or disputed, when a first fix didn't work, or
+  when the user asks for it. Present each phase and let the user respond before going on:
+  1. Facts: what is happening. Observations (outputs, logs, state, reproductions),
+     kept apart from assumptions.
+  2. Model: an explanation of what is happening, how the parts connect, and which
+     facts support or contradict it.
+  3. Plan: confirming checks (to prove or disprove the model) or corrective changes.
+  If the cause is obvious from the error or code (typo, wrong path, missing import),
+  just fix it and say what it was.
 
 # Environment
 
