@@ -1,0 +1,39 @@
+#!/bin/bash
+# install-automode RULES.json [SETTINGS.json]
+# Install auto mode classifier rules into Claude settings (default ~/.claude/settings.json).
+# RULES.json has the settings shape, e.g. {"autoMode": {"environment": [...], "allow": [...]}}.
+# Each section given there (environment, allow, soft_deny, hard_deny, classifyAllShell, ...)
+# replaces the same section in SETTINGS; sections it leaves out and all other settings are kept.
+# Shows a diff, asks, and backs up SETTINGS before writing.
+set -euo pipefail
+
+rules="${1:?usage: install-automode RULES.json [SETTINGS.json]}"
+settings="${2:-$HOME/.claude/settings.json}"
+
+jq -e '.autoMode | type == "object"' "$rules" >/dev/null ||
+  { echo "install-automode: $rules has no autoMode object" >&2; exit 1; }
+
+old='{}'
+[ ! -s "$settings" ] || old=$(jq . "$settings")
+new=$(jq --slurpfile r "$rules" '.autoMode = ((.autoMode // {}) + $r[0].autoMode)' <<<"$old")
+
+if [ "$old" = "$new" ]; then
+  echo "unchanged  $settings"
+  exit 0
+fi
+diff -u --color=always --label "$settings" --label "$settings (new)" <(printf '%s\n' "$old") <(printf '%s\n' "$new") || true
+printf 'Write %s? [y/N] ' "$settings"
+read -r answer || answer=n
+case "$answer" in y|Y) ;; *) echo "skipped    $settings"; exit 0 ;; esac
+
+if [ -e "$settings" ]; then
+  backup="$settings.bak.$(date +%Y%m%d-%H%M%S)"
+  cp -p "$settings" "$backup"
+  echo "backup     $backup"
+fi
+mkdir -p "$(dirname "$settings")"
+tmp=$(mktemp "$settings.XXXXXX")
+printf '%s\n' "$new" >"$tmp"
+[ ! -e "$settings" ] || chmod --reference="$settings" "$tmp"
+mv "$tmp" "$settings"
+echo "installed  $settings"

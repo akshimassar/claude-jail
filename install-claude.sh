@@ -2,6 +2,8 @@
 # Install the Claude firejail launcher, profile, netfilter and global CLAUDE.md from this directory.
 # For each file: show a colored diff against the installed copy (a missing file counts
 # as empty), ask before replacing, and back up the existing file when it differs.
+# If automode.json exists, install its auto mode sections into ~/.claude/settings.json
+# (install-automode: diff, ask, backup).
 #
 # Env: CLAUDE_BIN_DIR (default ~/local/bin), CLAUDE_FIREJAIL_DIR (default ~/.config/firejail)
 set -eu
@@ -68,6 +70,12 @@ while read -r name dir mode dest <&3; do
 done 3<<EOF
 $FILES
 EOF
+
+# Replace the auto mode sections given in automode.json in the user settings.
+if [ -f "$SRC/automode.json" ]; then
+  echo
+  "$SRC/install-automode" "$SRC/automode.json"
+fi
 
 echo
 echo "Running AI-* sessions keep the old profile until restarted."

@@ -4,7 +4,8 @@ Sources of the sandbox Claude runs in (the environment itself is described in th
 `~/.claude/CLAUDE.md`, installed from `claude-global.md` here).
 Working on these sources here is the exception to the global "don't look for its sources" rule.
 - Setup in `./`: claude (launcher), claude-bin, claude-freeze, hass-curl, hass-sync, curl-bambulab,
-  claude.profile, non-local*.net, claude-global.md.
+  claude.profile, non-local*.net, claude-global.md, install-automode (+ automode.json: auto mode
+  classifier sections replaced in ~/.claude/settings.json).
 - Installed copies live in `~/local/bin`, `~/.config/firejail` and `~/.claude/CLAUDE.md`.
   Edit the copies here, not the installed ones (`~/.claude/CLAUDE.md` is writable from the
   sandbox, but a direct edit gets overwritten). The user installs them on the host with
