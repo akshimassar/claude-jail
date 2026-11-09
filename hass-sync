@@ -1,5 +1,5 @@
 #!/bin/bash
-# hass-sync init|pull|push
+# hass-sync init|pull|push [--yes] [--reload] [--restart]
 # Host-side (outside the sandbox) sync of the Home Assistant YAML config through git:
 #
 #   HA /config (git, receive.denyCurrentBranch=updateInstead)
@@ -14,7 +14,10 @@
 #   pull  commit pending UI edits on HA and fetch them into the host clone
 #   push  pull; fetch the sandbox main; require a fast-forward that touches only allowed paths
 #         with regular files; show it, ask, push to HA; check config (roll back if invalid);
-#         reload, optionally restart
+#         ask whether to reload or restart
+#         --yes      push without asking; reload/restart only if given as flags
+#         --reload   reload YAML without asking
+#         --restart  restart HA without asking (instead of reloading)
 #
 # Env: HASS_SSH (default hass.local, ssh config Host), HASS_CONFIG_DIR (/config), HASS_URL (http://hass.local),
 #      HASS_HOST_REPO (~/.hass-config-git), HASS_AI_REPO (~/.hass-config-git-for-ai),
@@ -129,6 +132,15 @@ cmd_pull() {
 }
 
 cmd_push() {
+  local yes=0 after=
+  for arg; do
+    case "$arg" in
+      --yes) yes=1 ;;
+      --reload) [ "$after" = restart ] || after=reload ;;
+      --restart) after=restart ;;
+      *) die "unknown push option: $arg" ;;
+    esac
+  done
   cmd_pull
   hgit -c fetch.fsckObjects=true fetch -q "file://$AI_REPO" +main:refs/ai/main
   base=$(hgit rev-parse main)
@@ -157,7 +169,7 @@ cmd_push() {
   echo
   hgit diff --stat "$base" "$new"
   echo
-  hgit --no-pager diff --color=always "$base" "$new" | less -R
+  hgit --no-pager diff --color=always "$base" "$new"
   risky=$(hgit diff "$base" "$new" |
     grep -E '^\+.*(shell_command|command_line|rest_command|python_script|!secret|!include|!env_var|auth_providers|allowlist_external|trusted_)' || true)
   if [ -n "$risky" ]; then
@@ -174,7 +186,7 @@ cmd_push() {
     echo "Changed www/ files; served without login, the diff does not show binaries:" >&2
     printf '%s\n' "$www" | sed -E 's/\.(js|mjs|html?|svg)$/& (can run code in your session)/I; s/^/  /' >&2
   fi
-  ask "Push to $HASS_SSH:$HA_DIR?" || exit 0
+  [ "$yes" = 1 ] || ask "Push to $HASS_SSH:$HA_DIR?" || exit 0
 
   hgit push -q origin "$new:refs/heads/main" ||
     die "push refused (UI edit in the meantime?); run hass-sync push again"
@@ -190,18 +202,26 @@ cmd_push() {
     hgit update-ref refs/heads/main "$base" "$new"
     exit 1
   fi
-  echo "Config valid, reloading YAML..."
-  api /api/services/homeassistant/reload_all >/dev/null
-  echo "Deployed to HA and reloaded: $(hgit log --oneline -1 main)"
-  if ask "Restart Home Assistant (only needed for non-reloadable changes)?"; then
-    api /api/services/homeassistant/restart >/dev/null ||
-      echo "Restart requested (an error here is usual: HA drops the connection while restarting)"
+  echo "Config valid, deployed to HA: $(hgit log --oneline -1 main)"
+  if [ -z "$after" ] && [ "$yes" = 0 ]; then
+    if ask "Reload YAML?"; then after=reload
+    elif ask "Restart Home Assistant (only needed for non-reloadable changes)?"; then after=restart
+    fi
   fi
+  case "$after" in
+    reload)
+      api /api/services/homeassistant/reload_all >/dev/null
+      echo "Reloaded YAML." ;;
+    restart)
+      api /api/services/homeassistant/restart >/dev/null ||
+        echo "Restart requested (an error here is usual: HA drops the connection while restarting)" ;;
+    *) echo "Not reloaded; changes take effect on the next reload or restart." ;;
+  esac
 }
 
 case "${1:-}" in
   init) cmd_init ;;
   pull) cmd_pull ;;
-  push) cmd_push ;;
-  *) echo "usage: hass-sync init|pull|push" >&2; exit 2 ;;
+  push) shift; cmd_push "$@" ;;
+  *) echo "usage: hass-sync init|pull|push [--yes] [--reload] [--restart]" >&2; exit 2 ;;
 esac

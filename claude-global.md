@@ -59,7 +59,7 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   `main`, after `git fetch origin && git rebase origin/main` (picks up UI edits once the user ran
   `hass-sync pull`). `hass-sync push` fetches my main, requires a fast-forward touching only
   allowed paths as regular files, shows the diff, asks, pushes, checks config (rolls back if
-  invalid) and reloads.
+  invalid) and reloads or restarts (`--yes`, `--reload`, `--restart` skip the questions).
 - Tracked: configuration.yaml, automations/scripts/scenes.yaml, climate.yaml,
   light_double_click.yaml, automations/, templates/, packages/, dashboards/, www/dashboards/,
   blueprints/. No secrets.yaml, .storage, databases, custom_components, zigbee2mqtt or the rest
