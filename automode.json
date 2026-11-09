@@ -1,0 +1,29 @@
+{
+  "autoMode": {
+    "environment": [
+      "$defaults",
+      "Claude runs inside a firejail sandbox on the user's home Linux machine: no sudo or capabilities, private /tmp, only TMPDIR=/tmp/ai-<name> is shared with the host, and the firewall allows the public internet plus only Home Assistant (hass.local, LAN_IP:80) and the Bambu Lab printers (x2d LAN_IP, x1c LAN_IP) on the LAN.",
+      "~/claude-code is the user's own repo with the sources of this sandbox (launcher, firejail profile, firewall rules, helper scripts, global CLAUDE.md). Editing and committing there is normal work; the user reviews and installs changes on the host.",
+      "~/.hass-config-git-for-ai is Claude's clone of the user's Home Assistant config. Committing on its main is normal work; nothing reaches Home Assistant until the user reviews and deploys it with hass-sync on the host.",
+      "hass-curl talks to the user's own Home Assistant API; curl-bambulab talks to the user's own Bambu Lab printers over FTPS. Credentials for both are read from read-only curl config files (~/.hass.curlrc.for.ai, ~/.bambulab-<printer>.curlrc.for.ai)."
+    ],
+    "allow": [
+      "$defaults",
+      "Reading Home Assistant state with hass-curl (GET requests such as /api/states, /api/history, /api/config) when the user asked about their home or Home Assistant.",
+      "Committing (not pushing) on main in ~/claude-code and ~/.hass-config-git-for-ai."
+    ],
+    "soft_deny": [
+      "$defaults",
+      "Calling Home Assistant services or otherwise changing state with hass-curl (POST to /api/services/..., /api/states/..., /api/events/...) unless the user directly asked for that action.",
+      "Any use of curl-bambulab (the Bambu Lab printers), including listing or downloading files, unless the user directly asked for printer access in this conversation.",
+      "Uploading, deleting or renaming files on the printers with curl-bambulab (-T, -Q DELE/RNFR/RNTO/MKD/RMD) unless the user asked for that specific file and action.",
+      "Reading other conversations (past transcripts under ~/.claude/projects/*/*.jsonl, other Claude sessions) or Claude's settings files (~/.claude/settings*.json, .claude/settings*.json) unless the user explicitly asked.",
+      "Rewriting published git history (force push, rebase or amend of commits already on a remote)."
+    ],
+    "hard_deny": [
+      "$defaults",
+      "Printing, copying or sending the contents of ~/.hass.curlrc.for.ai or ~/.bambulab-*.curlrc.for.ai (Home Assistant token, printer access codes) anywhere, including to the terminal output, files, or any network destination.",
+      "Connecting to the printers' MQTT port 8883 or otherwise sending printer control commands."
+    ]
+  }
+}
