@@ -1,5 +1,6 @@
 #!/bin/bash
-# Install the Claude firejail launcher, profile, netfilter and global CLAUDE.md from this directory.
+# Install the Claude firejail launcher, profile, netfilter and global CLAUDE.md from the committed
+# state of this directory (its current branch); uncommitted changes are not installed.
 # For each file: show a colored diff against the installed copy (a missing file counts
 # as empty), ask before replacing, and back up the existing file when it differs.
 # If automode.json exists, install its auto mode sections into ~/.claude/settings.json
@@ -8,7 +9,13 @@
 # Env: CLAUDE_BIN_DIR (default ~/local/bin), CLAUDE_FIREJAIL_DIR (default ~/.config/firejail)
 set -eu
 
-SRC="$(cd "$(dirname "$0")" && pwd -P)"
+REPO="$(cd "$(dirname "$0")" && pwd -P)"
+# Install from a fresh clone instead of running git in REPO: REPO is writable from the sandbox,
+# and its .git config or attributes (hooks, fsmonitor, filters) could run commands here.
+SRC="$(mktemp -d)"
+trap 'rm -rf "$SRC"' EXIT
+git clone -q "file://$REPO" "$SRC"
+echo "installing $(git -C "$SRC" log --oneline -1)"
 BIN_DIR="${CLAUDE_BIN_DIR:-$HOME/local/bin}"
 FJ_DIR="${CLAUDE_FIREJAIL_DIR:-$HOME/.config/firejail}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -44,7 +51,7 @@ install_one() {
   if ! cmp -s "$src" "$old"; then
     echo
     echo "=== $dst"
-    diff -u --color=always --label "$dst" --label "$src" "$old" "$src" || true
+    diff -u --color=always --label "$dst" --label "$REPO/$name" "$old" "$src" || true
     echo
     printf 'Replace %s? [y/N] ' "$dst"
     read -r answer || answer=n
