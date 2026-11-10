@@ -60,8 +60,12 @@ dbus-system none
 
 # ---------- Devices ----------
 # No webcam, U2F keys, input devices or GPU. Sound is allowed for voice mode
-# (nosound would also block the pipewire socket above)
+# (nosound would also block the pulse socket above)
 private-dev
+# Sound only through the pulse socket: hide what nosound hides that the whitelists,
+# private-tmp and nogroups do not (firejail 0.9.80 fs_dev_disable_sound)
+blacklist /dev/snd
+blacklist /dev/shm/jack*
 novideo
 nou2f
 noinput
