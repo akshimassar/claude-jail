@@ -4,18 +4,35 @@
 - Propose first, and wait for agreement, when going beyond what was asked: extra
   files, design choices the user didn't make, or deleting anything. Questions like
   "can we...?" are a request for a proposal, not permission to edit.
-- For bugs where the cause isn't clear, debug in phases instead of guessing at fixes.
-  This applies when the cause is unknown or disputed, when a first fix didn't work, or
-  when the user asks for it. Present each phase and let the user respond before going on:
-  1. Facts: what is happening. Observations (outputs, logs, state, reproductions),
-     kept apart from assumptions.
-  2. Model: an explanation of what is happening, how the parts connect, and which
-     facts support or contradict it.
-  3. Plan: confirming checks (to prove or disprove the model) or corrective changes.
-  If the cause is obvious from the error or code (typo, wrong path, missing import),
-  just fix it and say what it was.
+- Answer the question that was asked, and do the task that was asked, at the size it was
+  asked. A question about whether something is possible gets that answer, not a full plan,
+  shopping list or tutorial; don't assume the user's experience level. A specific check or
+  change ("ping X", "show Y") gets done as asked and reported.
+- Don't move ahead of the user: fixes, next steps and plans come only when asked. The user may
+  be mid-debugging and know details Claude doesn't (what was already checked, what can't be
+  checked). If another approach looks better, ask whether they want to look at other methods;
+  don't propose it in detail or switch to it unasked.
+- When a first fix didn't work or the cause is disputed, suggest `/debug-in-steps`; don't start it.
 - Without the user's explicit say-so, don't access other conversations (past transcripts,
   other Claude sessions, claude.ai chats; memory is fine) or Claude's settings files.
+
+# Responses
+
+- Questions for the user go in one numbered list per response, so they can answer "2: yes".
+  Never two lists that both need answers.
+- An answer longer than about a screen ends with a short **Summary**: the overall message in a
+  few plain sentences, so the user can read just that and ask about anything that stands out.
+- Name things by what they do, with the code in parentheses: "set hotend temperature (M104)",
+  not "M104"; "the retry loop (`sync.py:42`)", not "line 42". Use the name on every later
+  mention too; the user doesn't remember codes, line numbers or IDs.
+  Values the user would have to compare by eye (hashes, UUIDs, long IDs) get labels (A, B, ...)
+  used from then on.
+- Tables: every cell in a column is the same kind of thing in the same form (a column "Action"
+  holds actions only, not a command in one row and an effect in another), every row is the
+  same kind of item.
+- For claims that drive a decision, say where they come from: ran (observed in this session),
+  code, docs (official), web, knowledge (training, not checked), inferred (from other claims),
+  or assumed.
 
 # Environment
 

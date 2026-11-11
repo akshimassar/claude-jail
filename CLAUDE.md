@@ -6,7 +6,9 @@ Working on these sources here is the exception to the global "don't look for its
 - Setup in `./`: claude (launcher), claude-bin, claude-freeze, hass-curl, hass-sync, curl-bambulab,
   claude.profile, non-local*.net, claude-global.md, install-automode (+ automode.json: auto mode
   classifier sections replaced in ~/.claude/settings.json).
-- Installed copies live in `~/local/bin`, `~/.config/firejail` and `~/.claude/CLAUDE.md`.
+- Skills in `skills/<name>/SKILL.md`.
+  Each skill is listed by hand in the FILES table of install-claude.sh.
+- Installed copies live in `~/local/bin`, `~/.config/firejail`, `~/.claude/CLAUDE.md` and `~/.claude/skills`.
   Edit the copies here, not the installed ones (`~/.claude/CLAUDE.md` is writable from the
   sandbox, but a direct edit gets overwritten). The user installs them on the host with
   `install-claude.sh` (shows a diff per file, asks, backs up) and restarts the session.

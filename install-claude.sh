@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install the Claude firejail launcher, profile, netfilter and global CLAUDE.md from the committed
+# Install the Claude firejail launcher, profile, netfilter, global CLAUDE.md and skills from the committed
 # state of this directory (its current branch); uncommitted changes are not installed.
 # For each file: show a colored diff against the installed copy (a missing file counts
 # as empty), ask before replacing, and back up the existing file when it differs.
@@ -33,6 +33,9 @@ non-local.net         $FJ_DIR  644
 non-local-and-ha.net  $FJ_DIR  644
 non-local6.net        $FJ_DIR  644
 claude-global.md      $HOME/.claude 644 CLAUDE.md
+skills/debug-in-steps/SKILL.md  $HOME/.claude/skills/debug-in-steps 644 SKILL.md
+skills/be-precise/SKILL.md      $HOME/.claude/skills/be-precise     644 SKILL.md
+skills/human-readable/SKILL.md  $HOME/.claude/skills/human-readable 644 SKILL.md
 "
 
 install_one() {
