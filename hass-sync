@@ -204,9 +204,12 @@ cmd_push() {
   fi
   echo "Config valid, deployed to HA: $(hgit log --oneline -1 main)"
   if [ -z "$after" ] && [ "$yes" = 0 ]; then
-    if ask "Reload YAML?"; then after=reload
-    elif ask "Restart Home Assistant (only needed for non-reloadable changes)?"; then after=restart
-    fi
+    printf 'Reload YAML (y), restart Home Assistant (r, for non-reloadable changes) or neither (n)? [y/r/N] '
+    read -r answer || answer=n
+    case "$answer" in
+      y|Y) after=reload ;;
+      r|R) after=restart ;;
+    esac
   fi
   case "$after" in
     reload)
