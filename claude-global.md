@@ -25,8 +25,8 @@
 - Name things by what they do, with the code in parentheses: "set hotend temperature (M104)",
   not "M104"; "the retry loop (`sync.py:42`)", not "line 42". Use the name on every later
   mention too; the user doesn't remember codes, line numbers or IDs.
-  Values the user would have to compare by eye (hashes, UUIDs, long IDs) get labels (A, B, ...)
-  used from then on.
+  Values the user would have to compare by eye (hashes, UUIDs, long IDs) get labels: their
+  kind plus a letter (hash-A, hash-B, uuid-A, ...), used from then on.
 - Tables: every cell in a column is the same kind of thing in the same form (a column "Action"
   holds actions only, not a command in one row and an effect in another), every row is the
   same kind of item.
