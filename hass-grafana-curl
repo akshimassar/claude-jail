@@ -7,6 +7,10 @@
 set -eu
 
 HOST=http://hass.local:3000
+# The add-on serves Grafana under its ingress path, also on the direct port (everything else
+# redirects there). The token in it is created at add-on install and kept across updates and
+# restores; a reinstall makes a new one (see the redirect: curl -sI http://hass.local:3000/).
+PREFIX=/api/hassio_ingress/NmC1OFCZ2eqrpH8h7HmJGs87Xal9ULbpQ-OuEOHq9p8
 CFG="$HOME/.hass-grafana.curlrc.for.ai"
 
 die() { echo "hass-grafana-curl: $*" >&2; exit 2; }
@@ -44,4 +48,4 @@ while [ $i -lt $n ]; do
   esac
 done
 
-exec curl -sS --fail-with-body --max-time 30 -K "$CFG" -H 'Content-Type: application/json' "$@" "$HOST$path"
+exec curl -sS --fail-with-body --max-time 30 -K "$CFG" -H 'Content-Type: application/json' "$@" "$HOST$PREFIX$path"
