@@ -16,6 +16,8 @@
 
 # Home Assistant (hass.local; keep it fixed with a DHCP reservation)
 -A OUTPUT -p tcp -d LAN_IP --dport 80 -j ACCEPT
+# Grafana add-on on Home Assistant, direct port (enabled in the add-on's Network settings)
+-A OUTPUT -p tcp -d LAN_IP --dport 3000 -j ACCEPT
 
 # Bambu Lab printers (x2d.local, x1c.local; keep them fixed with DHCP
 # reservations). FTPS control on 990; passive data ports are not fixed, so high ports stay open

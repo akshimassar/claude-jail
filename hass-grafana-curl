@@ -1,0 +1,47 @@
+#!/bin/sh
+# hass-grafana-curl /api/<path> [-G] [-X METHOD] [-d JSON] [--data-urlencode k=v] [-H header]
+# curl restricted to the Grafana HTTP API (Home Assistant add-on, direct port). The host is fixed
+# and the service account token comes from the curl config file, so the token cannot be sent to
+# any other host. Queries VictoriaMetrics through the datasource proxy:
+# /api/datasources/proxy/uid/<uid>/api/v1/query. Used with the allow rule Bash(hass-grafana-curl /api/*).
+set -eu
+
+HOST=http://hass.local:3000
+CFG="$HOME/.hass-grafana.curlrc.for.ai"
+
+die() { echo "hass-grafana-curl: $*" >&2; exit 2; }
+
+[ $# -ge 1 ] || die "usage: hass-grafana-curl /api/<path> [-G] [-X METHOD] [-d JSON] [--data-urlencode k=v] [-H header]"
+path="$1"; shift
+case "$path" in
+  /api/*) ;;
+  *) die "path must start with /api/" ;;
+esac
+case "$path" in
+  *..*|*://*|*@*|*' '*) die "unsafe path" ;;
+esac
+
+# Only these curl options are accepted; everything else (extra URLs, -K, --next, -o, ...) is refused.
+# Grafana expects JSON bodies, so Content-Type is always application/json.
+n=$#
+i=0
+while [ $i -lt $n ]; do
+  opt="$1"; shift; i=$((i+1))
+  case "$opt" in
+    -G) set -- "$@" -G ;;
+    -X|--request|-d|--data|--data-urlencode|-H|--header)
+      [ $i -lt $n ] || die "$opt needs a value"
+      val="$1"; shift; i=$((i+1))
+      case "$opt" in
+        -X|--request) case "$val" in GET|POST|PUT|PATCH|DELETE) ;; *) die "method refused: $val" ;; esac ;;
+        -d|--data) case "$val" in @*) die "file upload refused" ;; esac ;;
+        --data-urlencode) case "${val%%=*}" in *@*) die "file upload refused" ;; esac ;;
+        -H|--header) case "$val" in [Aa]uthorization:*|[Hh]ost:*|[Cc]ookie:*) die "header refused" ;; esac ;;
+      esac
+      set -- "$@" "$opt" "$val"
+      ;;
+    *) die "option refused: $opt" ;;
+  esac
+done
+
+exec curl -sS --fail-with-body --max-time 30 -K "$CFG" -H 'Content-Type: application/json' "$@" "$HOST$path"

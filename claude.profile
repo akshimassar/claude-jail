@@ -13,6 +13,9 @@ whitelist ${HOME}/.cache/claude
 # Home Assistant: curl wrapper and its token (curl config with the Authorization header)
 whitelist-ro ${HOME}/local/bin/hass-curl
 whitelist-ro ${HOME}/.hass.curlrc.for.ai
+# Grafana (Home Assistant add-on): curl wrapper and its service account token (curl config)
+whitelist-ro ${HOME}/local/bin/hass-grafana-curl
+whitelist-ro ${HOME}/.hass-grafana.curlrc.for.ai
 # Bambu Lab printers: curl wrapper and one curl config per printer (user bblp, LAN access code)
 whitelist-ro ${HOME}/local/bin/curl-bambulab
 whitelist-ro ${HOME}/.bambulab-x2d.curlrc.for.ai

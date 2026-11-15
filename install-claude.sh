@@ -26,6 +26,7 @@ claude                $BIN_DIR 755
 claude-bin            $BIN_DIR 755
 claude-freeze         $BIN_DIR 755
 hass-curl             $BIN_DIR 755
+hass-grafana-curl     $BIN_DIR 755
 hass-sync             $BIN_DIR 755
 curl-bambulab         $BIN_DIR 755
 claude.profile        $FJ_DIR  644
