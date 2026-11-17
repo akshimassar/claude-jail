@@ -37,13 +37,13 @@ allowed() {
   case "$1" in
     .gitignore) return 0 ;;
     .git*|*/.git*) return 1 ;;  # .gitattributes could hide later diffs, .gitmodules
-    configuration.yaml|climate.yaml|light_double_click.yaml|automations/*|templates/*|packages/*|dashboards/*|www/dashboards/*) return 0 ;;
+    configuration.yaml|climate.yaml|light_double_click.yaml|automations/*|templates/*|packages/*|dashboards/*|www/dashboards/*|www/custom-sidebar-config.yaml) return 0 ;;
     *) return 1 ;;
   esac
 }
 
 # Tracked in the HA repo; everything else (secrets.yaml, .storage, databases, logs, tts, www,
-# custom_components, zigbee2mqtt, www apart from www/dashboards) stays out of git and never reaches
+# custom_components, zigbee2mqtt, www apart from www/dashboards and the custom-sidebar config) stays out of git and never reaches
 # the sandbox.
 GITIGNORE='/*
 !/.gitignore
@@ -60,7 +60,8 @@ GITIGNORE='/*
 !/blueprints/
 !/www/
 /www/*
-!/www/dashboards/'
+!/www/dashboards/
+!/www/custom-sidebar-config.yaml'
 
 die() { echo "hass-sync: $*" >&2; exit 1; }
 

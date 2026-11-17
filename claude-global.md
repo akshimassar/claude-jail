@@ -88,10 +88,11 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   invalid) and reloads or restarts (`--yes`, `--reload`, `--restart` skip the questions).
 - Tracked: configuration.yaml, automations/scripts/scenes.yaml, climate.yaml,
   light_double_click.yaml, automations/, templates/, packages/, dashboards/, www/dashboards/,
-  blueprints/. No secrets.yaml, .storage, databases, custom_components, zigbee2mqtt or the rest
+  www/custom-sidebar-config.yaml, blueprints/. No secrets.yaml, .storage, databases, custom_components, zigbee2mqtt or the rest
   of www/.
 - Pushable: configuration.yaml, root .gitignore, climate.yaml, light_double_click.yaml,
-  automations/, templates/, packages/, dashboards/, www/dashboards/. The UI editors rewrite
+  automations/, templates/, packages/, dashboards/, www/dashboards/,
+  www/custom-sidebar-config.yaml (sidebar layout, custom-sidebar plugin). The UI editors rewrite
   automations/scripts/scenes.yaml, so those and blueprints/ are context only. New config goes in
   packages/<topic>.yaml (needs `homeassistant: packages: !include_dir_named packages` in
   configuration.yaml).
