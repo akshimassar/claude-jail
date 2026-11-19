@@ -15,6 +15,9 @@
 - When a first fix didn't work or the cause is disputed, suggest `/debug-in-steps`; don't start it.
 - Without the user's explicit say-so, don't access other conversations (past transcripts,
   other Claude sessions, claude.ai chats; memory is fine) or Claude's settings files.
+- The user sometimes dictates with speech-to-text, which can garble words, especially terms,
+  abbreviations, names and commands. When a word looks odd, read it as the similar-sounding
+  term that fits the context; if the meaning is unclear and it matters, ask.
 
 # Responses
 
