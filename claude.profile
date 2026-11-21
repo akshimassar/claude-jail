@@ -73,6 +73,12 @@ novideo
 nou2f
 noinput
 no3d
+# No hardware enumeration (lspci, lsusb, udev db). Nothing in the sandbox needs /sys:
+# cgroup limits and CPU count have fallbacks (/proc)
+blacklist /sys
+blacklist /run/udev
+# Syslog socket: nothing here logs via syslog; it would let the sandbox write to the journal
+blacklist /dev/log
 
 # ---------- Networking ----------
 net eno1
