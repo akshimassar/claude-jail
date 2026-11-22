@@ -1,5 +1,5 @@
 #!/bin/bash
-# hass-sync init|pull|push [--yes] [--reload] [--restart]
+# hass-sync init|pull|push [--yes] [--reload] [--restart] | resources [--yes]
 # Host-side (outside the sandbox) sync of the Home Assistant YAML config through git:
 #
 #   HA /config (git, receive.denyCurrentBranch=updateInstead)
@@ -14,10 +14,17 @@
 #   pull  commit pending UI edits on HA and fetch them into the host clone
 #   push  pull; fetch the sandbox main; require a fast-forward that touches only allowed paths
 #         with regular files; show it, ask, push to HA; check config (roll back if invalid);
-#         set the sandbox clone's origin/main to what is deployed; ask whether to reload or restart
-#         --yes      push without asking; reload/restart only if given as flags
+#         set the sandbox clone's origin/main to what is deployed; sync dashboard resources; ask
+#         whether to reload or restart
+#         --yes      push and sync resources without asking; reload/restart only if given as flags
 #         --reload   reload YAML without asking
 #         --restart  restart HA without asking (instead of reloading)
+#   resources  sync the dashboard resources (Settings > Dashboards > Resources) with
+#         dashboards/resources.txt in the deployed main: one /local/dashboards/<file>.js per line
+#         (# comments), each a JavaScript module at ?v=<git blob hash of the file>. Creates,
+#         updates (file changed) and deletes (line removed) only /local/dashboards/ resources;
+#         shows the plan and asks (--yes: don't ask). Over the WebSocket API with the admin token
+#         (HA has no REST endpoint for resources). Skipped if resources.txt is not deployed.
 #
 # Env: HASS_SSH (default hass.local, ssh config Host), HASS_CONFIG_DIR (/config), HASS_URL (http://hass.local),
 #      HASS_HOST_REPO (~/.hass-config-git), HASS_AI_REPO (~/.hass-config-git-for-ai),
@@ -112,6 +119,184 @@ os.close(wfd)
 os.rename(tmp, "main", src_dir_fd=fd, dst_dir_fd=fd)
 PYEOF
     echo "hass-sync: could not update origin/main in $AI_REPO; run git fetch there" >&2
+}
+
+# Dashboard resources over the HA WebSocket API (no REST endpoint exists), stdlib only.
+# argv: HA URL, curl config with the admin token, 1 = don't ask, wanted resource URLs.
+RESOURCES_PY=$(cat <<'PYEOF'
+import base64, json, os, re, socket, struct, sys
+from urllib.parse import urlsplit
+
+base, curlrc, yes, want = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4:]
+PREFIX = "/local/dashboards/"
+
+def die(msg):
+    sys.exit("hass-sync: " + msg)
+
+m = re.search(r"Bearer\s+([^\s\"']+)", open(curlrc).read())
+if not m:
+    die("no 'Authorization: Bearer' token in " + curlrc)
+token = m.group(1)
+
+class WS:
+    def __init__(self, base):
+        u = urlsplit(base)
+        if u.scheme != "http":
+            die("resources: only http:// HASS_URL is supported")
+        self.s = socket.create_connection((u.hostname, u.port or 80), timeout=30)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.s.sendall((f"GET /api/websocket HTTP/1.1\r\nHost: {u.netloc}\r\nUpgrade: websocket\r\n"
+                        f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+                        "Sec-WebSocket-Version: 13\r\n\r\n").encode())
+        self.buf = b""
+        while b"\r\n\r\n" not in self.buf:
+            self.buf += self._recv()
+        head, self.buf = self.buf.split(b"\r\n\r\n", 1)
+        if not head.startswith(b"HTTP/1.1 101"):
+            die("resources: WebSocket upgrade refused: " + head.split(b"\r\n")[0].decode(errors="replace"))
+        self.id = 0
+
+    def _recv(self):
+        data = self.s.recv(65536)
+        if not data:
+            die("resources: connection closed by HA")
+        return data
+
+    def _read(self, n):
+        while len(self.buf) < n:
+            self.buf += self._recv()
+        data, self.buf = self.buf[:n], self.buf[n:]
+        return data
+
+    def _frame(self, op, data):
+        n = len(data)
+        head = bytes([0x80 | op])
+        if n < 126:
+            head += bytes([0x80 | n])
+        elif n < 65536:
+            head += bytes([0x80 | 126]) + struct.pack("!H", n)
+        else:
+            head += bytes([0x80 | 127]) + struct.pack("!Q", n)
+        mask = os.urandom(4)
+        self.s.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def send(self, msg):
+        self._frame(1, json.dumps(msg).encode())
+
+    def recv(self):
+        parts = []
+        while True:
+            b0, b1 = self._read(2)
+            op, n = b0 & 0x0F, b1 & 0x7F
+            if n == 126:
+                n = struct.unpack("!H", self._read(2))[0]
+            elif n == 127:
+                n = struct.unpack("!Q", self._read(8))[0]
+            mask = self._read(4) if b1 & 0x80 else None
+            data = self._read(n)
+            if mask:
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+            if op == 8:
+                die("resources: connection closed by HA")
+            if op == 9:
+                self._frame(10, data)
+            elif op in (0, 1, 2):
+                parts.append(data)
+                if b0 & 0x80:
+                    return json.loads(b"".join(parts))
+
+    def call(self, **msg):
+        self.id += 1
+        msg["id"] = self.id
+        self.send(msg)
+        while True:
+            r = self.recv()
+            if r.get("id") == self.id:
+                break
+        if not r.get("success"):
+            die(f"resources: {msg['type']} failed: {r.get('error')}")
+        return r.get("result")
+
+ws = WS(base)
+ws.recv()  # auth_required
+ws.send({"type": "auth", "access_token": token})
+r = ws.recv()
+if r.get("type") != "auth_ok":
+    die("resources: authentication failed: " + r.get("message", r.get("type", "")))
+
+path = lambda url: url.split("?", 1)[0]
+want_paths = {path(u) for u in want}
+plan, have = [], {}
+for res in ws.call(type="lovelace/resources/list"):
+    p = path(res["url"])
+    if not p.startswith(PREFIX):
+        continue
+    if p in want_paths and p not in have:
+        have[p] = res
+    else:
+        plan.append(("delete", res, None))
+for u in want:
+    res = have.get(path(u))
+    if res is None:
+        plan.append(("create", None, u))
+    elif res["url"] != u or res["type"] != "module":
+        plan.append(("update", res, u))
+
+if not plan:
+    print("Dashboard resources up to date.")
+    sys.exit(0)
+print("Dashboard resource changes:")
+for action, res, u in plan:
+    if action == "create":
+        print(f"  create {u} (JavaScript module)")
+    elif action == "update":
+        print(f"  update {res['url']} ({res['type']}) -> {u} (module)")
+    else:
+        print(f"  delete {res['url']} ({res['type']})")
+if not yes:
+    try:
+        answer = input("Apply? [y/N] ")
+    except EOFError:
+        answer = ""
+    if answer not in ("y", "Y"):
+        print("Resources not changed.")
+        sys.exit(0)
+for action, res, u in plan:
+    if action == "create":
+        ws.call(type="lovelace/resources/create", res_type="module", url=u)
+    elif action == "update":
+        ws.call(type="lovelace/resources/update", resource_id=res["id"], res_type="module", url=u)
+    else:
+        ws.call(type="lovelace/resources/delete", resource_id=res["id"])
+print("Dashboard resources updated; refresh open dashboards to load them.")
+PYEOF
+)
+
+cmd_resources() {
+  local yes=0 line p f blob
+  for arg; do
+    case "$arg" in
+      --yes) yes=1 ;;
+      *) die "unknown resources option: $arg" ;;
+    esac
+  done
+  [ -d "$HOST_REPO" ] || die "$HOST_REPO missing; run: hass-sync init"
+  local list want=()
+  list=$(hgit show main:dashboards/resources.txt 2>/dev/null) ||
+    { echo "No dashboards/resources.txt deployed; dashboard resources left alone."; return 0; }
+  while IFS= read -r line; do
+    line="${line%%#*}"
+    p=$(printf '%s' "$line" | tr -d '[:space:]')
+    [ -n "$p" ] || continue
+    # Segments start with no dot (no ..), so the file stays under www/dashboards/
+    [[ "$p" =~ ^/local/dashboards/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\.js$ ]] ||
+      die "resources.txt: not a /local/dashboards/<file>.js path: $line"
+    f="www/dashboards/${p#/local/dashboards/}"
+    blob=$(hgit rev-parse --verify -q "main:$f") || die "resources.txt: $f is not in the deployed main"
+    case " ${want[*]} " in *" $p?v="*) continue ;; esac
+    want+=("$p?v=${blob:0:8}")
+  done <<<"$list"
+  python3 -I -c "$RESOURCES_PY" "$HA_URL" "$CURLRC" "$yes" "${want[@]}"
 }
 
 cmd_init() {
@@ -234,6 +419,8 @@ cmd_push() {
     exit 1
   fi
   echo "Config valid, deployed to HA: $(hgit log --oneline -1 main)"
+  ( if [ "$yes" = 1 ]; then cmd_resources --yes; else cmd_resources; fi ) ||
+    echo "hass-sync: dashboard resources not synced; run hass-sync resources" >&2
   if [ -z "$after" ] && [ "$yes" = 0 ]; then
     printf 'Reload YAML (y), restart HA (r) or neither (n)? [y/r/N] '
     read -r answer || answer=n
@@ -257,5 +444,6 @@ case "${1:-}" in
   init) cmd_init ;;
   pull) cmd_pull ;;
   push) shift; cmd_push "$@" ;;
-  *) echo "usage: hass-sync init|pull|push [--yes] [--reload] [--restart]" >&2; exit 2 ;;
+  resources) shift; cmd_resources "$@" ;;
+  *) echo "usage: hass-sync init|pull|push [--yes] [--reload] [--restart] | resources [--yes]" >&2; exit 2 ;;
 esac

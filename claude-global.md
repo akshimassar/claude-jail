@@ -96,7 +96,8 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   `main`, after `git fetch origin && git rebase origin/main` (picks up UI edits once the user ran
   `hass-sync pull`). `hass-sync push` fetches my main, requires a fast-forward touching only
   allowed paths as regular files, shows the diff, asks, pushes, checks config (rolls back if
-  invalid), sets my clone's `origin/main` to what is deployed and reloads or restarts (`--yes`,
+  invalid), sets my clone's `origin/main` to what is deployed, syncs dashboard resources and
+  reloads or restarts (`--yes`,
   `--reload`, `--restart` skip the questions). UI edits brought in by `hass-sync pull` show up
   only after my `git fetch origin`; to check what is deployed, read
   `git -C ~/.hass-config-git log main`.
@@ -114,3 +115,7 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   `lovelace: dashboards:` in a package; the url key needs a hyphen. A new dashboard needs a
   restart; an edit shows on browser refresh. check_config does not validate dashboard files.
   Assets go in www/dashboards/, referenced as /local/dashboards/<file>; served without login.
+  Custom cards (www/dashboards/<card>.js): list them in dashboards/resources.txt, one
+  /local/dashboards/<card>.js per line, no ?v=. `hass-sync push` (or `hass-sync resources`) makes
+  the dashboard resources match it (JavaScript module, ?v= = hash of the file, so no manual
+  bump; removed lines are deleted), touching only /local/dashboards/ resources.
