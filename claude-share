@@ -3,9 +3,10 @@
 # Host-only. The jail is that of project <name> (/tmp/ai-<name>); without --project, that of
 # the current AI-<name> tmux session (e.g. its terminal window), found from AI_DIR (the
 # launcher's work dir), else from the tmux session environment.
-# Bind-mounts each <dir> at /tmp/ai-<project>/<basename of dir>, without restarting
-# the jail: the jail's /tmp/ai-<project> is a slave bind of the host's, so host mounts made
-# under it show up inside. The directories appear there, not at their real paths.
+# Bind-mounts each <dir> (under $HOME) at /tmp/ai-<project>/<its path relative to $HOME>,
+# without restarting the jail: the jail's /tmp/ai-<project> is a slave bind of the host's, so
+# host mounts made under it show up inside. The directories appear there, not at their real
+# paths.
 # Keeps running; Ctrl+C (or SIGTERM/SIGHUP) unmounts them all and removes the mountpoints.
 # Runs sudo mount/umount, printing each command first. Passwordless with the sudoers line
 #   <user> ALL=(root) NOPASSWD: /usr/bin/mount, /usr/bin/umount
@@ -47,38 +48,73 @@ jail_tmp="/tmp/ai-$project"
 [ -d "$jail_tmp" ] && [ ! -L "$jail_tmp" ] && [ -O "$jail_tmp" ] \
   || die "$jail_tmp is not a directory owned by you; is the jail of '$project' running?"
 
-mounted=()
+mounted=() created=()
 cleanup() {
   trap '' INT TERM HUP
   [ -z "${sleep_pid:-}" ] || kill "$sleep_pid" 2>/dev/null || true
-  local dst
-  for dst in "${mounted[@]}"; do
+  local i dst
+  for ((i = ${#mounted[@]} - 1; i >= 0; i--)); do
+    dst="${mounted[i]}"
     if [ -L "$dst" ]; then
       echo "claude-share: $dst is now a symlink; not unmounting it" >&2
     elif run_sudo /usr/bin/umount -- "$dst"; then
-      rmdir -- "$dst"
       echo "unshared $dst"
     else
       echo "claude-share: $dst is still mounted; retry with: sudo umount -- '$dst'" >&2
     fi
   done
+  # Mountpoints and the parent dirs made for them; a dir still in use stays.
+  for ((i = ${#created[@]} - 1; i >= 0; i--)); do
+    rmdir -- "${created[i]}" 2>/dev/null || true
+  done
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
+# Each <dir> must be under $HOME; it is mounted at the same path relative to $HOME, so
+# ~/kicad and ~/.config/kicad become /tmp/ai-<project>/kicad and .../.config/kicad.
+# The relative path is taken as given (symlinks in it not resolved), the mount source is the
+# resolved directory.
+home="$(realpath -e -- "$HOME")"
+srcs=() rels=()
 for dir in "$@"; do
-  src="$(realpath -e -- "$dir")" || die "no such directory: $dir"
-  [ -d "$src" ] || die "not a directory: $src"
-  dst="$jail_tmp/$(basename -- "$src")"
-  # A fresh mountpoint: fails if anything (file, dir or symlink) is already there. The jail
-  # could still swap it for a symlink between this and the mount; that window is accepted.
-  mkdir -m 700 -- "$dst" 2>/dev/null \
-    || die "$dst already exists (left over, or two directories with the same name?)"
-  [ ! -L "$dst" ] && [ -d "$dst" ] && [ -O "$dst" ] || die "$dst changed after mkdir; not mounting"
+  given="$(realpath -s -e -- "$dir")" || die "no such directory: $dir"
+  [ -d "$given" ] || die "not a directory: $given"
+  case "$given" in
+    "$home"/*) rel="${given#"$home"/}" ;;
+    *) die "not under $home: $given" ;;
+  esac
+  for r in "${rels[@]}"; do
+    case "$rel/" in "$r"/*) die "~/$rel is inside or same as ~/$r; share one of them" ;; esac
+    case "$r/" in "$rel"/*) die "~/$r is inside ~/$rel; share one of them" ;; esac
+  done
+  srcs+=("$(realpath -e -- "$given")") rels+=("$rel")
+done
+
+# The path is built one component at a time: none may be a symlink (the jail could point it
+# anywhere) or a mountpoint (a dir made there would land in the shared host dir). The last
+# component must be new. The jail could still swap a component for a symlink between these
+# checks and the mount; that window is accepted.
+for i in "${!rels[@]}"; do
+  src="${srcs[i]}" rel="${rels[i]}" dst="$jail_tmp"
+  IFS=/ read -ra parts <<< "$rel"
+  for j in "${!parts[@]}"; do
+    dst="$dst/${parts[j]}"
+    [ ! -L "$dst" ] || die "$dst is a symlink; not mounting"
+    if [ ! -e "$dst" ]; then
+      mkdir -m 700 -- "$dst"
+      created+=("$dst")
+    elif [ "$j" = $((${#parts[@]} - 1)) ]; then
+      die "$dst already exists (left over from an earlier share?)"
+    fi
+    [ ! -L "$dst" ] && [ -d "$dst" ] && [ -O "$dst" ] \
+      || die "$dst is not a directory owned by you; not mounting"
+    ! mountpoint -q -- "$dst" || die "$dst is a mountpoint; not mounting under it"
+  done
   if [ "$ro" = 1 ]; then
-    run_sudo /usr/bin/mount --bind -o ro -- "$src" "$dst" || { rmdir -- "$dst"; die "mount failed"; }
+    run_sudo /usr/bin/mount --bind -o ro -- "$src" "$dst" || die "mount failed"
   else
-    run_sudo /usr/bin/mount --bind -- "$src" "$dst" || { rmdir -- "$dst"; die "mount failed"; }
+    run_sudo /usr/bin/mount --bind -- "$src" "$dst" || die "mount failed"
   fi
   mounted+=("$dst")
   echo "shared $src -> $dst ($([ "$ro" = 1 ] && echo read-only || echo read-write))"
