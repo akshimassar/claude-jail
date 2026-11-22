@@ -3,7 +3,7 @@
 Sources of the sandbox Claude runs in (the environment itself is described in the global
 `~/.claude/CLAUDE.md`, installed from `claude-global.md` here).
 Working on these sources here is the exception to the global "don't look for its sources" rule.
-- Setup in `./`: claude (launcher), claude-bin, claude-freeze, hass-curl, hass-sync, curl-bambulab,
+- Setup in `./`: claude (launcher), claude-bin, claude-freeze, hass-curl, hass-sync, curl-bambulab, jail-share,
   claude.profile, non-local*.net, claude-global.md, install-automode (+ automode.json: auto mode
   classifier sections replaced in ~/.claude/settings.json).
 - Skills in `skills/<name>/SKILL.md`.

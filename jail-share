@@ -1,0 +1,56 @@
+#!/bin/sh
+# jail-share [--ro] <dir> <project>   share <dir> with the running jail of <project>
+# jail-share -u <dir> <project>       stop sharing it
+# Host-only. Bind-mounts <dir> at /tmp/ai-<project>/<basename of dir>, without restarting the
+# jail: the jail's /tmp/ai-<project> is a slave bind of the host's, so host mounts made under
+# it show up inside. The directory appears there, not at its real path. The mount stays until
+# -u, also after the jail ends, and survives a restart of the same project.
+# Runs sudo mount/umount, printing each command first. Passwordless with the sudoers line
+#   <user> ALL=(root) NOPASSWD: /usr/bin/mount, /usr/bin/umount
+set -eu
+
+die() { echo "jail-share: $*" >&2; exit 2; }
+run_sudo() { echo "sudo: $*" >&2; sudo "$@"; }
+
+undo=0 ro=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -u) undo=1 ;;
+    --ro) ro=1 ;;
+    -*) die "unknown option $1" ;;
+    *) break ;;
+  esac
+  shift
+done
+[ $# -eq 2 ] || die "usage: jail-share [--ro] <dir> <project> | jail-share -u <dir> <project>"
+
+src="$(realpath -e -- "$1")"
+jail_tmp="/tmp/ai-$2"
+dst="$jail_tmp/$(basename -- "$src")"
+
+# The jail can write to /tmp/ai-<project>, so it could put a symlink where the mount goes
+# and have root mount (or unmount) somewhere else. The launcher creates /tmp/ai-<project> as
+# a directory owned by the user; the jail cannot replace it, only its entries.
+[ -d "$jail_tmp" ] && [ ! -L "$jail_tmp" ] && [ -O "$jail_tmp" ] \
+  || die "$jail_tmp is not a directory owned by you; is the jail of '$2' running?"
+
+if [ "$undo" = 1 ]; then
+  [ ! -L "$dst" ] || die "$dst is a symlink; not unmounting"
+  mountpoint -q -- "$dst" || die "$dst is not mounted"
+  run_sudo /usr/bin/umount -- "$dst"
+  rmdir -- "$dst"
+  echo "unshared $dst"
+  exit 0
+fi
+
+[ -d "$src" ] || die "not a directory: $src"
+# A fresh mountpoint: fails if anything (file, dir or symlink) is already there. The jail
+# could still swap it for a symlink between this and the mount; that window is accepted.
+mkdir -m 700 -- "$dst" || die "$dst already exists; remove it or pick another directory"
+[ ! -L "$dst" ] && [ -d "$dst" ] && [ -O "$dst" ] || die "$dst changed after mkdir; not mounting"
+if [ "$ro" = 1 ]; then
+  run_sudo /usr/bin/mount --bind -o ro -- "$src" "$dst"
+else
+  run_sudo /usr/bin/mount --bind -- "$src" "$dst"
+fi
+echo "shared $src -> $dst ($([ "$ro" = 1 ] && echo read-only || echo read-write))"
