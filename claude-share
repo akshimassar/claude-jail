@@ -1,6 +1,9 @@
 #!/bin/bash
-# claude-share [--ro] <project> <dir>...   share directories with the running jail of <project>
-# Host-only. Bind-mounts each <dir> at /tmp/ai-<project>/<basename of dir>, without restarting
+# claude-share [--ro] [--project <name>] <dir>...   share directories with a running jail
+# Host-only. The jail is that of project <name> (/tmp/ai-<name>); without --project, that of
+# the current AI-<name> tmux session (e.g. its terminal window), found from AI_DIR (the
+# launcher's work dir), else from the tmux session environment.
+# Bind-mounts each <dir> at /tmp/ai-<project>/<basename of dir>, without restarting
 # the jail: the jail's /tmp/ai-<project> is a slave bind of the host's, so host mounts made
 # under it show up inside. The directories appear there, not at their real paths.
 # Keeps running; Ctrl+C (or SIGTERM/SIGHUP) unmounts them all and removes the mountpoints.
@@ -11,18 +14,31 @@ set -eu
 die() { echo "claude-share: $*" >&2; exit 2; }
 run_sudo() { echo "sudo: $*" >&2; sudo "$@"; }
 
-ro=0
+ro=0 project=
 while [ $# -gt 0 ]; do
   case "$1" in
     --ro) ro=1 ;;
+    --project) [ $# -ge 2 ] || die "--project needs a name"; project="$2"; shift ;;
+    --project=*) project="${1#--project=}" ;;
     -*) die "unknown option $1" ;;
     *) break ;;
   esac
   shift
 done
-[ $# -ge 2 ] || die "usage: claude-share [--ro] <project> <dir>..."
+[ $# -ge 1 ] || die "usage: claude-share [--ro] [--project <name>] <dir>..."
 
-project="$1"; shift
+if [ -z "$project" ]; then
+  ai_dir="${AI_DIR:-}"
+  if [ -z "$ai_dir" ] && [ -n "${TMUX:-}" ]; then
+    line="$(tmux show-environment AI_DIR 2>/dev/null || true)"
+    case "$line" in AI_DIR=*) ai_dir="${line#AI_DIR=}" ;; esac
+  fi
+  [ -n "$ai_dir" ] || die "no AI_DIR; run in the jail's tmux session or pass --project <name>"
+  # Same name as the launcher's TMPDIR: work dir name with . and : replaced by _.
+  project="$(basename -- "$ai_dir")"
+  project="${project//[.:]/_}"
+fi
+case "$project" in */*|.|..) die "bad project name: $project" ;; esac
 jail_tmp="/tmp/ai-$project"
 
 # The jail can write to /tmp/ai-<project>, so it could put a symlink where a mount goes and
