@@ -29,7 +29,7 @@ hass-curl             $BIN_DIR 755
 hass-grafana-curl     $BIN_DIR 755
 hass-sync             $BIN_DIR 755
 curl-bambulab         $BIN_DIR 755
-jail-share            $BIN_DIR 755
+claude-share          $BIN_DIR 755
 claude.profile        $FJ_DIR  644
 non-local.net         $FJ_DIR  644
 non-local-and-ha.net  $FJ_DIR  644
