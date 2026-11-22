@@ -50,6 +50,11 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   nonewprivs, seccomp). For host-side checks, give the user the command; they can drop
   output into the shared TMPDIR.
 - `/tmp` is private; only `TMPDIR=/tmp/ai-<name>` is shared with the host.
+- The user can share host directories into a running jail with `claude-share <dir>...`
+  (host-side). Each appears in TMPDIR under its path relative to the user's home with `/` replaced by `_`
+  (`~/.config/kicad` → `$TMPDIR/.config_kicad`), not at its real path, and only until the user
+  stops it. When asked about a host directory that isn't visible, check TMPDIR first; if it's
+  not there, suggest sharing it.
 - Not available by design: tmux server, D-Bus, X11, `/run/user` sockets (ssh agent,
   keyring), webcam/audio/GPU devices, `/mnt` `/media` `/srv`, IPv6, LAN and other
   private/CGNAT IPv4 ranges (except Home Assistant and the Bambu Lab printers, below). Public internet is open.
