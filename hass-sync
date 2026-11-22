@@ -14,7 +14,7 @@
 #   pull  commit pending UI edits on HA and fetch them into the host clone
 #   push  pull; fetch the sandbox main; require a fast-forward that touches only allowed paths
 #         with regular files; show it, ask, push to HA; check config (roll back if invalid);
-#         ask whether to reload or restart
+#         set the sandbox clone's origin/main to what is deployed; ask whether to reload or restart
 #         --yes      push without asking; reload/restart only if given as flags
 #         --reload   reload YAML without asking
 #         --restart  restart HA without asking (instead of reloading)
@@ -84,6 +84,34 @@ cd '$HA_DIR'
 git add -A
 git diff --cached --quiet || git commit -q -m "UI changes \$(date '+%F %T')"
 EOF
+}
+
+# Point the sandbox clone's origin/main at a commit it already has (it came from there), so
+# "ahead of origin/main" there means not deployed. Writes the ref file without running git in the
+# clone, opening each directory with O_NOFOLLOW so the sandbox cannot redirect the write.
+set_ai_origin() {
+  python3 -I - "$AI_REPO" "$1" <<'PYEOF' ||
+import os, sys
+repo, sha = sys.argv[1], sys.argv[2]
+flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+fd = os.open(repo, flags)
+for d in (".git", "refs", "remotes", "origin"):
+    try:
+        nfd = os.open(d, flags, dir_fd=fd)
+    except FileNotFoundError:
+        if d in (".git", "refs"):
+            raise
+        os.mkdir(d, dir_fd=fd)
+        nfd = os.open(d, flags, dir_fd=fd)
+    os.close(fd)
+    fd = nfd
+tmp = "main.hass-sync.%d" % os.getpid()
+wfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=fd)
+os.write(wfd, (sha + "\n").encode())
+os.close(wfd)
+os.rename(tmp, "main", src_dir_fd=fd, dst_dir_fd=fd)
+PYEOF
+    echo "hass-sync: could not update origin/main in $AI_REPO; run git fetch there" >&2
 }
 
 cmd_init() {
@@ -192,6 +220,7 @@ cmd_push() {
   hgit push -q origin "$new:refs/heads/main" ||
     die "push refused (UI edit in the meantime?); run hass-sync push again"
   hgit update-ref refs/heads/main "$new" "$base"
+  set_ai_origin "$new"
 
   echo "Checking config..."
   result=$(api /api/config/core/check_config) || die "config check request failed; files are deployed, check HA manually"
@@ -201,6 +230,7 @@ cmd_push() {
     hgit push -q --force origin "$base:refs/heads/main" ||
       die "ROLLBACK FAILED: invalid config is deployed at $(hgit rev-parse --short "$new"); fix on HA"
     hgit update-ref refs/heads/main "$base" "$new"
+    set_ai_origin "$base"
     exit 1
   fi
   echo "Config valid, deployed to HA: $(hgit log --oneline -1 main)"
