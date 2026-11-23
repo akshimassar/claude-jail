@@ -1,0 +1,5 @@
+# Claude desktop app version installed by install-claude-desktop.sh, with the SHA-256 of its
+# amd64 .deb as listed in Anthropic's signed apt index. Rewritten by
+# `install-claude-desktop.sh --bump`, which verifies the index first.
+version=6.28899.6
+sha256=7e381601d86570149643d52e9b89c26575ab12fa788aa41ffdd4cca5b0638cf8
