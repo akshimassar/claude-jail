@@ -1,0 +1,91 @@
+#!/bin/bash
+# install-settings RULES.json...
+# Install settings into Claude user settings ($CLAUDE_SETTINGS, default ~/.claude/settings.json).
+# Each RULES.json has the settings shape; with several, later files win on the same key.
+# - autoMode: each section given (environment, allow, soft_deny, hard_deny, classifyAllShell, ...)
+#   replaces the same section; sections left out are kept.
+# - permissions: allow/ask/deny rules missing from SETTINGS are added. Rules in those lists that
+#   no RULES file gives (e.g. added by "always allow" at a prompt) are listed and deleted only when
+#   confirmed (default no). Other permissions keys (defaultMode, ...) replace the same key.
+# - Any other key replaces the same key.
+# Keys no RULES file gives are kept. Shows a diff, asks, and backs up SETTINGS before writing.
+set -euo pipefail
+
+[ $# -gt 0 ] || { echo "usage: install-settings RULES.json..." >&2; exit 1; }
+settings="${CLAUDE_SETTINGS:-$HOME/.claude/settings.json}"
+lists='["allow","ask","deny"]'
+
+for f; do
+  jq -e --argjson lists "$lists" '
+    type == "object" and ((.autoMode // {}) | type == "object")
+    and ((.permissions // {}) | type == "object"
+         and all($lists[] as $l | .[$l] // []; type == "array" and all(.[]; type == "string")))' \
+    "$f" >/dev/null ||
+    { echo "install-settings: $f is not a settings object with list-valued permissions" >&2; exit 1; }
+done
+
+# All RULES files combined into one.
+rules=$(jq -s --argjson lists "$lists" '
+  def has_rule($a; $x): any($a[]; . == $x);
+  reduce (.[] | to_entries[]) as $e ({};
+    if $e.key == "autoMode" then .autoMode = ((.autoMode // {}) + $e.value)
+    elif $e.key == "permissions" then
+      reduce ($e.value | to_entries[]) as $p (.;
+        if has_rule($lists; $p.key) then
+          (.permissions[$p.key] // []) as $have
+          | .permissions[$p.key] = $have + [$p.value[] | select(has_rule($have; .) | not)]
+        else .permissions[$p.key] = $p.value end)
+    else .[$e.key] = $e.value end)' "$@")
+
+old='{}'
+[ ! -s "$settings" ] || old=$(jq . "$settings")
+
+# Permission rules in SETTINGS that no RULES file gives.
+extra=$(jq -n --argjson s "$old" --argjson r "$rules" --argjson lists "$lists" '
+  def has_rule($a; $x): any($a[]; . == $x);
+  if $r | has("permissions") then
+    [$lists[] as $l | ($s.permissions[$l] // [])[] as $x
+     | select(has_rule($r.permissions[$l] // []; $x) | not) | {list: $l, rule: $x}]
+  else [] end')
+delete=false
+if [ "$(jq length <<<"$extra")" -gt 0 ]; then
+  echo "Permission rules in $settings that the repo does not give:"
+  jq -r '.[] | "  \(.list)  \(.rule)"' <<<"$extra"
+  printf 'Delete these %s rules? [y/N] ' "$(jq length <<<"$extra")"
+  read -r answer || answer=n
+  case "$answer" in y|Y) delete=true ;; esac
+fi
+
+new=$(jq --argjson r "$rules" --argjson lists "$lists" --argjson delete "$delete" '
+  def has_rule($a; $x): any($a[]; . == $x);
+  reduce ($r | to_entries[]) as $e (.;
+    if $e.key == "autoMode" then .autoMode = ((.autoMode // {}) + $e.value)
+    elif $e.key == "permissions" then
+      .permissions = ((.permissions // {}) + ($e.value | with_entries(select(has_rule($lists; .key) | not))))
+      | reduce $lists[] as $l (.;
+          ($e.value[$l] // []) as $want | (.permissions[$l] // []) as $have
+          | ([$have[] | select(($delete | not) or has_rule($want; .))]
+             + [$want[] | select(has_rule($have; .) | not)]) as $v
+          | if $v == [] then del(.permissions[$l]) else .permissions[$l] = $v end)
+    else .[$e.key] = $e.value end)' <<<"$old")
+
+if [ "$old" = "$new" ]; then
+  echo "unchanged  $settings"
+  exit 0
+fi
+diff -u --color=always --label "$settings" --label "$settings (new)" <(printf '%s\n' "$old") <(printf '%s\n' "$new") || true
+printf 'Write %s? [y/N] ' "$settings"
+read -r answer || answer=n
+case "$answer" in y|Y) ;; *) echo "skipped    $settings"; exit 0 ;; esac
+
+if [ -e "$settings" ]; then
+  backup="$settings.bak.$(date +%Y%m%d-%H%M%S)"
+  cp -p "$settings" "$backup"
+  echo "backup     $backup"
+fi
+mkdir -p "$(dirname "$settings")"
+tmp=$(mktemp "$settings.XXXXXX")
+printf '%s\n' "$new" >"$tmp"
+[ ! -e "$settings" ] || chmod --reference="$settings" "$tmp"
+mv "$tmp" "$settings"
+echo "installed  $settings"

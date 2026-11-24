@@ -3,8 +3,9 @@
 # state of this directory (its current branch); uncommitted changes are not installed.
 # For each file: show a colored diff against the installed copy (a missing file counts
 # as empty), ask before replacing, and back up the existing file when it differs.
-# If automode.json exists, install its auto mode sections into ~/.claude/settings.json
-# (install-automode: diff, ask, backup).
+# Then install automode.json, permissions.json and settings.json (those that exist) into
+# ~/.claude/settings.json (install-settings: diff, ask, backup; asks before deleting permission
+# rules the repo does not give).
 #
 # Env: CLAUDE_BIN_DIR (default ~/local/bin), CLAUDE_FIREJAIL_DIR (default ~/.config/firejail)
 set -eu
@@ -83,10 +84,14 @@ done 3<<EOF
 $FILES
 EOF
 
-# Replace the auto mode sections given in automode.json in the user settings.
-if [ -f "$SRC/automode.json" ]; then
+# Install the auto mode sections, permission rules and other settings into the user settings.
+rules=()
+for f in automode.json permissions.json settings.json; do
+  [ ! -f "$SRC/$f" ] || rules+=("$SRC/$f")
+done
+if [ ${#rules[@]} -gt 0 ]; then
   echo
-  "$SRC/install-automode" "$SRC/automode.json"
+  "$SRC/install-settings" "${rules[@]}"
 fi
 
 echo
