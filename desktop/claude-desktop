@@ -5,8 +5,8 @@
   claude-desktop [--x11 xpra|xephyr] [--screen WxH] [DIR ...]
 
 This program stays running as the parent of the sandbox, outside its systemd user scope
-(ai-desktop.scope), so freezing the scope never freezes it. It opens a control window (state,
-CPU, memory, buttons, recent events), which works whether or not there is a terminal. When
+(ai-desktop.scope), so freezing the scope never freezes it. It opens a control window (one line:
+state, CPU, memory, Freeze/Thaw, Paste in, Quit), which works whether or not there is a terminal. When
 started from a terminal, it also shows a status line there and reads single keys:
   f freeze   t thaw   space toggle   l show the end of the app log   q quit   h help
   p paste in: copy the desktop's current clipboard into the app's clipboard and primary
@@ -164,8 +164,6 @@ def fmt_bytes(n):
         n /= 1024
 
 
-# Where output lines go besides the terminal: the control window adds itself here
-OUTPUT_SINKS = []
 # Whether to draw the terminal status line (started from a terminal)
 use_terminal = False
 
@@ -179,14 +177,12 @@ def status(text):
 
 
 def output(line):
-    """A line for the user: above the terminal status line, and in the control window."""
+    """A line for the user, above the terminal status line."""
     try:
         sys.stdout.write(("\r\033[K" if use_terminal else "") + line + "\n")
         sys.stdout.flush()
     except (OSError, ValueError):  # no terminal or a closed stdout
         pass
-    for sink in OUTPUT_SINKS:
-        sink(line)
 
 
 def event(msg):
@@ -318,38 +314,27 @@ class Controller:
         self.display, self.seen_window, self.no_window_since = None, False, None
         self.finished = False
 
+        # One line: the status (colored by state) and the buttons
         self.root = r = tkinter.Tk(className="claude-desktop-control")
         r.title("Claude desktop control")
         r.protocol("WM_DELETE_WINDOW", self.on_close)
-        self.state_label = tkinter.Label(r, font=("Sans", 18, "bold"), fg="white", pady=6)
-        self.state_label.pack(fill="x")
-        self.info = tkinter.Label(r, anchor="w", padx=8)
-        self.info.pack(fill="x")
-        buttons = tkinter.Frame(r, padx=8, pady=6)
-        buttons.pack(fill="x")
-        self.toggle_button = tkinter.Button(buttons, width=8, command=self.toggle)
-        self.toggle_button.pack(side="left")
-        tkinter.Button(buttons, text="Paste in", command=lambda: paste_in(self.state)).pack(
-            side="left", padx=(6, 0))
-        tkinter.Button(buttons, text="Log", command=show_log).pack(side="left", padx=(6, 0))
-        tkinter.Button(buttons, text="Quit", command=lambda: self.finish("quit")).pack(
-            side="right")
-        self.events = tkinter.Text(r, height=10, width=72, state="disabled", wrap="word")
-        self.events.pack(fill="both", expand=True, padx=8, pady=(0, 8))
-        OUTPUT_SINKS.append(self.add_output)
+        self.bar = tkinter.Frame(r, padx=4, pady=4)
+        self.bar.pack(fill="x")
+        self.state_label = tkinter.Label(self.bar, font=("Sans", 11, "bold"), fg="white",
+                                         anchor="w", padx=8, width=44)
+        self.state_label.pack(side="left", fill="both", expand=True)
+        self.toggle_button = tkinter.Button(self.bar, width=7, command=self.toggle)
+        self.toggle_button.pack(side="left", padx=(4, 0))
+        tkinter.Button(self.bar, text="Paste in", command=lambda: paste_in(self.state)).pack(
+            side="left", padx=(4, 0))
+        tkinter.Button(self.bar, text="Quit", command=lambda: self.finish("quit")).pack(
+            side="left", padx=(4, 0))
 
         if tty_fd is not None:
             r.tk.createfilehandler(tty_fd, tkinter.READABLE, self.on_key)
         # Ctrl-C: Python signal handlers run between Tk callbacks, at the latest on the next tick
         signal.signal(signal.SIGINT, lambda *_: self.finish("interrupted"))
         r.after(0, self.tick)
-
-    def add_output(self, line):
-        self.events.configure(state="normal")
-        self.events.insert("end", line + "\n")
-        self.events.see("end")
-        self.events.configure(state="disabled")
-        self.root.update_idletasks()
 
     def finish(self, reason):
         if not self.finished:
@@ -406,10 +391,11 @@ class Controller:
         mem = p.get("MemoryCurrent", "")
         mem = fmt_bytes(int(mem)) if mem.isdigit() else "-"
         status(f"[{state} {fmt_secs(now - self.since)}] CPU {pct or '-'} mem {mem} | {KEYS_HELP}")
-        self.state_label.configure(text=f"{state.upper()}  {fmt_secs(now - self.since)}",
-                                   bg=self.COLORS.get(state, "#616161"))
-        self.info.configure(text=f"CPU {pct or '-'}   memory {mem}   display "
-                                 f"{self.display or '-'}")
+        color = self.COLORS.get(state, "#616161")
+        self.state_label.configure(
+            text=f"{state.upper()} {fmt_secs(now - self.since)}   CPU {pct or '-'}   "
+                 f"memory {mem}", bg=color)
+        self.bar.configure(bg=color)
         self.toggle_button.configure(text="Thaw" if state == "frozen" else "Freeze")
 
         # Window-close watch; only while running: frozen, the app's X server would not answer.
