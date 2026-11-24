@@ -7,7 +7,9 @@
 # $DEST/current is a symlink to the active version; the launcher runs current/claude-desktop.
 # The previous version is kept for rollback; older ones are removed after asking.
 # Then installs the launcher (claude-desktop), the in-jail script (claude-desktop-session), the
-# firejail profile (claude-desktop.profile) and ~/.config/xpra/xpra.conf like install-claude.sh does: a colored diff against
+# firejail profile (claude-desktop.profile), ~/.config/xpra/xpra.conf and the app's global
+# CLAUDE.md (~/.claude-desktop/home/.claude/CLAUDE.md: the sections of claude-global.md before its
+# "# Environment", then desktop/claude-desktop-global.md) like install-claude.sh does: a colored diff against
 # the installed copy, ask, back up. The profile uses non-local.net and non-local6.net, which
 # install-claude.sh installs.
 #
@@ -143,8 +145,8 @@ install_app() {
 
 # Same as install_one in install-claude.sh
 install_file() {
-  name="$1"; dir="$2"; mode="$3"
-  src="$SRC/$name"; dst="$dir/$name"
+  name="$1"; dir="$2"; mode="$3"; dest="${4:-$1}"
+  src="$SRC/$name"; dst="$dir/$dest"
   [ -f "$src" ] || die "missing $src"
   if [ -e "$dst" ]; then
     cmp -s "$src" "$dst" && [ "$(stat -c %a "$dst")" = "$mode" ] && { echo "unchanged  $dst"; return 0; }
@@ -170,11 +172,16 @@ install_file() {
 }
 
 install_files() {
+  # The working agreements and response rules are shared with the CLI sandboxes; the
+  # environment part is the desktop's own.
+  { awk '/^# Environment$/{exit} {print}' "$SRC/../claude-global.md"
+    cat "$SRC/claude-desktop-global.md"; } > "$SRC/CLAUDE.md"
   echo
   install_file claude-desktop          "$BIN_DIR" 755
   install_file claude-desktop-session  "$BIN_DIR" 755
   install_file claude-desktop.profile  "$FJ_DIR"  644
   install_file xpra.conf               "$HOME/.config/xpra" 644
+  install_file CLAUDE.md               "$HOME/.claude-desktop/home/.claude" 644
   for f in non-local.net non-local6.net; do
     [ -f "$FJ_DIR/$f" ] || echo "Warning: $FJ_DIR/$f is missing; run install-claude.sh" >&2
   done

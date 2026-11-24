@@ -2,7 +2,7 @@
 """Run the Claude desktop app (installed by install-claude-desktop.sh) in a firejail sandbox
 (profile claude-desktop) and control it from this terminal: freeze, thaw, quit.
 
-  claude-desktop [--x11 xephyr|xpra] [--screen WxH] [DIR ...]
+  claude-desktop [--x11 xpra|xephyr] [--screen WxH] [DIR ...]
 
 This program stays in the foreground as the parent of the sandbox, outside its systemd user
 scope (ai-desktop.scope), so freezing the scope never freezes it. It shows the scope's state,
@@ -14,8 +14,8 @@ CPU and memory on a status line and reads single keys:
 Ctrl-C quits too. Quitting thaws first, then stops the app. The app's output goes to
 /tmp/ai-desktop/app.log (TMPDIR inside the jail, shared with the host).
 
-Display (--x11): xephyr (default) shows the app inside one nested X server window, with a
-minimal window manager in it; xpra shows the app's windows as normal windows on this desktop.
+Display (--x11): xpra (default) shows the app's windows as normal windows on this desktop;
+xephyr shows the app inside one nested X server window, with a minimal window manager in it.
 Either way the jail sees only its own X server, not the host's.
 
 The app sees nothing of the real home except the DIRs given here (read-write; inside home, not
@@ -313,8 +313,8 @@ def run(proc):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--x11", choices=["xephyr", "xpra"], default="xephyr",
-                    help="how the app is displayed (default xephyr)")
+    ap.add_argument("--x11", choices=["xpra", "xephyr"], default="xpra",
+                    help="how the app is displayed (default xpra)")
     ap.add_argument("--screen", default="1600x1000",
                     help="xephyr: initial window size (default 1600x1000); the window is resizable")
     ap.add_argument("dirs", nargs="*", metavar="DIR", help="directory to share read-write")
