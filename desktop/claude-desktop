@@ -11,7 +11,9 @@ CPU and memory on a status line and reads single keys:
   p paste in: copy the desktop's current clipboard into the app's clipboard and primary
     selection (paste there with Ctrl-V or the middle button); the app never reads the desktop
     clipboard itself, it only gets what p sends
-Ctrl-C quits too. Quitting thaws first, then stops the app. The app's output goes to
+Ctrl-C quits too. Quitting thaws first, then stops the app. Closing the app's last window quits
+too: once an app window has been seen, the app is stopped after CLOSED_GRACE seconds without one
+(closing the window only hides it; the app would keep running out of reach). The app's output goes to
 /tmp/ai-desktop/app.log (TMPDIR inside the jail, shared with the host).
 
 Display (--x11): xpra (default) shows the app's windows as normal windows on this desktop;
@@ -50,6 +52,10 @@ log_path = jail_tmp / "app.log"
 STOP_TIMEOUT = 15
 
 KEYS_HELP = "f freeze  t thaw  space toggle  p paste in  l log  q quit  h help"
+# Quit when the app has had no visible window for this long (seconds), once one has been seen
+CLOSED_GRACE = 3
+# App windows on its X display: WM_CLASS matching this (case-insensitive); xdotool regex
+APP_WINDOW_CLASS = "claude"
 # X servers that firejail starts for the jail: Xephyr, or xpra's Xvfb / Xorg (dummy driver)
 X_SERVERS = ("Xephyr", "Xvfb", "Xorg")
 
@@ -122,6 +128,21 @@ def app_display():
                 if re.fullmatch(r":\d+", a):
                     return a
     return None
+
+
+def app_windows(display):
+    """Number of visible app windows on the app's X display, or None if it cannot be asked.
+    The app's own display, not the desktop: there the window manager unmaps windows on other
+    tags or workspaces, which would look like a closed window."""
+    try:
+        r = subprocess.run(["xdotool", "search", "--onlyvisible", "--class", APP_WINDOW_CLASS],
+                           env={**os.environ, "DISPLAY": display}, capture_output=True,
+                           text=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode not in (0, 1):  # 1: no window found
+        return None
+    return len(r.stdout.split())
 
 
 def fmt_secs(secs):
@@ -269,6 +290,7 @@ def run(proc):
     tty_fd = sys.stdin.fileno() if sys.stdin.isatty() else None
     last_state, since = None, time.time()
     prev_cpu, prev_t = None, None
+    display, seen_window, no_window_since = None, False, None
     while True:
         if proc.poll() is not None:
             return
@@ -289,6 +311,22 @@ def run(proc):
         mem = p.get("MemoryCurrent", "")
         mem = fmt_bytes(int(mem)) if mem.isdigit() else "-"
         status(f"[{state} {fmt_secs(now - since)}] CPU {pct or '-'} mem {mem} | {KEYS_HELP}")
+
+        # Window-close watch; only while running: frozen, the app's X server would not answer.
+        if state == "running":
+            display = display or app_display()
+            n = app_windows(display) if display else None
+            if n:
+                if not seen_window:
+                    event(f"app window shown on {display}; closing the last app window quits")
+                seen_window, no_window_since = True, None
+            elif n == 0 and seen_window:
+                no_window_since = no_window_since or now
+                if now - no_window_since >= CLOSED_GRACE:
+                    event("app window closed")
+                    return
+        else:
+            no_window_since = None
 
         ready = select.select([tty_fd], [], [], 1.0)[0] if tty_fd is not None else time.sleep(1)
         if not ready:
