@@ -10,10 +10,11 @@ Working on these sources here is the exception to the global "don't look for its
 - Claude desktop app in `desktop/`: install-claude-desktop.sh (separate from install-claude.sh)
   unpacks the official .deb pinned in `version` into ~/.claude-desktop/install/<version>, with a
   `current` symlink; `--bump` re-pins from the signed apt index (key.asc). It also installs
-  claude-desktop (controller: starts the jail, freeze/thaw keys), claude-desktop-session (runs
-  inside the jail), claude-desktop.profile, ~/.config/xpra/xpra.conf and the app's global CLAUDE.md
-  (claude-global.md up to its "# Environment", then desktop/claude-desktop-global.md); the app
-  gets its own HOME, ~/.claude-desktop/home.
+  claude-desktop (controller: starts the jail; control window and terminal keys for freeze/thaw,
+  paste in, quit), claude-desktop-session (runs inside the jail), claude-desktop.profile,
+  ~/.config/xpra/xpra.conf and the app's global CLAUDE.md (claude-global.md up to its
+  "# Environment", then desktop/claude-desktop-global.md); the app gets its own HOME,
+  ~/.claude-desktop/home.
 - Skills in `skills/<name>/SKILL.md`.
   Each skill is listed by hand in the FILES table of install-claude.sh.
 - Installed copies live in `~/local/bin`, `~/.config/firejail`, `~/.claude/CLAUDE.md` and `~/.claude/skills`.

@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Run the Claude desktop app (installed by install-claude-desktop.sh) in a firejail sandbox
-(profile claude-desktop) and control it from this terminal: freeze, thaw, quit.
+(profile claude-desktop) and control it: freeze, thaw, paste in, quit.
 
   claude-desktop [--x11 xpra|xephyr] [--screen WxH] [DIR ...]
 
-This program stays in the foreground as the parent of the sandbox, outside its systemd user
-scope (ai-desktop.scope), so freezing the scope never freezes it. It shows the scope's state,
-CPU and memory on a status line and reads single keys:
+This program stays running as the parent of the sandbox, outside its systemd user scope
+(ai-desktop.scope), so freezing the scope never freezes it. It opens a control window (state,
+CPU, memory, buttons, recent events), which works whether or not there is a terminal. When
+started from a terminal, it also shows a status line there and reads single keys:
   f freeze   t thaw   space toggle   l show the end of the app log   q quit   h help
   p paste in: copy the desktop's current clipboard into the app's clipboard and primary
     selection (paste there with Ctrl-V or the middle button); the app never reads the desktop
     clipboard itself, it only gets what p sends
-Ctrl-C quits too. Quitting thaws first, then stops the app. Closing the app's last window quits
+Ctrl-C (terminal) and closing the control window quit too. Quitting thaws first, then stops the app. Closing the app's last window quits
 too: once an app window has been seen, the app is stopped after CLOSED_GRACE seconds without one
 (closing the window only hides it; the app would keep running out of reach). The app's output goes to
 /tmp/ai-desktop/app.log (TMPDIR inside the jail, shared with the host).
@@ -29,15 +30,17 @@ data directory.
 import argparse
 import os
 import re
-import select
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import termios
 import time
+import tkinter
 import tty
 from pathlib import Path
+from tkinter import messagebox
 
 home = Path.home().resolve()
 jail_name = "ai-desktop"
@@ -161,16 +164,33 @@ def fmt_bytes(n):
         n /= 1024
 
 
+# Where output lines go besides the terminal: the control window adds itself here
+OUTPUT_SINKS = []
+# Whether to draw the terminal status line (started from a terminal)
+use_terminal = False
+
+
 def status(text):
+    if not use_terminal:
+        return
     width = shutil.get_terminal_size().columns
     sys.stdout.write("\r\033[K" + text[:max(width - 1, 0)])
     sys.stdout.flush()
 
 
+def output(line):
+    """A line for the user: above the terminal status line, and in the control window."""
+    try:
+        sys.stdout.write(("\r\033[K" if use_terminal else "") + line + "\n")
+        sys.stdout.flush()
+    except (OSError, ValueError):  # no terminal or a closed stdout
+        pass
+    for sink in OUTPUT_SINKS:
+        sink(line)
+
+
 def event(msg):
-    """Print a timestamped line above the status line."""
-    sys.stdout.write(f"\r\033[K{time.strftime('%H:%M:%S')} {msg}\n")
-    sys.stdout.flush()
+    output(f"{time.strftime('%H:%M:%S')} {msg}")
 
 
 def show_log(lines=20):
@@ -180,11 +200,10 @@ def show_log(lines=20):
     except OSError as e:
         event(f"cannot read {log_path}: {e}")
         return
-    sys.stdout.write(f"\r\033[K--- last {len(tail)} lines of {log_path}\n")
+    output(f"--- last {len(tail)} lines of {log_path}")
     for line in tail:
-        sys.stdout.write(line.rstrip("\n") + "\n")
-    sys.stdout.write("---\n")
-    sys.stdout.flush()
+        output(line.rstrip("\n"))
+    output("---")
 
 
 def freeze():
@@ -285,67 +304,131 @@ def build_cmd(args, dirs):
     ]
 
 
-def run(proc):
-    """Status line and key handling until the app exits or the user quits."""
-    tty_fd = sys.stdin.fileno() if sys.stdin.isatty() else None
-    last_state, since = None, time.time()
-    prev_cpu, prev_t = None, None
-    display, seen_window, no_window_since = None, False, None
-    while True:
-        if proc.poll() is not None:
-            return
-        p = scope_props()
-        now = time.time()
-        active, freezer = p.get("ActiveState", ""), p.get("FreezerState", "")
-        state = freezer if active == "active" else (active or "starting")
-        if state != last_state:
-            if last_state is not None:
-                event(state)
-            last_state, since = state, now
-        cpu = p.get("CPUUsageNSec", "")
-        pct = ""
-        if cpu.isdigit():
-            if prev_cpu is not None and now > prev_t:
-                pct = f"{(int(cpu) - prev_cpu) / 1e9 / (now - prev_t) * 100:.0f}%"
-            prev_cpu, prev_t = int(cpu), now
-        mem = p.get("MemoryCurrent", "")
-        mem = fmt_bytes(int(mem)) if mem.isdigit() else "-"
-        status(f"[{state} {fmt_secs(now - since)}] CPU {pct or '-'} mem {mem} | {KEYS_HELP}")
+class Controller:
+    """The control window, plus terminal keys when started from a terminal. A one-second tick
+    reads the scope's state, CPU and memory and runs the window-close watch. finish() ends the
+    Tk main loop; main() then stops the app."""
 
-        # Window-close watch; only while running: frozen, the app's X server would not answer.
-        if state == "running":
-            display = display or app_display()
-            n = app_windows(display) if display else None
-            if n:
-                if not seen_window:
-                    event(f"app window shown on {display}; closing the last app window quits")
-                seen_window, no_window_since = True, None
-            elif n == 0 and seen_window:
-                no_window_since = no_window_since or now
-                if now - no_window_since >= CLOSED_GRACE:
-                    event("app window closed")
-                    return
-        else:
-            no_window_since = None
+    COLORS = {"running": "#2e7d32", "frozen": "#1565c0"}
 
-        ready = select.select([tty_fd], [], [], 1.0)[0] if tty_fd is not None else time.sleep(1)
-        if not ready:
-            continue
-        key = os.read(tty_fd, 1).decode(errors="replace")
+    def __init__(self, proc, tty_fd):
+        self.proc, self.tty_fd = proc, tty_fd
+        self.state, self.last_state, self.since = "starting", None, time.time()
+        self.prev_cpu = self.prev_t = None
+        self.display, self.seen_window, self.no_window_since = None, False, None
+        self.finished = False
+
+        self.root = r = tkinter.Tk(className="claude-desktop-control")
+        r.title("Claude desktop control")
+        r.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.state_label = tkinter.Label(r, font=("Sans", 18, "bold"), fg="white", pady=6)
+        self.state_label.pack(fill="x")
+        self.info = tkinter.Label(r, anchor="w", padx=8)
+        self.info.pack(fill="x")
+        buttons = tkinter.Frame(r, padx=8, pady=6)
+        buttons.pack(fill="x")
+        self.toggle_button = tkinter.Button(buttons, width=8, command=self.toggle)
+        self.toggle_button.pack(side="left")
+        tkinter.Button(buttons, text="Paste in", command=lambda: paste_in(self.state)).pack(
+            side="left", padx=(6, 0))
+        tkinter.Button(buttons, text="Log", command=show_log).pack(side="left", padx=(6, 0))
+        tkinter.Button(buttons, text="Quit", command=lambda: self.finish("quit")).pack(
+            side="right")
+        self.events = tkinter.Text(r, height=10, width=72, state="disabled", wrap="word")
+        self.events.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        OUTPUT_SINKS.append(self.add_output)
+
+        if tty_fd is not None:
+            r.tk.createfilehandler(tty_fd, tkinter.READABLE, self.on_key)
+        # Ctrl-C: Python signal handlers run between Tk callbacks, at the latest on the next tick
+        signal.signal(signal.SIGINT, lambda *_: self.finish("interrupted"))
+        r.after(0, self.tick)
+
+    def add_output(self, line):
+        self.events.configure(state="normal")
+        self.events.insert("end", line + "\n")
+        self.events.see("end")
+        self.events.configure(state="disabled")
+        self.root.update_idletasks()
+
+    def finish(self, reason):
+        if not self.finished:
+            self.finished = True
+            event(reason)
+            self.root.quit()
+
+    def on_close(self):
+        if messagebox.askyesno("Claude desktop", "Stop the Claude desktop app?",
+                               parent=self.root):
+            self.finish("control window closed")
+
+    def toggle(self):
+        thaw() if self.state == "frozen" else freeze()
+        self.tick(reschedule=False)
+
+    def on_key(self, fd, mask):
+        key = os.read(fd, 1).decode(errors="replace")
         if key == "f":
             freeze()
         elif key == "t":
             thaw()
         elif key == " ":
-            thaw() if state == "frozen" else freeze()
+            self.toggle()
         elif key == "p":
-            paste_in(state)
+            paste_in(self.state)
         elif key == "l":
             show_log()
         elif key == "q":
-            return
+            self.finish("quit")
         elif key == "h":
             event(KEYS_HELP)
+
+    def tick(self, reschedule=True):
+        if self.finished:
+            return
+        if self.proc.poll() is not None:
+            self.finish("app exited")
+            return
+        p = scope_props()
+        now = time.time()
+        active, freezer = p.get("ActiveState", ""), p.get("FreezerState", "")
+        self.state = state = freezer if active == "active" else (active or "starting")
+        if state != self.last_state:
+            if self.last_state is not None:
+                event(state)
+            self.last_state, self.since = state, now
+        cpu = p.get("CPUUsageNSec", "")
+        pct = ""
+        if cpu.isdigit():
+            if self.prev_cpu is not None and now > self.prev_t:
+                pct = f"{(int(cpu) - self.prev_cpu) / 1e9 / (now - self.prev_t) * 100:.0f}%"
+            self.prev_cpu, self.prev_t = int(cpu), now
+        mem = p.get("MemoryCurrent", "")
+        mem = fmt_bytes(int(mem)) if mem.isdigit() else "-"
+        status(f"[{state} {fmt_secs(now - self.since)}] CPU {pct or '-'} mem {mem} | {KEYS_HELP}")
+        self.state_label.configure(text=f"{state.upper()}  {fmt_secs(now - self.since)}",
+                                   bg=self.COLORS.get(state, "#616161"))
+        self.info.configure(text=f"CPU {pct or '-'}   memory {mem}   display "
+                                 f"{self.display or '-'}")
+        self.toggle_button.configure(text="Thaw" if state == "frozen" else "Freeze")
+
+        # Window-close watch; only while running: frozen, the app's X server would not answer.
+        if state == "running":
+            self.display = self.display or app_display()
+            n = app_windows(self.display) if self.display else None
+            if n:
+                if not self.seen_window:
+                    event(f"app window shown on {self.display}; closing the last app window quits")
+                self.seen_window, self.no_window_since = True, None
+            elif n == 0 and self.seen_window:
+                self.no_window_since = self.no_window_since or now
+                if now - self.no_window_since >= CLOSED_GRACE:
+                    self.finish("app window closed")
+                    return
+        else:
+            self.no_window_since = None
+        if reschedule:
+            self.root.after(1000, self.tick)
 
 
 def main():
@@ -387,18 +470,22 @@ def main():
     print(f"Claude desktop: jail {jail_name}, display {args.x11}, HOME {jail_home}, "
           f"shared: {shared}\nApp output: {log_path}")
 
+    global use_terminal
     tty_fd = sys.stdin.fileno() if sys.stdin.isatty() else None
+    use_terminal = tty_fd is not None
     old_tty = termios.tcgetattr(tty_fd) if tty_fd is not None else None
     with open(log_path, "w") as log:
         # Own session: Ctrl-C in this terminal reaches only this program, which then stops the
         # app in order (thaw first) instead of firejail getting SIGINT directly.
         proc = subprocess.Popen(build_cmd(args, dirs), stdin=subprocess.DEVNULL, stdout=log,
                                 stderr=subprocess.STDOUT, start_new_session=True)
-    event(f"started (pid {proc.pid})")
+    controller = None
     try:
+        controller = Controller(proc, tty_fd)
+        event(f"started (pid {proc.pid})")
         if tty_fd is not None:
             tty.setcbreak(tty_fd)
-        run(proc)
+        controller.root.mainloop()
     except KeyboardInterrupt:
         pass
     finally:
@@ -407,6 +494,8 @@ def main():
         finally:
             if old_tty is not None:
                 termios.tcsetattr(tty_fd, termios.TCSADRAIN, old_tty)
+            if controller is not None:
+                controller.root.destroy()
 
 
 if __name__ == "__main__":
