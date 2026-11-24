@@ -43,7 +43,7 @@ app = base / "install" / "current" / "claude-desktop"
 session = home / "local" / "bin" / "claude-desktop-session"
 jail_tmp = Path("/tmp") / jail_name
 log_path = jail_tmp / "app.log"
-# How long to wait for the app to exit after SIGTERM before killing the scope
+# How long systemd waits for the scope's processes to exit after SIGTERM before SIGKILL
 STOP_TIMEOUT = 15
 
 KEYS_HELP = "f freeze  t thaw  space toggle  l log  q quit  h help"
@@ -144,20 +144,28 @@ def thaw():
 
 
 def stop(proc):
-    """Thaw, then stop the app: SIGTERM to firejail, which shuts the sandbox down; kill the
-    scope if it is still there after STOP_TIMEOUT."""
-    if scope_props().get("FreezerState") not in ("running", ""):
-        thaw()
-    if proc.poll() is None:
+    """Thaw, then stop the whole scope: systemd sends SIGTERM to every process in it and SIGKILL
+    to what is left after STOP_TIMEOUT. Signalling only the firejail we started is not enough:
+    with --x11 it starts the X server and a second firejail that runs the sandbox, and neither
+    stops when it gets SIGTERM."""
+    p = scope_props()
+    if p.get("ActiveState") == "active":
+        if p.get("FreezerState") not in ("running", ""):
+            thaw()
         event("stopping the app")
-        proc.terminate()
-        try:
-            proc.wait(STOP_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            event(f"still running after {STOP_TIMEOUT}s; killing the scope")
-            systemctl("kill", "--signal=SIGKILL", unit)
-            proc.wait()
-    event(f"app exited (code {proc.returncode})")
+        r = systemctl("stop", unit)  # waits until the scope is gone
+        if r.returncode:
+            event(f"stop failed: {r.stderr.strip()}")
+    try:
+        proc.wait(5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+    left = scope_props().get("ActiveState") or "gone"
+    if left == "active":
+        event(f"app stopped, but {unit} is still active; check: systemctl --user status {unit}")
+    else:
+        event("app stopped")
 
 
 def build_cmd(args, dirs):
@@ -170,7 +178,8 @@ def build_cmd(args, dirs):
     # Own systemd user scope, as for the CLI sandboxes (see the claude launcher). firejail starts
     # the X server (Xephyr, or the xpra server and client) itself, so it is in the scope too.
     return [
-        "systemd-run", "--user", "--scope", "--collect", "--quiet", f"--unit={jail_name}", "--",
+        "systemd-run", "--user", "--scope", "--collect", "--quiet", f"--unit={jail_name}",
+        f"--property=TimeoutStopSec={STOP_TIMEOUT}", "--",
         "firejail",
         "--profile=claude-desktop",
         f"--name={jail_name}",
