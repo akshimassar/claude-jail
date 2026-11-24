@@ -6,6 +6,10 @@
 # setuid bits are dropped (chrome-sandbox; the firejail profile disallows setuid anyway).
 # $DEST/current is a symlink to the active version; the launcher runs current/claude-desktop.
 # The previous version is kept for rollback; older ones are removed after asking.
+# Then installs the launcher (claude-desktop), the in-jail script (claude-desktop-session), the
+# firejail profile (claude-desktop.profile) and ~/.config/xpra/xpra.conf like install-claude.sh does: a colored diff against
+# the installed copy, ask, back up. The profile uses non-local.net and non-local6.net, which
+# install-claude.sh installs.
 #
 # Reads desktop/version and desktop/key.asc from the committed state of this repository, like
 # install-claude.sh; uncommitted changes are not used.
@@ -15,11 +19,15 @@
 #                                      rewrite desktop/version (working tree) to its newest
 #                                      version; commit, then install
 #
-# Env: CLAUDE_DESKTOP_DIR (default ~/local/claude-desktop)
+# Env: CLAUDE_DESKTOP_DIR (default ~/.claude-desktop/install), CLAUDE_BIN_DIR (default
+#      ~/local/bin), CLAUDE_FIREJAIL_DIR (default ~/.config/firejail)
 set -eu
 
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
-DEST="${CLAUDE_DESKTOP_DIR:-$HOME/local/claude-desktop}"
+DEST="${CLAUDE_DESKTOP_DIR:-$HOME/.claude-desktop/install}"
+BIN_DIR="${CLAUDE_BIN_DIR:-$HOME/local/bin}"
+FJ_DIR="${CLAUDE_FIREJAIL_DIR:-$HOME/.config/firejail}"
+STAMP="$(date +%Y%m%d-%H%M%S)"
 APT_URL="https://downloads.claude.ai/claude-desktop/apt/stable"
 # Anthropic Claude Code Release Signing <security@anthropic.com>, as given in the official
 # install docs (code.claude.com/docs/en/desktop-linux)
@@ -133,8 +141,47 @@ install() {
   fi
 }
 
+# Same as install_one in install-claude.sh
+install_file() {
+  name="$1"; dir="$2"; mode="$3"
+  src="$SRC/$name"; dst="$dir/$name"
+  [ -f "$src" ] || die "missing $src"
+  if [ -e "$dst" ]; then
+    cmp -s "$src" "$dst" && [ "$(stat -c %a "$dst")" = "$mode" ] && { echo "unchanged  $dst"; return 0; }
+    old="$dst"
+  else
+    old=/dev/null
+  fi
+  if ! cmp -s "$src" "$old"; then
+    echo
+    echo "=== $dst"
+    diff -u --color=always --label "$dst" --label "desktop/$name" "$old" "$src" || true
+    echo
+    ask "Replace $dst?" || { echo "skipped    $dst"; return 0; }
+    if [ -e "$dst" ]; then
+      cp -p "$dst" "$dst.bak.$STAMP"
+      chmod a-x "$dst.bak.$STAMP"
+      echo "backup     $dst.bak.$STAMP"
+    fi
+  fi
+  mkdir -p "$dir"
+  install -m "$mode" "$src" "$dst"
+  echo "installed  $dst"
+}
+
+install_files() {
+  echo
+  install_file claude-desktop          "$BIN_DIR" 755
+  install_file claude-desktop-session  "$BIN_DIR" 755
+  install_file claude-desktop.profile  "$FJ_DIR"  644
+  install_file xpra.conf               "$HOME/.config/xpra" 644
+  for f in non-local.net non-local6.net; do
+    [ -f "$FJ_DIR/$f" ] || echo "Warning: $FJ_DIR/$f is missing; run install-claude.sh" >&2
+  done
+}
+
 case "${1:-}" in
   --bump) bump ;;
-  "") install ;;
+  "") install; install_files ;;
   *) die "usage: $0 [--bump]" ;;
 esac

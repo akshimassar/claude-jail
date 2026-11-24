@@ -1,0 +1,54 @@
+#!/bin/bash
+# Runs inside the claude-desktop jail, started there by the claude-desktop launcher: a private
+# D-Bus session with gnome-keyring for the app's sign-in, a minimal awesome window manager when
+# the display is Xephyr (CLAUDE_DESKTOP_WM=awesome; xpra needs none), then the app. State lands in the jail's HOME (~/.claude-desktop/home).
+set -eu
+
+# The app (~/.claude-desktop/install/current/claude-desktop, read-only in the jail), passed by
+# the launcher: HOME points to the jail home, not the real one.
+APP="${CLAUDE_DESKTOP_APP:?not set; start the app with the claude-desktop launcher}"
+
+if [ -z "${CLAUDE_DESKTOP_BUS:-}" ]; then
+  # /run/user/$UID is hidden by the profile; gnome-keyring keeps its control socket here.
+  export XDG_RUNTIME_DIR=/tmp/runtime
+  mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+  CLAUDE_DESKTOP_BUS=1 exec dbus-run-session -- "$0" "$@"
+fi
+
+# The app saves its sign-in only through a real secret service, not Chromium's basic_text
+# fallback (--password-store=basic means signing in on every launch). The login keyring is a
+# plaintext keyring file: like the CLI's ~/.claude/.credentials.json, it is protected by the
+# jail, not by encryption. (--unlock with an empty password asks for one in a GUI prompt.)
+keyrings="$HOME/.local/share/keyrings"
+if [ ! -e "$keyrings/login.keyring" ]; then
+  mkdir -p -m 700 "$keyrings"
+  printf '[keyring]\ndisplay-name=login\nctime=0\nmtime=0\nlock-on-idle=false\nlock-after=false\n' \
+    >"$keyrings/login.keyring"
+  chmod 600 "$keyrings/login.keyring"
+  printf 'login' >"$keyrings/default"
+fi
+gnome-keyring-daemon --daemonize --components=secrets >/dev/null
+
+# Xephyr has no window manager: without one the app window cannot be maximized or follow the
+# Xephyr window's size. awesome with one tag in max layout, no bar; dialogs float, centered.
+# Under xpra the app's windows are managed by the host's window manager.
+if [ "${CLAUDE_DESKTOP_WM:-}" = awesome ]; then
+  rc=/tmp/awesome-rc.lua
+  cat >"$rc" <<'EOF'
+local awful = require("awful")
+require("awful.autofocus")
+awful.layout.layouts = { awful.layout.suit.max }
+awful.screen.connect_for_each_screen(function(s)
+  awful.tag({ "1" }, s, awful.layout.suit.max)
+end)
+awful.rules.rules = {
+  { rule = {}, properties = { border_width = 0, focus = awful.client.focus.filter,
+                              raise = true, screen = awful.screen.preferred } },
+  { rule_any = { type = { "dialog" } },
+    properties = { floating = true, placement = awful.placement.centered } },
+}
+EOF
+  awesome -c "$rc" >/dev/null 2>&1 &
+fi
+
+exec "$APP" --password-store=gnome-libsecret "$@"

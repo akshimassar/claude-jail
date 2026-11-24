@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""Run the Claude desktop app (installed by install-claude-desktop.sh) in a firejail sandbox
+(profile claude-desktop) and control it from this terminal: freeze, thaw, quit.
+
+  claude-desktop [--x11 xephyr|xpra] [--screen WxH] [DIR ...]
+
+This program stays in the foreground as the parent of the sandbox, outside its systemd user
+scope (ai-desktop.scope), so freezing the scope never freezes it. It shows the scope's state,
+CPU and memory on a status line and reads single keys:
+  f freeze   t thaw   space toggle   l show the end of the app log   q quit   h help
+Ctrl-C quits too. Quitting thaws first, then stops the app. The app's output goes to
+/tmp/ai-desktop/app.log (TMPDIR inside the jail, shared with the host).
+
+Display (--x11): xephyr (default) shows the app inside one nested X server window, with a
+minimal window manager in it; xpra shows the app's windows as normal windows on this desktop.
+Either way the jail sees only its own X server, not the host's.
+
+The app sees nothing of the real home except the DIRs given here (read-write; inside home, not
+home itself) and its read-only install. HOME inside the jail is ~/.claude-desktop/home: app data
+(~/.config/Claude), its own ~/.claude (not shared with the CLI sandboxes), the Claude Code it
+downloads, and the keyring holding the sign-in. One instance at a time: Electron allows one per
+data directory.
+"""
+import argparse
+import os
+import re
+import select
+import shutil
+import stat
+import subprocess
+import sys
+import termios
+import time
+import tty
+from pathlib import Path
+
+home = Path.home().resolve()
+jail_name = "ai-desktop"
+unit = f"{jail_name}.scope"
+base = home / ".claude-desktop"
+jail_home = base / "home"
+app = base / "install" / "current" / "claude-desktop"
+session = home / "local" / "bin" / "claude-desktop-session"
+jail_tmp = Path("/tmp") / jail_name
+log_path = jail_tmp / "app.log"
+# How long to wait for the app to exit after SIGTERM before killing the scope
+STOP_TIMEOUT = 15
+
+KEYS_HELP = "f freeze  t thaw  space toggle  l log  q quit  h help"
+
+
+def die(msg):
+    print(f"Error: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def shared_dir(arg):
+    """Resolve a DIR argument; it must be an existing directory inside home, not home itself."""
+    path = Path(arg).expanduser().resolve()
+    if not path.is_dir():
+        die(f"'{arg}' is not a directory.")
+    try:
+        rel = path.relative_to(home)
+    except ValueError:
+        die(f"'{path}' is not inside your home directory '{home}'.")
+    if not rel.parts:
+        die("Sharing the home directory itself is not allowed.")
+    if path == base or base in path.parents:
+        die(f"'{path}' is inside '{base}'; the app's home there is always shared.")
+    if rel.parts[0].startswith("."):
+        try:
+            answer = input(f"Warning: '{path}' is inside hidden directory '{home / rel.parts[0]}'.\n"
+                           f"Share it anyway? [y/N]: ")
+        except (EOFError, KeyboardInterrupt):
+            print(file=sys.stderr)
+            sys.exit(1)
+        if answer.strip().lower() != "y":
+            sys.exit(0)
+    return path
+
+
+def systemctl(*args):
+    return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True)
+
+
+def scope_props():
+    out = systemctl("show", "-pActiveState", "-pFreezerState", "-pMemoryCurrent",
+                    "-pCPUUsageNSec", unit).stdout
+    return dict(line.partition("=")[::2] for line in out.splitlines())
+
+
+def fmt_secs(secs):
+    secs = int(secs)
+    if secs < 60:
+        return f"{secs}s"
+    if secs < 3600:
+        return f"{secs // 60}m{secs % 60:02d}s"
+    return f"{secs // 3600}h{secs % 3600 // 60:02d}m"
+
+
+def fmt_bytes(n):
+    for unit_ in ("B", "K", "M", "G"):
+        if n < 1024 or unit_ == "G":
+            return f"{n:.0f}{unit_}" if unit_ == "B" else f"{n:.1f}{unit_}"
+        n /= 1024
+
+
+def status(text):
+    width = shutil.get_terminal_size().columns
+    sys.stdout.write("\r\033[K" + text[:max(width - 1, 0)])
+    sys.stdout.flush()
+
+
+def event(msg):
+    """Print a timestamped line above the status line."""
+    sys.stdout.write(f"\r\033[K{time.strftime('%H:%M:%S')} {msg}\n")
+    sys.stdout.flush()
+
+
+def show_log(lines=20):
+    try:
+        with open(log_path, errors="replace") as f:
+            tail = f.readlines()[-lines:]
+    except OSError as e:
+        event(f"cannot read {log_path}: {e}")
+        return
+    sys.stdout.write(f"\r\033[K--- last {len(tail)} lines of {log_path}\n")
+    for line in tail:
+        sys.stdout.write(line.rstrip("\n") + "\n")
+    sys.stdout.write("---\n")
+    sys.stdout.flush()
+
+
+def freeze():
+    r = systemctl("freeze", unit)
+    if r.returncode:
+        event(f"freeze failed: {r.stderr.strip()}")
+
+
+def thaw():
+    r = systemctl("thaw", unit)
+    if r.returncode:
+        event(f"thaw failed: {r.stderr.strip()}")
+
+
+def stop(proc):
+    """Thaw, then stop the app: SIGTERM to firejail, which shuts the sandbox down; kill the
+    scope if it is still there after STOP_TIMEOUT."""
+    if scope_props().get("FreezerState") not in ("running", ""):
+        thaw()
+    if proc.poll() is None:
+        event("stopping the app")
+        proc.terminate()
+        try:
+            proc.wait(STOP_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            event(f"still running after {STOP_TIMEOUT}s; killing the scope")
+            systemctl("kill", "--signal=SIGKILL", unit)
+            proc.wait()
+    event(f"app exited (code {proc.returncode})")
+
+
+def build_cmd(args, dirs):
+    if args.x11 == "xephyr":
+        # The xephyr-* options must come before --x11=xephyr.
+        x11 = [f"--xephyr-screen={args.screen}", "--xephyr-extra-params=-resizeable",
+               "--x11=xephyr", "--env=CLAUDE_DESKTOP_WM=awesome"]
+    else:
+        x11 = ["--x11=xpra"]
+    # Own systemd user scope, as for the CLI sandboxes (see the claude launcher). firejail starts
+    # the X server (Xephyr, or the xpra server and client) itself, so it is in the scope too.
+    return [
+        "systemd-run", "--user", "--scope", "--collect", "--quiet", f"--unit={jail_name}", "--",
+        "firejail",
+        "--profile=claude-desktop",
+        f"--name={jail_name}",
+        *x11,
+        *(f"--whitelist={d}" for d in dirs),
+        f"--whitelist={jail_tmp}",
+        f"--env=TMPDIR={jail_tmp}",
+        f"--env=HOME={jail_home}",
+        f"--env=CLAUDE_DESKTOP_APP={app}",
+        "--",
+        str(session),
+    ]
+
+
+def run(proc):
+    """Status line and key handling until the app exits or the user quits."""
+    tty_fd = sys.stdin.fileno() if sys.stdin.isatty() else None
+    last_state, since = None, time.time()
+    prev_cpu, prev_t = None, None
+    while True:
+        if proc.poll() is not None:
+            return
+        p = scope_props()
+        now = time.time()
+        active, freezer = p.get("ActiveState", ""), p.get("FreezerState", "")
+        state = freezer if active == "active" else (active or "starting")
+        if state != last_state:
+            if last_state is not None:
+                event(state)
+            last_state, since = state, now
+        cpu = p.get("CPUUsageNSec", "")
+        pct = ""
+        if cpu.isdigit():
+            if prev_cpu is not None and now > prev_t:
+                pct = f"{(int(cpu) - prev_cpu) / 1e9 / (now - prev_t) * 100:.0f}%"
+            prev_cpu, prev_t = int(cpu), now
+        mem = p.get("MemoryCurrent", "")
+        mem = fmt_bytes(int(mem)) if mem.isdigit() else "-"
+        status(f"[{state} {fmt_secs(now - since)}] CPU {pct or '-'} mem {mem} | {KEYS_HELP}")
+
+        ready = select.select([tty_fd], [], [], 1.0)[0] if tty_fd is not None else time.sleep(1)
+        if not ready:
+            continue
+        key = os.read(tty_fd, 1).decode(errors="replace")
+        if key == "f":
+            freeze()
+        elif key == "t":
+            thaw()
+        elif key == " ":
+            thaw() if state == "frozen" else freeze()
+        elif key == "l":
+            show_log()
+        elif key == "q":
+            return
+        elif key == "h":
+            event(KEYS_HELP)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--x11", choices=["xephyr", "xpra"], default="xephyr",
+                    help="how the app is displayed (default xephyr)")
+    ap.add_argument("--screen", default="1600x1000",
+                    help="xephyr: initial window size (default 1600x1000); the window is resizable")
+    ap.add_argument("dirs", nargs="*", metavar="DIR", help="directory to share read-write")
+    args = ap.parse_args()
+
+    if not re.fullmatch(r"\d+x\d+", args.screen):
+        die(f"bad --screen '{args.screen}' (use e.g. 1600x1000)")
+    if not os.environ.get("DISPLAY"):
+        die("DISPLAY is not set; the app's X server needs the host X server to show its windows.")
+    if not os.access(app, os.X_OK):
+        die(f"'{app}' not found; run desktop/install-claude-desktop.sh first.")
+    if systemctl("is-active", "--quiet", unit).returncode == 0:
+        die(f"{unit} is already running; quit the app first (one instance at a time).")
+
+    dirs = []
+    for d in map(shared_dir, args.dirs):
+        if d not in dirs:
+            dirs.append(d)
+
+    jail_home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Temp dir shared with the host, as for the CLI sandboxes: /tmp inside the jail is private.
+    try:
+        jail_tmp.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    st = jail_tmp.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        die(f"'{jail_tmp}' is not a directory owned by you; refusing to use it.")
+    os.chmod(jail_tmp, 0o700)
+
+    shared = ", ".join(str(d) for d in dirs) or "none"
+    print(f"Claude desktop: jail {jail_name}, display {args.x11}, HOME {jail_home}, "
+          f"shared: {shared}\nApp output: {log_path}")
+
+    tty_fd = sys.stdin.fileno() if sys.stdin.isatty() else None
+    old_tty = termios.tcgetattr(tty_fd) if tty_fd is not None else None
+    with open(log_path, "w") as log:
+        # Own session: Ctrl-C in this terminal reaches only this program, which then stops the
+        # app in order (thaw first) instead of firejail getting SIGINT directly.
+        proc = subprocess.Popen(build_cmd(args, dirs), stdin=subprocess.DEVNULL, stdout=log,
+                                stderr=subprocess.STDOUT, start_new_session=True)
+    event(f"started (pid {proc.pid})")
+    try:
+        if tty_fd is not None:
+            tty.setcbreak(tty_fd)
+        run(proc)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            stop(proc)
+        finally:
+            if old_tty is not None:
+                termios.tcsetattr(tty_fd, termios.TCSADRAIN, old_tty)
+
+
+if __name__ == "__main__":
+    main()
