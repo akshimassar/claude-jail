@@ -84,7 +84,7 @@ bump() {
   echo "updated    $REPO/desktop/version; commit it, then run without --bump"
 }
 
-install() {
+install_app() {
   version="$(pin version)"
   sha256="$(pin sha256)"
   case "$version" in ''|*[!0-9.]*) die "bad version '$version' in desktop/version" ;; esac
@@ -182,6 +182,6 @@ install_files() {
 
 case "${1:-}" in
   --bump) bump ;;
-  "") install; install_files ;;
+  "") install_app; install_files ;;
   *) die "usage: $0 [--bump]" ;;
 esac
