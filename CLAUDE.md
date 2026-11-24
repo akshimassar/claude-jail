@@ -4,7 +4,7 @@ Sources of the sandbox Claude runs in (the environment itself is described in th
 `~/.claude/CLAUDE.md`, installed from `claude-global.md` here).
 Working on these sources here is the exception to the global "don't look for its sources" rule.
 - Setup in `./`: claude (launcher), claude-bin, claude-freeze, hass-curl, hass-sync, curl-bambulab, claude-share,
-  claude.profile, non-local*.net, claude-global.md, install-settings (+ automode.json: auto mode
+  claude.profile, non-local*.net, claude-global.md, statusline-command.sh, install-settings (+ automode.json: auto mode
   classifier sections, permissions.json: permission rules, settings.json: other settings, all
   installed into ~/.claude/settings.json).
 - Claude desktop app in `desktop/`: install-claude-desktop.sh (separate from install-claude.sh)

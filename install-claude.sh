@@ -36,6 +36,7 @@ non-local.net         $FJ_DIR  644
 non-local-and-ha.net  $FJ_DIR  644
 non-local6.net        $FJ_DIR  644
 claude-global.md      $HOME/.claude 644 CLAUDE.md
+statusline-command.sh $HOME/.claude 644
 skills/debug-in-steps/SKILL.md  $HOME/.claude/skills/debug-in-steps 644 SKILL.md
 skills/be-precise/SKILL.md      $HOME/.claude/skills/be-precise     644 SKILL.md
 skills/human-readable/SKILL.md  $HOME/.claude/skills/human-readable 644 SKILL.md
