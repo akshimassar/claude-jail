@@ -294,6 +294,9 @@ CURSOR_MAX_WIDTH = 8
 CURSOR_MAX_HEIGHT = 80
 redraw_log_path = jail_tmp / "redraw.log"
 
+# How long `ss` may fail to run in the jail (while firejail sets it up) before it is reported
+SS_GRACE = 30
+
 # Anthropic's servers: api.anthropic.com, claude.ai, claude.com, platform.claude.com and
 # a-api.anthropic.com resolve to 160.79.104.10 (checked 2026-11); its block is 160.79.104.0/23.
 ANTHROPIC_NET = "160.79.104.0/23"
@@ -616,11 +619,13 @@ class Controller:
         self.last_redraw = self.last_anthropic = None
         self.redraw_watcher = None
         self.ss = None  # running `ss` inside the jail
-        self.ss_failed = False
+        self.ss_ok = False  # has worked at least once
+        self.ss_reported = False  # a lasting failure was reported
         self.state, self.last_state, self.since = "starting", None, time.time()
         self.prev_cpu = self.prev_t = None
         self.display, self.seen_window, self.no_window_since = None, False, None
         self.finished = False
+        self.started = time.time()
 
         # One line: the status (colored by state) and the buttons
         self.root = r = tkinter.Tk(className="ai-desktop-control")  # no "claude": see APP_WINDOW_CLASS
@@ -729,9 +734,9 @@ class Controller:
     def network_tick(self, now):
         """Last data received from Anthropic's servers: `ss` run inside the jail's network
         namespace (firejail --join) reports, per connection, the ms since data last arrived.
-        Collected on the next tick, so a slow join never blocks the window."""
-        if self.ss_failed:
-            return
+        Collected on the next tick, so a slow join never blocks the window. Fails until firejail
+        has set up the sandbox (seconds after the scope starts); retried every tick, and reported
+        once if still failing SS_GRACE seconds after the start."""
         if self.ss is not None:
             if self.ss.poll() is None:
                 return
@@ -741,11 +746,13 @@ class Controller:
             failed = rc != 0
             self.ss = None
             if failed:
-                self.ss_failed = True
-                event("cannot run ss in the jail (firejail --join); no Anthropic traffic timer: "
-                      + (" | ".join(err.splitlines()[-3:]) or f"exit code {rc}"))
-                return
-            ms = parse_ss_lastrcv(out)
+                if not self.ss_ok and not self.ss_reported and now - self.started > SS_GRACE:
+                    self.ss_reported = True
+                    event("cannot run ss in the jail (firejail --join), still retrying: "
+                          + (" | ".join(err.splitlines()[-3:]) or f"exit code {rc}"))
+            else:
+                self.ss_ok = True
+            ms = parse_ss_lastrcv(out) if not failed else None
             if ms is not None:
                 t = now - ms / 1000
                 self.last_anthropic = max(self.last_anthropic or 0, t)
@@ -828,7 +835,7 @@ class Controller:
 
         def ago(t):
             return fmt_secs(now - t) if t else "-"
-        anthropic = "?" if self.ss_failed else ago(self.last_anthropic)
+        anthropic = ago(self.last_anthropic) if self.ss_ok else "?"
         timers = f"redraw {ago(self.last_redraw)}   Anthropic {anthropic}"
         status(f"[{state} {fmt_secs(now - self.since)}] CPU {pct or '-'} mem {mem} {timers} | "
                f"{KEYS_HELP}")
