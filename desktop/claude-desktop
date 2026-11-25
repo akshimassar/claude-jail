@@ -200,7 +200,25 @@ def is_main_window(wid):
 
 class HostX:
     """Parent and map state of host windows (XQueryTree, XGetWindowAttributes via libX11): what
-    xdotool cannot tell, needed to see whether the window manager still holds a window."""
+    xdotool cannot tell, needed to see whether the window manager still holds a window. Also an
+    input-only window (invisible, takes the pointer and keys) to keep hover from the app."""
+
+    class SetAttributes(ctypes.Structure):  # XSetWindowAttributes
+        _fields_ = [(n, t) for n, t in (
+            ("background_pixmap", ctypes.c_ulong), ("background_pixel", ctypes.c_ulong),
+            ("border_pixmap", ctypes.c_ulong), ("border_pixel", ctypes.c_ulong),
+            ("bit_gravity", ctypes.c_int), ("win_gravity", ctypes.c_int),
+            ("backing_store", ctypes.c_int), ("backing_planes", ctypes.c_ulong),
+            ("backing_pixel", ctypes.c_ulong), ("save_under", ctypes.c_int),
+            ("event_mask", ctypes.c_long), ("do_not_propagate_mask", ctypes.c_long),
+            ("override_redirect", ctypes.c_int), ("colormap", ctypes.c_ulong),
+            ("cursor", ctypes.c_ulong))]
+
+    INPUT_ONLY = 2
+    CW_EVENT_MASK, CW_CURSOR = 1 << 11, 1 << 14
+    KEY_PRESS_MASK, BUTTON_PRESS_MASK = 1 << 0, 1 << 2
+    KEY_PRESS, BUTTON_PRESS = 2, 4
+    XC_HAND2 = 60
 
     class Attributes(ctypes.Structure):
         _fields_ = [(n, t) for n, t in (
@@ -225,6 +243,44 @@ class HostX:
             lambda d, e: 0)
         self.x.XSetErrorHandler(self.handler)
         self.d = ctypes.c_void_p(self.x.XOpenDisplay(None))
+        self.x.XCreateWindow.restype = ctypes.c_ulong
+        self.x.XCreateFontCursor.restype = ctypes.c_ulong
+        self.event = ctypes.create_string_buffer(192)
+
+    def fileno(self):
+        return self.x.XConnectionNumber(self.d)
+
+    def create_catcher(self, parent, width, height):
+        """Invisible window over `parent`'s area, on top of its other children: takes clicks,
+        keys and pointer movement (hand cursor), so they do not reach windows below."""
+        a = self.SetAttributes()
+        a.event_mask = self.BUTTON_PRESS_MASK | self.KEY_PRESS_MASK
+        a.cursor = self.x.XCreateFontCursor(self.d, self.XC_HAND2)
+        wid = self.x.XCreateWindow(self.d, ctypes.c_ulong(int(parent)), 0, 0, max(width, 1),
+                                   max(height, 1), 0, 0, self.INPUT_ONLY, None,
+                                   ctypes.c_ulong(self.CW_EVENT_MASK | self.CW_CURSOR),
+                                   ctypes.byref(a))
+        self.x.XMapRaised(self.d, ctypes.c_ulong(wid))
+        self.x.XFlush(self.d)
+        return wid
+
+    def resize(self, wid, width, height):
+        self.x.XResizeWindow(self.d, ctypes.c_ulong(int(wid)), max(width, 1), max(height, 1))
+        self.x.XFlush(self.d)
+
+    def destroy(self, wid):
+        self.x.XDestroyWindow(self.d, ctypes.c_ulong(int(wid)))
+        self.x.XFlush(self.d)
+
+    def pending_presses(self):
+        """Windows that got a click or key press since the last call."""
+        found = []
+        while self.x.XPending(self.d):
+            self.x.XNextEvent(self.d, self.event)
+            etype = ctypes.c_int.from_buffer(self.event).value
+            if etype in (self.KEY_PRESS, self.BUTTON_PRESS):
+                found.append(ctypes.c_ulong.from_buffer(self.event, 32).value)  # .window
+        return found
 
     def parent(self, wid):
         root, parent = ctypes.c_ulong(), ctypes.c_ulong()
@@ -288,6 +344,11 @@ def awesome_no_focus():
     return r.returncode == 0 and "error" not in (r.stdout + r.stderr).lower()
 
 
+# Hover off: after this long without input to the app (and without clicks or keys on the control
+# window), an invisible window over the app takes the pointer, so moving the mouse over it no
+# longer makes the app redraw; a click or key there turns hover back on
+HOVER_OFF_AFTER = 60
+
 # Redraws that do not count as activity: a blinking text cursor, i.e. a rectangle at most this
 # wide (pixels) and at most this tall. Tune with /tmp/ai-desktop/redraw.log.
 CURSOR_MAX_WIDTH = 8
@@ -303,8 +364,10 @@ ANTHROPIC_NET = "160.79.104.0/23"
 
 
 def watch_redraw():
-    """Internal mode (--watch-redraw): print a line whenever anything is drawn on the X display
-    in DISPLAY (XAUTHORITY), at most once a second, not counting a blinking text cursor (a
+    """Internal mode (--watch-redraw): print "redraw <time>" whenever anything is drawn on the X
+    display in DISPLAY (XAUTHORITY), at most once a second, and "input <time>" once a second
+    with the time of the last keyboard or pointer input there (MIT-SCREEN-SAVER idle counter;
+    xpra and Xephyr pass the user's input in as such). Not counting a blinking text cursor (a
     rectangle within CURSOR_MAX_WIDTH x CURSOR_MAX_HEIGHT). Each second with redraws, the sizes
     seen go to redraw_log_path, marked counted or ignored. Uses the DAMAGE extension on every window
     of the display: the root window covers windows drawn directly to the screen (Xephyr); windows
@@ -316,6 +379,15 @@ def watch_redraw():
     x.XOpenDisplay.restype = ctypes.c_void_p
     x.XDefaultRootWindow.restype = ctypes.c_ulong
     xd.XDamageCreate.restype = ctypes.c_ulong
+    xss = ctypes.cdll.LoadLibrary("libXss.so.1")
+
+    class ScreenSaverInfo(ctypes.Structure):  # XScreenSaverInfo
+        _fields_ = [("window", ctypes.c_ulong), ("state", ctypes.c_int), ("kind", ctypes.c_int),
+                    ("til_or_since", ctypes.c_ulong), ("idle", ctypes.c_ulong),
+                    ("eventMask", ctypes.c_ulong)]
+
+    xss.XScreenSaverAllocInfo.restype = ctypes.POINTER(ScreenSaverInfo)
+    ss_info = xss.XScreenSaverAllocInfo()
     handler = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda d, e: 0)
     x.XSetErrorHandler(handler)  # windows come and go; errors about gone ones are expected
     d = ctypes.c_void_p(x.XOpenDisplay(None))
@@ -366,7 +438,7 @@ def watch_redraw():
     fd = x.XConnectionNumber(d)
     event = ctypes.create_string_buffer(192)
     notify = DamageNotify.from_buffer(event)
-    last_print = last_scan = last_log = 0
+    last_print = last_scan = last_log = last_input = 0
     counted, ignored = {}, {}  # "WxH" -> number of rectangles, since the last log line
     while True:
         select.select([fd], [], [], 1.0)
@@ -384,8 +456,12 @@ def watch_redraw():
                 activity = True
         now = time.time()
         if activity and now - last_print >= 1:
-            print(f"{now:.1f}", flush=True)
+            print(f"redraw {now:.1f}", flush=True)
             last_print = now
+        if now - last_input >= 1:
+            if xss.XScreenSaverQueryInfo(d, ctypes.c_ulong(root), ss_info):
+                print(f"input {now - ss_info.contents.idle / 1000:.1f}", flush=True)
+            last_input = now
         if (counted or ignored) and now - last_log >= 1:
             try:
                 with open(redraw_log_path, "a") as f:
@@ -616,7 +692,9 @@ class Controller:
         self.hostx = HostX() if embed else None
         self.cover = None  # dimmed snapshot over the app while frozen (embed only)
         # Activity timers: last redraw on the app's display, last data from Anthropic's servers
-        self.last_redraw = self.last_anthropic = None
+        self.last_redraw = self.last_anthropic = self.last_input = None
+        self.last_control = time.time()  # last click or key on the control window (or start)
+        self.catcher = None  # input-only window over the app while hover is off
         self.redraw_watcher = None
         self.ss = None  # running `ss` inside the jail
         self.ss_ok = False  # has worked at least once
@@ -670,6 +748,8 @@ class Controller:
         if self.embedded:
             host_xdotool("windowsize", self.embedded, str(self.area.winfo_width()),
                          str(self.area.winfo_height()))
+        if self.catcher is not None:
+            self.hostx.resize(self.catcher, self.area.winfo_width(), self.area.winfo_height())
 
     def embed_tick(self):
         """Keep the app's main window in the area: after it is first shown, and again if the
@@ -725,11 +805,44 @@ class Controller:
                                        self.on_redraw)
 
     def on_redraw(self, f, mask):
-        line = os.read(f.fileno(), 4096)
-        if not line:  # the watcher ended (display gone); restarted by a later tick
+        data = os.read(f.fileno(), 4096)
+        if not data:  # the watcher ended (display gone); restarted by a later tick
             self.root.tk.deletefilehandler(f)
             return
-        self.last_redraw = time.time()
+        for line in data.decode(errors="replace").splitlines():
+            kind, _, value = line.partition(" ")
+            try:
+                t = float(value)
+            except ValueError:
+                continue
+            if kind == "redraw":
+                self.last_redraw = t
+            elif kind == "input":
+                self.last_input = t
+
+    def hover_off(self):
+        if self.catcher is not None or not self.embedded:
+            return
+        self.catcher = self.hostx.create_catcher(self.area.winfo_id(), self.area.winfo_width(),
+                                                 self.area.winfo_height())
+        self.root.tk.createfilehandler(self.hostx.fileno(), tkinter.READABLE, self.on_catcher)
+        event("hover off (no input for a while); click the app to turn it back on")
+
+    def hover_on(self, reason=None):
+        if self.catcher is None:
+            return
+        self.root.tk.deletefilehandler(self.hostx.fileno())
+        self.hostx.destroy(self.catcher)
+        self.catcher = None
+        if reason:
+            event(reason)
+
+    def on_catcher(self, fd, mask):
+        if self.catcher is not None and self.catcher in self.hostx.pending_presses():
+            self.last_control = time.time()
+            self.hover_on("hover on")
+            if fd is not None:
+                self.tick(reschedule=False)
 
     def network_tick(self, now):
         """Last data received from Anthropic's servers: `ss` run inside the jail's network
@@ -785,11 +898,13 @@ class Controller:
             self.cover = None
 
     def toggle(self):
+        self.last_control = time.time()
         thaw() if self.state == "frozen" else freeze()
         self.tick(reschedule=False)
 
     def on_key(self, fd, mask):
         key = os.read(fd, 1).decode(errors="replace")
+        self.last_control = time.time()
         if key == "f":
             freeze()
             self.tick(reschedule=False)
@@ -836,12 +951,26 @@ class Controller:
         def ago(t):
             return fmt_secs(now - t) if t else "-"
         anthropic = ago(self.last_anthropic) if self.ss_ok else "?"
-        timers = f"redraw {ago(self.last_redraw)}   Anthropic {anthropic}"
-        status(f"[{state} {fmt_secs(now - self.since)}] CPU {pct or '-'} mem {mem} {timers} | "
-               f"{KEYS_HELP}")
+        timers = (f"input {ago(self.last_input)}   redraw {ago(self.last_redraw)}   "
+                  f"Anthropic {anthropic}")
+        # Hover off after HOVER_OFF_AFTER without input to the app or use of the control window;
+        # not while frozen (the freeze cover takes over)
+        if self.area is not None:
+            if self.catcher is not None:
+                # Also here: other queries on the same X connection may have queued the click
+                # without the connection becoming readable for the file handler
+                self.on_catcher(None, None)
+            if state == "running":
+                if now - max(self.last_input or 0, self.last_control) >= HOVER_OFF_AFTER:
+                    self.hover_off()
+            else:
+                self.hover_on()
+        hover = "   HOVER OFF" if self.catcher is not None else ""
+        status(f"[{state} {fmt_secs(now - self.since)}{hover}] CPU {pct or '-'} mem {mem} "
+               f"{timers} | {KEYS_HELP}")
         color = self.COLORS.get(state, "#616161")
         self.state_label.configure(
-            text=f"{state.upper()} {fmt_secs(now - self.since)}   CPU {pct or '-'}   "
+            text=f"{state.upper()} {fmt_secs(now - self.since)}{hover}   CPU {pct or '-'}   "
                  f"memory {mem}   {timers}", bg=color)
         self.bar.configure(bg=color)
         self.toggle_button.configure(text="Thaw" if state == "frozen" else "Freeze")
