@@ -671,6 +671,7 @@ class Controller:
     the control window focused, keys reach the app while the pointer is over the area."""
 
     COLORS = {"running": "#2e7d32", "frozen": "#1565c0"}
+    HOVER_OFF_COLOR = "#9e9d24"  # yellowish green: running, hover off
 
     def __init__(self, proc, tty_fd, embed):
         self.proc, self.tty_fd = proc, tty_fd
@@ -918,8 +919,11 @@ class Controller:
         status(f"[{state} {fmt_secs(now - self.since)}{hover}] CPU {pct or '-'} mem {mem} "
                f"{timers} | {KEYS_HELP}")
         color = self.COLORS.get(state, "#616161")
+        if self.catcher is not None:
+            color = self.HOVER_OFF_COLOR
         self.state_label.configure(
-            text=f"{state.upper()} {fmt_secs(now - self.since)}{hover}   CPU {pct or '-'}   "
+            text=f"{state.upper()} {fmt_secs(now - self.since)}"
+                 f"{hover and hover + ': click the app to turn it on'}   CPU {pct or '-'}   "
                  f"memory {mem}   {timers}", bg=color)
         self.bar.configure(bg=color)
         self.toggle_button.configure(text="Thaw" if state == "frozen" else "Freeze")
