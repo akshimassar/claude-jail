@@ -257,11 +257,40 @@ def release_button_grabs(wid):
     return r.returncode == 0
 
 
+# Lua for awesome (via awesome-client): the app's windows (class matching "[Cc]laude"; the
+# control window's class is ai-desktop-control) get no focus when they appear, and the app's own
+# activation requests (_NET_ACTIVE_WINDOW, context "ewmh") are ignored. Clicks and keys still
+# focus them as usual. Added once per awesome session; awesome forgets it on restart.
+AWESOME_NO_FOCUS = """
+if _G.claude_desktop_no_focus then return end
+_G.claude_desktop_no_focus = true
+local awful = require("awful")
+local function app(c) return (c.class or ""):match("[Cc]laude") ~= nil end
+table.insert(awful.rules.rules, { rule_any = { class = { "[Cc]laude" } },
+                                  properties = { focus = false } })
+awful.ewmh.add_activate_filter(function(c, context)
+    if context == "ewmh" and app(c) then return false end
+end)
+"""
+
+
+def awesome_no_focus():
+    """Keep the app's windows from taking focus when they appear (awesome only)."""
+    if not shutil.which("awesome-client"):
+        return False
+    try:
+        r = subprocess.run(["awesome-client", AWESOME_NO_FOCUS], capture_output=True, text=True,
+                           timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0 and "error" not in (r.stdout + r.stderr).lower()
+
+
 def dimmed_snapshot(wid):
     """PNG (bytes) of a host window as it is on screen, darkened, or None. Read from the host X
     server, which is never frozen, so it works while the app's xpra client is frozen."""
     try:
-        shot = subprocess.run(["import", "-window", wid, "png:-"], capture_output=True,
+        shot = subprocess.run(["import", "-silent", "-window", wid, "png:-"], capture_output=True,
                               timeout=5)
         if shot.returncode or not shot.stdout:
             return None
@@ -665,6 +694,10 @@ def main():
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
         die(f"'{jail_tmp}' is not a directory owned by you; refusing to use it.")
     os.chmod(jail_tmp, 0o700)
+
+    if not awesome_no_focus():
+        print("Note: could not tell awesome to keep the app's new windows from taking focus.",
+              file=sys.stderr)
 
     shared = ", ".join(str(d) for d in dirs) or "none"
     print(f"Claude desktop: jail {jail_name}, display {args.x11}, HOME {jail_home}, "
