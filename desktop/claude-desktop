@@ -28,6 +28,7 @@ downloads, and the keyring holding the sign-in. One instance at a time: Electron
 data directory.
 """
 import argparse
+import base64
 import ctypes
 import os
 import re
@@ -256,6 +257,21 @@ def release_button_grabs(wid):
     return r.returncode == 0
 
 
+def dimmed_snapshot(wid):
+    """PNG (bytes) of a host window as it is on screen, darkened, or None. Read from the host X
+    server, which is never frozen, so it works while the app's xpra client is frozen."""
+    try:
+        shot = subprocess.run(["import", "-window", wid, "png:-"], capture_output=True,
+                              timeout=5)
+        if shot.returncode or not shot.stdout:
+            return None
+        dim = subprocess.run(["magick", "png:-", "-fill", "black", "-colorize", "55%", "png:-"],
+                             input=shot.stdout, capture_output=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return dim.stdout if dim.returncode == 0 and dim.stdout else None
+
+
 def fmt_secs(secs):
     secs = int(secs)
     if secs < 60:
@@ -424,6 +440,7 @@ class Controller:
         self.proc, self.tty_fd = proc, tty_fd
         self.embedded = None  # host window id of the app's main window in the area
         self.hostx = HostX() if embed else None
+        self.cover = None  # dimmed snapshot over the app while frozen (embed only)
         self.state, self.last_state, self.since = "starting", None, time.time()
         self.prev_cpu = self.prev_t = None
         self.display, self.seen_window, self.no_window_since = None, False, None
@@ -513,6 +530,29 @@ class Controller:
         self.fit()
         event("app window placed under the status line")
 
+    def show_cover(self):
+        """Over the frozen app: a darkened snapshot of it with "FROZEN: click to thaw". Also keeps
+        clicks and keys from piling up in the frozen app."""
+        if self.cover is not None or not self.embedded:
+            return
+        png = dimmed_snapshot(self.embedded)
+        image = tkinter.PhotoImage(data=base64.b64encode(png).decode()) if png else None
+        self.cover = tkinter.Label(self.area, image=image, text="FROZEN: click to thaw",
+                                   compound="center", font=("Sans", 24, "bold"), fg="white",
+                                   bg="black", cursor="hand2")
+        self.cover.image = image  # keep a reference: Tk drops images Python no longer holds
+        self.cover.place(x=0, y=0, relwidth=1, relheight=1)
+        self.cover.bind("<Button-1>", lambda e: self.toggle())
+        self.root.update_idletasks()
+        # Above the app's window, which is a sibling Tk does not know about
+        self.cover.lift()
+        host_xdotool("windowraise", str(self.cover.winfo_id()))
+
+    def hide_cover(self):
+        if self.cover is not None:
+            self.cover.destroy()
+            self.cover = None
+
     def toggle(self):
         thaw() if self.state == "frozen" else freeze()
         self.tick(reschedule=False)
@@ -521,8 +561,10 @@ class Controller:
         key = os.read(fd, 1).decode(errors="replace")
         if key == "f":
             freeze()
+            self.tick(reschedule=False)
         elif key == "t":
             thaw()
+            self.tick(reschedule=False)
         elif key == " ":
             self.toggle()
         elif key == "p":
@@ -563,6 +605,8 @@ class Controller:
                  f"memory {mem}", bg=color)
         self.bar.configure(bg=color)
         self.toggle_button.configure(text="Thaw" if state == "frozen" else "Freeze")
+        if self.area is not None:
+            self.show_cover() if state == "frozen" else self.hide_cover()
 
         if self.area is not None and state == "running":
             self.embed_tick()
