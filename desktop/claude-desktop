@@ -30,8 +30,10 @@ data directory.
 import argparse
 import base64
 import ctypes
+import ipaddress
 import os
 import re
+import select
 import shutil
 import signal
 import stat
@@ -286,6 +288,89 @@ def awesome_no_focus():
     return r.returncode == 0 and "error" not in (r.stdout + r.stderr).lower()
 
 
+# Anthropic's servers: api.anthropic.com, claude.ai, claude.com, platform.claude.com and
+# a-api.anthropic.com resolve to 160.79.104.10 (checked 2026-11); its block is 160.79.104.0/23.
+ANTHROPIC_NET = "160.79.104.0/23"
+
+
+def watch_redraw():
+    """Internal mode (--watch-redraw): print a line whenever anything is drawn on the X display
+    in DISPLAY (XAUTHORITY), at most once a second. Uses the DAMAGE extension on every window
+    of the display: the root window covers windows drawn directly to the screen (Xephyr); windows
+    redirected by a compositing manager (xpra's server) only report damage on themselves, and
+    xpra moves them under its own windows when they are unmapped and mapped again. A separate
+    process: the display belongs to the app and freezes with it, which would hang the caller."""
+    x = ctypes.cdll.LoadLibrary("libX11.so.6")
+    xd = ctypes.cdll.LoadLibrary("libXdamage.so.1")
+    x.XOpenDisplay.restype = ctypes.c_void_p
+    x.XDefaultRootWindow.restype = ctypes.c_ulong
+    xd.XDamageCreate.restype = ctypes.c_ulong
+    handler = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda d, e: 0)
+    x.XSetErrorHandler(handler)  # windows come and go; errors about gone ones are expected
+    d = ctypes.c_void_p(x.XOpenDisplay(None))
+    if not d:
+        sys.exit("cannot open display")
+    event_base, error_base = ctypes.c_int(), ctypes.c_int()
+    if not xd.XDamageQueryExtension(d, ctypes.byref(event_base), ctypes.byref(error_base)):
+        sys.exit("no DAMAGE extension")
+    root = x.XDefaultRootWindow(d)
+    REPORT_NON_EMPTY = 3
+    damages = {}  # window -> damage
+
+    def children_of(w):
+        r, p = ctypes.c_ulong(), ctypes.c_ulong()
+        children, n = ctypes.POINTER(ctypes.c_ulong)(), ctypes.c_uint()
+        if not x.XQueryTree(d, ctypes.c_ulong(w), ctypes.byref(r), ctypes.byref(p),
+                            ctypes.byref(children), ctypes.byref(n)):
+            return []
+        found = [children[i] for i in range(n.value)]
+        if children:
+            x.XFree(children)
+        return found
+
+    def track_windows():
+        wins, todo = set(), [root]
+        while todo and len(wins) < 5000:
+            w = todo.pop()
+            wins.add(w)
+            todo += children_of(w)
+        for w in wins - damages.keys():
+            damages[w] = xd.XDamageCreate(d, ctypes.c_ulong(w), REPORT_NON_EMPTY)
+        for w in damages.keys() - wins:
+            del damages[w]  # freed by the server with its window
+        x.XFlush(d)
+
+    track_windows()
+    fd = x.XConnectionNumber(d)
+    event = ctypes.create_string_buffer(192)
+    last_print = last_scan = 0
+    while True:
+        select.select([fd], [], [], 1.0)
+        damaged = False
+        while x.XPending(d):
+            x.XNextEvent(d, event)
+            if ctypes.c_int.from_buffer(event).value == event_base.value:  # XDamageNotify
+                damaged = True
+        now = time.time()
+        if damaged:
+            for dmg in damages.values():
+                xd.XDamageSubtract(d, ctypes.c_ulong(dmg), ctypes.c_ulong(0), ctypes.c_ulong(0))
+            x.XFlush(d)
+            if now - last_print >= 1:
+                print(f"{now:.1f}", flush=True)
+                last_print = now
+        if now - last_scan >= 2:
+            track_windows()
+            last_scan = now
+
+
+def parse_ss_lastrcv(text):
+    """Smallest lastrcv (ms since data was last received) over the connections in `ss -tin`
+    output, or None if there are none."""
+    values = [int(v) for v in re.findall(r"\blastrcv:(\d+)", text)]
+    return min(values) if values else None
+
+
 def dimmed_snapshot(wid):
     """PNG (bytes) of a host window as it is on screen, darkened, or None. Read from the host X
     server, which is never frozen, so it works while the app's xpra client is frozen."""
@@ -470,6 +555,11 @@ class Controller:
         self.embedded = None  # host window id of the app's main window in the area
         self.hostx = HostX() if embed else None
         self.cover = None  # dimmed snapshot over the app while frozen (embed only)
+        # Activity timers: last redraw on the app's display, last data from Anthropic's servers
+        self.last_redraw = self.last_anthropic = None
+        self.redraw_watcher = None
+        self.ss = None  # running `ss` inside the jail
+        self.ss_failed = False
         self.state, self.last_state, self.since = "starting", None, time.time()
         self.prev_cpu = self.prev_t = None
         self.display, self.seen_window, self.no_window_since = None, False, None
@@ -559,6 +649,51 @@ class Controller:
         self.fit()
         event("app window placed under the status line")
 
+    def start_redraw_watcher(self):
+        if self.redraw_watcher is not None and self.redraw_watcher.poll() is None:
+            return
+        target = self.display or app_display()
+        if not target:
+            return
+        self.redraw_watcher = subprocess.Popen(
+            [sys.executable, "-I", os.path.abspath(__file__), "--watch-redraw"],
+            env=x_env(target), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+        self.root.tk.createfilehandler(self.redraw_watcher.stdout, tkinter.READABLE,
+                                       self.on_redraw)
+
+    def on_redraw(self, f, mask):
+        line = os.read(f.fileno(), 4096)
+        if not line:  # the watcher ended (display gone); restarted by a later tick
+            self.root.tk.deletefilehandler(f)
+            return
+        self.last_redraw = time.time()
+
+    def network_tick(self, now):
+        """Last data received from Anthropic's servers: `ss` run inside the jail's network
+        namespace (firejail --join) reports, per connection, the ms since data last arrived.
+        Collected on the next tick, so a slow join never blocks the window."""
+        if self.ss_failed:
+            return
+        if self.ss is not None:
+            if self.ss.poll() is None:
+                return
+            out = self.ss.stdout.read()
+            failed = self.ss.returncode != 0
+            self.ss = None
+            if failed:
+                self.ss_failed = True
+                event("cannot run ss in the jail (firejail --join); no Anthropic traffic timer")
+                return
+            ms = parse_ss_lastrcv(out)
+            if ms is not None:
+                t = now - ms / 1000
+                self.last_anthropic = max(self.last_anthropic or 0, t)
+        self.ss = subprocess.Popen(
+            ["firejail", "--quiet", f"--join={jail_name}", "ss", "-tinH", "state", "established",
+             "dst", ANTHROPIC_NET], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL, text=True)
+
     def show_cover(self):
         """Over the frozen app: a darkened snapshot of it with "FROZEN: click to thaw". Also keeps
         clicks and keys from piling up in the frozen app."""
@@ -627,11 +762,20 @@ class Controller:
             self.prev_cpu, self.prev_t = int(cpu), now
         mem = p.get("MemoryCurrent", "")
         mem = fmt_bytes(int(mem)) if mem.isdigit() else "-"
-        status(f"[{state} {fmt_secs(now - self.since)}] CPU {pct or '-'} mem {mem} | {KEYS_HELP}")
+        if state == "running":
+            self.start_redraw_watcher()
+            self.network_tick(now)
+
+        def ago(t):
+            return fmt_secs(now - t) if t else "-"
+        anthropic = "?" if self.ss_failed else ago(self.last_anthropic)
+        timers = f"redraw {ago(self.last_redraw)}   Anthropic {anthropic}"
+        status(f"[{state} {fmt_secs(now - self.since)}] CPU {pct or '-'} mem {mem} {timers} | "
+               f"{KEYS_HELP}")
         color = self.COLORS.get(state, "#616161")
         self.state_label.configure(
             text=f"{state.upper()} {fmt_secs(now - self.since)}   CPU {pct or '-'}   "
-                 f"memory {mem}", bg=color)
+                 f"memory {mem}   {timers}", bg=color)
         self.bar.configure(bg=color)
         self.toggle_button.configure(text="Thaw" if state == "frozen" else "Freeze")
         if self.area is not None:
@@ -661,6 +805,9 @@ class Controller:
 
 
 def main():
+    if sys.argv[1:] == ["--watch-redraw"]:
+        watch_redraw()
+        return
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--x11", choices=["xpra", "xephyr"], default="xpra",
@@ -728,6 +875,9 @@ def main():
             if old_tty is not None:
                 termios.tcsetattr(tty_fd, termios.TCSADRAIN, old_tty)
             if controller is not None:
+                for p in (controller.redraw_watcher, controller.ss):
+                    if p is not None and p.poll() is None:
+                        p.kill()
                 controller.root.destroy()
 
 
