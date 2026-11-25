@@ -355,13 +355,6 @@ CURSOR_MAX_WIDTH = 8
 CURSOR_MAX_HEIGHT = 80
 redraw_log_path = jail_tmp / "redraw.log"
 
-# How long `ss` may fail to run in the jail (while firejail sets it up) before it is reported
-SS_GRACE = 30
-
-# Anthropic's servers: api.anthropic.com, claude.ai, claude.com, platform.claude.com and
-# a-api.anthropic.com resolve to 160.79.104.10 (checked 2026-11); its block is 160.79.104.0/23.
-ANTHROPIC_NET = "160.79.104.0/23"
-
 
 def watch_redraw():
     """Internal mode (--watch-redraw): print "redraw <time>" whenever anything is drawn on the X
@@ -474,13 +467,6 @@ def watch_redraw():
         if now - last_scan >= 2:
             track_windows()
             last_scan = now
-
-
-def parse_ss_lastrcv(text):
-    """Smallest lastrcv (ms since data was last received) over the connections in `ss -tin`
-    output, or None if there are none."""
-    values = [int(v) for v in re.findall(r"\blastrcv:(\d+)", text)]
-    return min(values) if values else None
 
 
 def dimmed_snapshot(wid):
@@ -691,19 +677,15 @@ class Controller:
         self.embedded = None  # host window id of the app's main window in the area
         self.hostx = HostX() if embed else None
         self.cover = None  # dimmed snapshot over the app while frozen (embed only)
-        # Activity timers: last redraw on the app's display, last data from Anthropic's servers
-        self.last_redraw = self.last_anthropic = self.last_input = None
+        # Activity timers: last redraw on the app's display, last input to it
+        self.last_redraw = self.last_input = None
         self.last_control = time.time()  # last click or key on the control window (or start)
         self.catcher = None  # input-only window over the app while hover is off
         self.redraw_watcher = None
-        self.ss = None  # running `ss` inside the jail
-        self.ss_ok = False  # has worked at least once
-        self.ss_reported = False  # a lasting failure was reported
         self.state, self.last_state, self.since = "starting", None, time.time()
         self.prev_cpu = self.prev_t = None
         self.display, self.seen_window, self.no_window_since = None, False, None
         self.finished = False
-        self.started = time.time()
 
         # One line: the status (colored by state) and the buttons
         self.root = r = tkinter.Tk(className="ai-desktop-control")  # no "claude": see APP_WINDOW_CLASS
@@ -844,36 +826,6 @@ class Controller:
             if fd is not None:
                 self.tick(reschedule=False)
 
-    def network_tick(self, now):
-        """Last data received from Anthropic's servers: `ss` run inside the jail's network
-        namespace (firejail --join) reports, per connection, the ms since data last arrived.
-        Collected on the next tick, so a slow join never blocks the window. Fails until firejail
-        has set up the sandbox (seconds after the scope starts); retried every tick, and reported
-        once if still failing SS_GRACE seconds after the start."""
-        if self.ss is not None:
-            if self.ss.poll() is None:
-                return
-            out = self.ss.stdout.read()
-            err = self.ss.stderr.read().strip()
-            rc = self.ss.returncode
-            failed = rc != 0
-            self.ss = None
-            if failed:
-                if not self.ss_ok and not self.ss_reported and now - self.started > SS_GRACE:
-                    self.ss_reported = True
-                    event("cannot run ss in the jail (firejail --join), still retrying: "
-                          + (" | ".join(err.splitlines()[-3:]) or f"exit code {rc}"))
-            else:
-                self.ss_ok = True
-            ms = parse_ss_lastrcv(out) if not failed else None
-            if ms is not None:
-                t = now - ms / 1000
-                self.last_anthropic = max(self.last_anthropic or 0, t)
-        self.ss = subprocess.Popen(
-            ["firejail", "--quiet", f"--join={jail_name}", "ss", "-tinH", "state", "established",
-             "dst", ANTHROPIC_NET], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            stdin=subprocess.DEVNULL, text=True)
-
     def show_cover(self):
         """Over the frozen app: a darkened snapshot of it with "FROZEN: click to thaw". Also keeps
         clicks and keys from piling up in the frozen app."""
@@ -946,13 +898,10 @@ class Controller:
         mem = fmt_bytes(int(mem)) if mem.isdigit() else "-"
         if state == "running":
             self.start_redraw_watcher()
-            self.network_tick(now)
 
         def ago(t):
             return fmt_secs(now - t) if t else "-"
-        anthropic = ago(self.last_anthropic) if self.ss_ok else "?"
-        timers = (f"input {ago(self.last_input)}   redraw {ago(self.last_redraw)}   "
-                  f"Anthropic {anthropic}")
+        timers = f"input {ago(self.last_input)}   redraw {ago(self.last_redraw)}"
         # Hover off after HOVER_OFF_AFTER without input to the app or use of the control window;
         # not while frozen (the freeze cover takes over)
         if self.area is not None:
@@ -1071,9 +1020,9 @@ def main():
             if old_tty is not None:
                 termios.tcsetattr(tty_fd, termios.TCSADRAIN, old_tty)
             if controller is not None:
-                for p in (controller.redraw_watcher, controller.ss):
-                    if p is not None and p.poll() is None:
-                        p.kill()
+                p = controller.redraw_watcher
+                if p is not None and p.poll() is None:
+                    p.kill()
                 controller.root.destroy()
 
 
