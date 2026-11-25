@@ -240,6 +240,22 @@ class HostX:
         return a.map_state == self.VIEWABLE
 
 
+def release_button_grabs(wid):
+    """Ask awesome to drop its mouse-button grabs on a window it manages (empty client buttons),
+    before the window leaves it. awesome keeps those grabs on a window it lets go of; a click
+    there then starts a grab that awesome never releases, which freezes the mouse on the whole
+    desktop. Nothing to do without awesome-client (another window manager, or no D-Bus)."""
+    if not shutil.which("awesome-client"):
+        return False
+    lua = ("for _, c in ipairs(client.get()) do "
+           f"if c.window == {int(wid)} then c:buttons({{}}) end end")
+    try:
+        r = subprocess.run(["awesome-client", lua], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
+
+
 def fmt_secs(secs):
     secs = int(secs)
     if secs < 60:
@@ -482,6 +498,9 @@ class Controller:
             # makes the window manager move it back to the root window, unmapped, when it lets
             # go. The xpra client tells the server about the unmap and the map that follows, so
             # the app's window is hidden and shown again on its own display.
+            if not release_button_grabs(wid):
+                event("warning: could not ask awesome to drop its mouse grabs on the app window; "
+                      "clicks in it may freeze the mouse (quit with q, or close this window)")
             host_xdotool("windowunmap", "--sync", wid)
             self.embedded = wid
             event("app window found; moving it under the status line")
