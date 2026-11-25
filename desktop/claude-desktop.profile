@@ -40,17 +40,25 @@ private-tmp
 # D-Bus and gnome-keyring inside the jail.
 mkdir ${RUNUSER}/ai-jail
 whitelist ${RUNUSER}/ai-jail
+# Microphone and sound, as in claude.profile: ALSA default (99-pulseaudio-default.conf) -> pulse
+# plugin -> pipewire-pulse. Pulse protocol is audio-only, unlike pipewire-0 which also exposes
+# cameras.
+whitelist ${RUNUSER}/pulse/native
 dbus-user none
 dbus-system none
 
 # ---------- Devices ----------
-# No webcam, U2F keys, input devices, GPU (software rendering) or sound (no voice on Linux)
+# No webcam, U2F keys, input devices or GPU (software rendering). Sound is allowed, through the
+# pulse socket above (nosound would also block it)
 private-dev
+# Sound only through the pulse socket: hide what nosound hides that the whitelists,
+# private-tmp and nogroups do not (firejail 0.9.80 fs_dev_disable_sound)
+blacklist /dev/snd
+blacklist /dev/shm/jack*
 novideo
 nou2f
 noinput
 no3d
-nosound
 
 # ---------- Networking ----------
 net eno1
