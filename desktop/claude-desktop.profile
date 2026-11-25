@@ -59,6 +59,13 @@ novideo
 nou2f
 noinput
 no3d
+# As in claude.profile: no hardware enumeration (lspci, lsusb, udev db). Being tried for the app:
+# Chromium reads /sys and udev for CPU, memory pressure and device information; if the app
+# misbehaves, look for /sys or udev errors in /tmp/ai-desktop/app.log
+blacklist /sys
+blacklist /run/udev
+# Syslog socket: nothing here logs via syslog; it would let the sandbox write to the journal
+blacklist /dev/log
 
 # ---------- Networking ----------
 net eno1
