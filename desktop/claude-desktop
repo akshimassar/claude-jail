@@ -28,6 +28,7 @@ downloads, and the keyring holding the sign-in. One instance at a time: Electron
 data directory.
 """
 import argparse
+import ctypes
 import os
 import re
 import shutil
@@ -192,6 +193,51 @@ def is_main_window(wid):
         return False
     wtype = p.get("_NET_WM_WINDOW_TYPE", "")
     return "not found" in wtype or "_NET_WM_WINDOW_TYPE_NORMAL" in wtype
+
+
+class HostX:
+    """Parent and map state of host windows (XQueryTree, XGetWindowAttributes via libX11): what
+    xdotool cannot tell, needed to see whether the window manager still holds a window."""
+
+    class Attributes(ctypes.Structure):
+        _fields_ = [(n, t) for n, t in (
+            ("x", ctypes.c_int), ("y", ctypes.c_int), ("width", ctypes.c_int),
+            ("height", ctypes.c_int), ("border_width", ctypes.c_int), ("depth", ctypes.c_int),
+            ("visual", ctypes.c_void_p), ("root", ctypes.c_ulong), ("class_", ctypes.c_int),
+            ("bit_gravity", ctypes.c_int), ("win_gravity", ctypes.c_int),
+            ("backing_store", ctypes.c_int), ("backing_planes", ctypes.c_ulong),
+            ("backing_pixel", ctypes.c_ulong), ("save_under", ctypes.c_int),
+            ("colormap", ctypes.c_ulong), ("map_installed", ctypes.c_int),
+            ("map_state", ctypes.c_int), ("all_event_masks", ctypes.c_long),
+            ("your_event_mask", ctypes.c_long), ("do_not_propagate_mask", ctypes.c_long),
+            ("override_redirect", ctypes.c_int), ("screen", ctypes.c_void_p))]
+
+    VIEWABLE = 2
+
+    def __init__(self):
+        self.x = ctypes.cdll.LoadLibrary("libX11.so.6")
+        self.x.XOpenDisplay.restype = ctypes.c_void_p
+        # Errors (a window that is gone) must not end the program: ignore them
+        self.handler = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(
+            lambda d, e: 0)
+        self.x.XSetErrorHandler(self.handler)
+        self.d = ctypes.c_void_p(self.x.XOpenDisplay(None))
+
+    def parent(self, wid):
+        root, parent = ctypes.c_ulong(), ctypes.c_ulong()
+        children, n = ctypes.POINTER(ctypes.c_ulong)(), ctypes.c_uint()
+        if not self.x.XQueryTree(self.d, ctypes.c_ulong(int(wid)), ctypes.byref(root),
+                                 ctypes.byref(parent), ctypes.byref(children), ctypes.byref(n)):
+            return None, None
+        if children:
+            self.x.XFree(children)
+        return parent.value, root.value
+
+    def viewable(self, wid):
+        a = self.Attributes()
+        if not self.x.XGetWindowAttributes(self.d, ctypes.c_ulong(int(wid)), ctypes.byref(a)):
+            return False
+        return a.map_state == self.VIEWABLE
 
 
 def fmt_secs(secs):
@@ -361,6 +407,7 @@ class Controller:
     def __init__(self, proc, tty_fd, embed):
         self.proc, self.tty_fd = proc, tty_fd
         self.embedded = None  # host window id of the app's main window in the area
+        self.hostx = HostX() if embed else None
         self.state, self.last_state, self.since = "starting", None, time.time()
         self.prev_cpu = self.prev_t = None
         self.display, self.seen_window, self.no_window_since = None, False, None
@@ -413,20 +460,39 @@ class Controller:
     def embed_tick(self):
         """Keep the app's main window in the area: after it is first shown, and again if the
         app shows a new one (xpra makes a new desktop window each time a window is shown)."""
-        if self.embedded and host_xprop(self.embedded, "WM_CLASS") is None:
-            self.embedded = None  # destroyed: the app closed or hid it
+        area = self.area.winfo_id()
         if self.embedded:
-            return
+            parent, root = self.hostx.parent(self.embedded)
+            if parent is None:
+                self.embedded = None  # destroyed: the app closed or hid it
+            elif parent == area and self.hostx.viewable(self.embedded):
+                return
+            elif parent == root:
+                # Taken back (or not yet placed): move it in again
+                self.place(self.embedded)
+                return
+            else:
+                return  # still in the window manager's frame; it lets go shortly
         own = {str(self.root.winfo_id()), str(int(self.root.wm_frame(), 16))}
         for wid in host_xdotool("search", "--onlyvisible", "--class", APP_WINDOW_CLASS).split():
             if wid in own or not is_main_window(wid):
                 continue
-            host_xdotool("windowreparent", wid, str(self.area.winfo_id()))
-            host_xdotool("windowmove", wid, "0", "0")
+            # Withdraw it first: the window manager lets go of a window when it is unmapped and
+            # puts it back on the root window. Moving it while the window manager still holds it
+            # makes the window manager move it back to the root window, unmapped, when it lets
+            # go. The xpra client tells the server about the unmap and the map that follows, so
+            # the app's window is hidden and shown again on its own display.
+            host_xdotool("windowunmap", "--sync", wid)
             self.embedded = wid
-            self.fit()
-            event("app window placed under the status line")
-            return
+            event("app window found; moving it under the status line")
+            return  # placed by a later tick, once it is back on the root window
+
+    def place(self, wid):
+        host_xdotool("windowreparent", wid, str(self.area.winfo_id()))
+        host_xdotool("windowmove", wid, "0", "0")
+        host_xdotool("windowmap", wid)
+        self.fit()
+        event("app window placed under the status line")
 
     def toggle(self):
         thaw() if self.state == "frozen" else freeze()
