@@ -9,7 +9,11 @@ set -eu
 APP="${CLAUDE_DESKTOP_APP:?not set; start the app with the claude-desktop launcher}"
 
 if [ -z "${CLAUDE_DESKTOP_BUS:-}" ]; then
-  # /run/user/$UID is hidden by the profile; gnome-keyring keeps its control socket here.
+  # Sound and microphone: the profile shows only the pulse socket of /run/user/$UID. The pulse
+  # client looks for it under XDG_RUNTIME_DIR, changed below, so name it directly.
+  export PULSE_SERVER="unix:${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/pulse/native"
+  # The rest of /run/user/$UID is hidden by the profile; gnome-keyring keeps its control socket
+  # here.
   export XDG_RUNTIME_DIR=/tmp/runtime
   mkdir -p -m 700 "$XDG_RUNTIME_DIR"
   CLAUDE_DESKTOP_BUS=1 exec dbus-run-session -- "$0" "$@"
