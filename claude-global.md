@@ -23,7 +23,7 @@
 
 - Lists are numbered (1, 2, 3), with sub-items lettered (a, b, c), not bullets, so the user can
   refer to "2b".
-- Questions for the user go in one numbered list per response, so they can answer "2: yes".
+- Questions for the user go in one numbered list per response, so they can answer "2a: yes".
   Never two lists that both need answers.
 - An answer longer than about a screen ends with a short **Summary**: the overall message in a
   few plain sentences, so the user can read just that and ask about anything that stands out.
