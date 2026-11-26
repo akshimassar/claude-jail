@@ -5,15 +5,23 @@ claude-freeze watch, so the tmux session has no freeze window).
 
 Keys (claude does not get them):
   Ctrl-E  the launcher's menu, in place of claude's screen: r restarts claude (with the last
-          conversation), Esc, Enter or Ctrl-E goes back. Under it, the status (STATUS):
-          claude-freeze report. Claude's screen comes back unchanged (the
-          terminal's alternate screen, or a tmux capture-pane copy when claude is on it).
+          conversation), Ctrl-E again goes to the other instance (below), Esc or Enter goes
+          back. Under it, the status (STATUS): claude-freeze report. Claude's screen comes
+          back unchanged (the terminal's alternate screen, or a tmux capture-pane copy when
+          claude is on it).
   Ctrl-S  copy tmux's most recent paste buffer to the X clipboard and primary selection.
 While frozen, FROZEN is written over the cursor's line, from the cursor on; the rest of
 claude's screen stays as it is. Any key thaws and is passed on as usual, except Enter (it would
 send the prompt). Focus events (window or tab switched), mouse moves without a button (hover) and
 theme change reports are passed on but neither thaw nor count as input. On thaw, the line is
 painted back from a copy taken with tmux capture-pane (outside tmux: no FROZEN line).
+
+Two instances: Ctrl-E twice switches to the other instance's pane in this window, keeping
+it zoomed (select-pane -Z); with none, it splits the window side by side and starts one, zoomed
+(Ctrl-A z shows both). Both are the same: each its own sandbox (the first free of ai-<name> and
+ai-<name>-2), freezing on its own. Started while the other one runs, claude gets no --continue
+(the command line's conversation options are dropped for a split). When claude exits while the
+other one's sandbox runs, the launcher closes its pane; the last one left asks as below.
 
 Auto freeze: after QUIET without input or output, or after IDLE without input even with output
 (0 disables a rule). Claude starts with --continue (the last conversation in this directory) when
@@ -275,6 +283,47 @@ if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
     sys.exit(1)
 os.chmod(jail_tmp, 0o700)
 
+# Two instances can run in this directory (Ctrl-E twice), each in its own sandbox: the first free
+# name of these. Free: no launcher holds its lock (TMPDIR/<name>.lock, held while the launcher
+# runs, between claude's runs too) and its scope is not running.
+JAIL_NAMES = (jail_name, f"{jail_name}-2")
+
+
+def scope_active(name):
+    return subprocess.run(["systemctl", "--user", "is-active", "--quiet", f"{name}.scope"]
+                          ).returncode == 0
+
+
+def take_name(name):
+    """The lock of *name* when it is free, else None."""
+    f = open(jail_tmp / f"{name}.lock", "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        f.close()
+        return None
+    if scope_active(name):
+        f.close()
+        return None
+    return f
+
+
+for name in JAIL_NAMES:
+    name_lock = take_name(name)
+    if name_lock:
+        jail_name = name
+        break
+else:
+    print(f"Error: two instances already run in '{work_dir}' ({', '.join(JAIL_NAMES)}).",
+          file=sys.stderr)
+    sys.exit(1)
+other_name = next(n for n in JAIL_NAMES if n != jail_name)
+
+
+def other_running():
+    """The other instance's sandbox is running (frozen counts)."""
+    return scope_active(other_name)
+
 
 def build_cmd(args):
     """The sandbox command line, running claude-bin with *args*."""
@@ -311,7 +360,12 @@ if any(a in ("-c", "--continue", "-r", "--resume") or a.startswith("--resume=")
 else:
     continue_args = remaining_args + ["--continue"]
 transcripts = home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(work_dir))
-first_args = continue_args if any(transcripts.glob("*.jsonl")) else remaining_args
+if other_running():
+    first_args = remaining_args  # the other instance's conversation is the last one
+elif any(transcripts.glob("*.jsonl")):
+    first_args = continue_args
+else:
+    first_args = remaining_args
 cmd = build_cmd(first_args)
 start_msg = (f"Starting sandboxed app in '{work_dir}' (jail={jail_name}, TMPDIR={jail_tmp})...")
 
@@ -359,7 +413,7 @@ TERM_RESET = (b"\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x
 def log(msg):
     try:
         with open(log_path, "a") as f:
-            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} [{jail_name}] {msg}\n")
     except OSError:
         pass
 
@@ -501,6 +555,61 @@ def close_freeze_window():
         if name == "freeze" and "claude-freeze" in start:
             subprocess.run(["tmux", "kill-window", "-t", wid], capture_output=True)
             log(f"closed the old freeze window ({wid})")
+
+
+# Marks this window's panes that run a launcher (pane option, the jail name as value)
+PANE_MARK = "@claude-launcher"
+
+
+def mark_pane(on):
+    if tmux_pane:
+        subprocess.run(["tmux", "set-option", "-p", *([] if on else ["-u"]), "-t", tmux_pane,
+                        PANE_MARK, *([jail_name] if on else [])], capture_output=True)
+
+
+def split_args():
+    """The command line's arguments for a new instance, without those picking a conversation."""
+    args, skip = [], False
+    for a in remaining_args:
+        if skip:
+            skip = False
+            if not a.startswith("-"):
+                continue  # the conversation for -r/--resume
+        if a in ("-c", "--continue") or a.startswith("--resume="):
+            continue
+        if a in ("-r", "--resume"):
+            skip = True
+            continue
+        args.append(a)
+    return args
+
+
+def switch_instance():
+    """Ctrl-E twice: to the other instance's pane, keeping the window zoomed; with none, a new
+    one beside this pane, zoomed."""
+    if not tmux_pane:
+        log("switch: not in tmux")
+        term_write(b"\a")
+        return
+    panes = subprocess.run(["tmux", "list-panes", "-t", tmux_pane, "-F",
+                            f"#{{pane_id}}\t#{{{PANE_MARK}}}"],
+                           capture_output=True, text=True).stdout
+    other = next((pane for pane, _, mark in (line.partition("\t") for line in panes.splitlines())
+                  if mark and pane != tmux_pane), None)
+    if other:
+        subprocess.run(["tmux", "select-pane", "-Z", "-t", other], capture_output=True)
+        log(f"switch: to pane {other}")
+        return
+    args = [str(Path(__file__).resolve()), "--no-tmux", str(work_dir), *split_args()]
+    shell_cmd = f"{' '.join(shlex.quote(a) for a in args)}; exec bash"
+    r = subprocess.run(["tmux", "split-window", "-h", "-Z", "-P", "-F", "#{pane_id}",
+                        "-t", tmux_pane, "-c", str(cwd), "bash", "-c", shell_cmd],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        log(f"switch: split-window failed: {r.stderr.strip()}")
+        term_write(b"\a")
+        return
+    log(f"switch: started a second instance in pane {r.stdout.strip()}")
 
 
 # Under the menu, side by side: title, function returning the text
@@ -719,7 +828,8 @@ class Run:
         rows, cols = rows or 24, cols or 80
         lines = [("\x1b[1;7m", " claude launcher "), ("", "")]
         lines += [("", f"  {key.decode()}    {label}") for key, label, _ in MENU]
-        lines += [("", "  Esc  back to claude (or Enter)")]
+        lines += [("", "  ^E   the other instance (a new one beside this when none)"),
+                  ("", "  Esc  back to claude (or Enter)")]
         if self.menu["output"]:
             lines += [("", "")] + [("", line) for line in self.menu["output"]]
         lines += [("", "")] + self.status_lines(cols)
@@ -762,7 +872,11 @@ class Run:
 
     def menu_key(self, data):
         """A key in the menu. Returns "restart" or None."""
-        if data in MENU_KEYS or data in (b"\x1b", b"\r", b"\n"):
+        if data in MENU_KEYS:
+            self.close_menu()
+            switch_instance()
+            return None
+        if data in (b"\x1b", b"\r", b"\n"):
             self.close_menu()
             return None
         for key, label, action in MENU:
@@ -916,10 +1030,12 @@ close_freeze_window()
 old_tty = termios.tcgetattr(in_fd)
 run = None
 code = 0
+close_pane = False
+mark_pane(True)
 try:
     tty.setraw(in_fd)
-    term_write(f"{start_msg}\r\n[launcher] Ctrl-E: menu (restart), "
-               f"Ctrl-S: copy the tmux buffer to X\r\n")
+    term_write(f"{start_msg}\r\n[launcher] Ctrl-E: menu (restart; twice: the other "
+               f"instance), Ctrl-S: copy the tmux buffer to X\r\n")
     args = first_args
     while True:
         run = Run(build_cmd(args))
@@ -934,6 +1050,11 @@ try:
             message("restarting claude with the last conversation")
             args = continue_args
             continue
+        if other_running():
+            message(f"claude exited with code {code} after {fmt_secs(ran)}; "
+                    f"the other instance runs: closing this pane")
+            close_pane = True
+            break
         args = wait_restart(code, ran)
         if args is None:
             message("quit")
@@ -947,4 +1068,7 @@ finally:
         run.stop()
         run.reset_terminal()
     termios.tcsetattr(in_fd, termios.TCSADRAIN, old_tty)
+    mark_pane(False)
+if close_pane and tmux_pane:
+    os.execvp("tmux", ["tmux", "kill-pane", "-t", tmux_pane])
 sys.exit(code if isinstance(code, int) and code >= 0 else 1)
