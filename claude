@@ -18,7 +18,8 @@ painted back from a copy taken with tmux capture-pane (outside tmux: no FROZEN l
 
 Two instances: Ctrl-E twice switches to the other instance's pane in this window, keeping
 it zoomed (select-pane -Z); with none, it splits the window side by side and starts one, zoomed
-(Ctrl-A z shows both). Both are the same: each its own sandbox (the first free of ai-<name> and
+(Ctrl-A z shows both). A second Ctrl-E within MENU_WAIT switches before the menu shows; in the
+menu, Ctrl-E switches too. Both are the same: each its own sandbox (the first free of ai-<name> and
 ai-<name>-2), freezing on its own. Started while the other one runs, claude gets no --continue
 (the command line's conversation options are dropped for a split). When claude exits while the
 other one's sandbox runs, the launcher closes its pane; the last one left asks as below.
@@ -52,6 +53,8 @@ import stat
 MENU_KEYS = (b"\x05", b"\x1b[27;5;101~", b"\x1b[101;5u")
 # Ctrl-S: copy tmux's paste buffer to the X clipboard and primary selection
 COPY_KEYS = (b"\x13", b"\x1b[27;5;115~", b"\x1b[115;5u")
+# After Ctrl-E, how long to wait for a second one (switch to the other instance) before the menu
+MENU_WAIT = 0.4
 QUIET = 60
 IDLE = 15 * 60
 # While frozen, how often to check for an external thaw (claude-freeze thaw)
@@ -665,6 +668,7 @@ class Run:
         self.saved = None           # what it covers (tmux_cursor_line)
         self.held = bytearray()     # claude's output that arrived while covered or in the menu
         self.menu = None            # while the menu is up: what it covers, the last output
+        self.menu_due = None        # after Ctrl-E: when the menu opens, unless a second one comes
         self.next_check = 0
         log(f"started pid {self.proc.pid}")
 
@@ -719,6 +723,13 @@ class Run:
             self.to_child += data
             return None
         self.last_in = time.monotonic()
+        if self.menu_due:
+            # Ctrl-E again before the menu showed: switch; another key: the menu, with that key
+            self.menu_due = None
+            if data in MENU_KEYS:
+                switch_instance()
+                return None
+            self.open_menu()
         if self.menu:
             return self.menu_key(data)
         if self.frozen:
@@ -746,7 +757,7 @@ class Run:
             i += 1
         self.to_child += out
         if menu:
-            self.open_menu()
+            self.menu_due = time.monotonic() + MENU_WAIT
         return None
 
     def write_input(self):
@@ -937,6 +948,8 @@ class Run:
                 timeout = max(0, self.next_check - now)
             elif self.menu:
                 timeout = None  # no auto freeze while the menu is up
+            elif self.menu_due:
+                timeout = max(0, self.menu_due - now)
             else:
                 d = self.deadline()
                 timeout = None if d is None else max(0, d[0] - now)
@@ -972,6 +985,9 @@ class Run:
                 return "exit"
             if not open_:
                 continue  # pty closed, the sandbox is still ending
+            if self.menu_due and time.monotonic() >= self.menu_due:
+                self.menu_due = None
+                self.open_menu()
             if self.frozen:
                 self.check_frozen()
             elif not self.menu:
