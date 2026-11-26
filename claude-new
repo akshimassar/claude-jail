@@ -8,9 +8,9 @@ Keys: the prefix (Ctrl-\\) and then
 Ctrl-S copies tmux's most recent paste buffer to the X clipboard and primary selection; claude
 does not get it.
 While frozen, FROZEN is written over the cursor's line, from the cursor on; the rest of
-claude's screen stays as it is. Any key thaws and is passed on as usual; focus events (window or
-tab switched), mouse moves without a button (hover) and theme change reports are passed on but
-neither thaw nor count as input. On thaw, the line is
+claude's screen stays as it is. Any key thaws and is passed on as usual, except Enter (it would
+send the prompt). Focus events (window or tab switched), mouse moves without a button (hover) and
+theme change reports are passed on but neither thaw nor count as input. On thaw, the line is
 painted back from a copy taken with tmux capture-pane (outside tmux: no FROZEN line).
 
 Auto freeze: after QUIET without input or output, or after IDLE without input even with output
@@ -536,7 +536,9 @@ class Run:
             return None
         self.last_in = time.monotonic()
         if self.frozen:
-            self.thaw(f"input {bytes(data[:16])!r}")  # then the key is passed on as usual
+            self.thaw(f"input {bytes(data[:16])!r}")  # then the key is passed on as usual,
+            if data in (b"\r", b"\n"):                  # except Enter: it would send the prompt
+                return None
         out = bytearray()
         i = 0
         action = None
