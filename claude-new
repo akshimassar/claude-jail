@@ -5,7 +5,7 @@ claude-freeze watch, so the tmux session has no freeze window).
 
 Keys: the prefix (Ctrl-\\) and then
   f freeze   r restart claude   q quit (stop claude, no restart)   the prefix again: send it
-While frozen, the screen shows FROZEN and any key thaws; that key is not passed on. Claude's
+While frozen, the screen shows FROZEN and any key thaws; that key is passed on as usual. Claude's
 screen comes back unchanged on thaw: on the normal screen, the cover goes on the terminal's
 alternate screen; on the alternate screen (claude's own), the visible pane is saved with tmux
 capture-pane and repainted (outside tmux: no cover).
@@ -466,8 +466,7 @@ class Run:
         """Pass keys on, except prefix commands. Returns "restart", "quit" or None."""
         self.last_in = time.monotonic()
         if self.frozen:
-            self.thaw("key")  # the key only thaws: it is not passed on
-            return None
+            self.thaw("key")  # then the key is passed on as usual
         out = bytearray()
         i = 0
         action = None
@@ -522,7 +521,7 @@ class Run:
                  ("", ""),
                  ("", f"since {time.strftime('%H:%M:%S', time.localtime(at))}: {why}"),
                  ("", ""),
-                 ("\x1b[2m", "press any key to thaw (the key is not passed on)")]
+                 ("\x1b[2m", "press any key to thaw")]
         top = max(1, (rows - len(lines)) // 2 + 1)
         buf = "\x1b[0m\x1b[2J"
         for n, (style, text) in enumerate(lines):
