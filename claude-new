@@ -5,14 +5,17 @@ claude-freeze watch, so the tmux session has no freeze window).
 
 Keys: the prefix (Ctrl-\\) and then
   f freeze   r restart claude   q quit (stop claude, no restart)   the prefix again: send it
-While frozen, the screen shows FROZEN (the terminal's alternate screen, so claude's screen comes
-back unchanged on thaw) and any key thaws; that key is not passed on. If claude itself is on the
-alternate screen, only the tmux window name shows it.
+While frozen, the screen shows FROZEN and any key thaws; that key is not passed on. Claude's
+screen comes back unchanged on thaw: on the normal screen, the cover goes on the terminal's
+alternate screen; on the alternate screen (claude's own), the visible pane is saved with tmux
+capture-pane and repainted (outside tmux: no cover).
 
 Auto freeze: after QUIET without input or output, or after IDLE without input even with output
-(0 disables a rule). When claude exits, it is restarted after RESTART_DELAY (FAST_RESTART_DELAY if
-it ran less than FAST_EXIT); Enter restarts now, q quits. Events and claude's screen mode switches
-are logged to TMPDIR/claude-new.log.
+(0 disables a rule). When claude exits, nothing happens until a key: Enter restarts it with
+--continue (the last conversation in this directory), n starts a new conversation, q quits.
+r restarts with --continue too. If the command line already has -c/--continue or -r/--resume,
+restarts use it unchanged. Events and claude's screen mode switches are logged to
+TMPDIR/claude-new.log.
 """
 import fcntl
 import os
@@ -33,9 +36,6 @@ PREFIX_KEYS = (b"\x1c", b"\x1b[92;5u")  # Ctrl-\\, plain and as CSI u (tmux exte
 PREFIX_NAME = "Ctrl-\\"
 QUIET = 60
 IDLE = 15 * 60
-RESTART_DELAY = 3
-FAST_EXIT = 10
-FAST_RESTART_DELAY = 30
 # While frozen, how often to check for an external thaw (claude-freeze thaw)
 FROZEN_RECHECK = 5
 # After SIGTERM to the sandbox, how long until it is killed
@@ -250,14 +250,6 @@ if has_explicit_target:
 # ---------------------------------------------------------------------------
 # Launch firejail
 # ---------------------------------------------------------------------------
-if has_explicit_target:
-    claude_cmd = " ".join(["/home/user/local/bin/claude-bin",
-                           *(shlex.quote(arg) for arg in remaining_args)])
-    shell_cmd = f"cd {shlex.quote(str(work_dir))} && exec {claude_cmd}"
-    tail = ["/bin/bash", "-c", shell_cmd]
-else:
-    tail = ["/home/user/local/bin/claude-bin", *remaining_args]
-
 # Per-project temp dir, shared with the host: /tmp inside the jail is private
 # (private-tmp in the profile), only this directory is whitelisted into it.
 jail_tmp = Path("/tmp") / f"ai-{ai_name}"
@@ -272,20 +264,39 @@ if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
     sys.exit(1)
 os.chmod(jail_tmp, 0o700)
 
-# Own systemd user scope, so claude-freeze can freeze the whole sandbox (cgroup freezer).
-# systemd-run --scope execs the command in place, keeping the tty; --collect drops the unit
-# even if it failed, so the name is free for the next start.
-cmd = [
-    "systemd-run", "--user", "--scope", "--collect", "--quiet", f"--unit={jail_name}", "--",
-    "firejail",
-    "--profile=claude",
-    f"--name={jail_name}",
-    f"--whitelist={cwd}",
-    f"--whitelist={jail_tmp}",
-    f"--env=TMPDIR={jail_tmp}",
-    "--",
-    *tail,
-]
+
+def build_cmd(args):
+    """The sandbox command line, running claude-bin with *args*."""
+    if has_explicit_target:
+        claude_cmd = " ".join(["/home/user/local/bin/claude-bin",
+                               *(shlex.quote(arg) for arg in args)])
+        shell_cmd = f"cd {shlex.quote(str(work_dir))} && exec {claude_cmd}"
+        tail = ["/bin/bash", "-c", shell_cmd]
+    else:
+        tail = ["/home/user/local/bin/claude-bin", *args]
+    # Own systemd user scope, so claude-freeze can freeze the whole sandbox (cgroup freezer).
+    # systemd-run --scope execs the command in place, keeping the tty; --collect drops the unit
+    # even if it failed, so the name is free for the next start.
+    return [
+        "systemd-run", "--user", "--scope", "--collect", "--quiet", f"--unit={jail_name}", "--",
+        "firejail",
+        "--profile=claude",
+        f"--name={jail_name}",
+        f"--whitelist={cwd}",
+        f"--whitelist={jail_tmp}",
+        f"--env=TMPDIR={jail_tmp}",
+        "--",
+        *tail,
+    ]
+
+
+# Restarts resume: with --continue, unless the command line already picks a conversation
+if any(a in ("-c", "--continue", "-r", "--resume") or a.startswith("--resume=")
+       for a in remaining_args):
+    continue_args = remaining_args
+else:
+    continue_args = remaining_args + ["--continue"]
+cmd = build_cmd(remaining_args)
 start_msg = (f"Starting sandboxed app in '{work_dir}' (jail={jail_name}, TMPDIR={jail_tmp})...")
 
 # Without a terminal there is nothing to pass through: run the sandbox in place, as claude does
@@ -349,20 +360,21 @@ def systemctl(*args):
     return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True)
 
 
-def tmux_window_name():
+def tmux_capture():
+    """The visible pane (lines with colors, full width) and cursor (x, y), or None."""
     if not tmux_pane:
         return None
-    r = subprocess.run(["tmux", "display-message", "-p", "-t", tmux_pane, "#{window_name}"],
-                       capture_output=True, text=True)
-    return r.stdout.strip() or None
-
-
-def tmux_rename(name):
-    if tmux_pane and name:
-        subprocess.run(["tmux", "rename-window", "-t", tmux_pane, name], capture_output=True)
-
-
-window_name = tmux_window_name()
+    r = subprocess.run(["tmux", "capture-pane", "-p", "-e", "-N", "-t", tmux_pane],
+                       capture_output=True)
+    c = subprocess.run(["tmux", "display-message", "-p", "-t", tmux_pane,
+                        "#{cursor_x} #{cursor_y}"], capture_output=True, text=True)
+    try:
+        x, y = (int(v) for v in c.stdout.split())
+    except ValueError:
+        return None
+    if r.returncode != 0:
+        return None
+    return r.stdout.split(b"\n")[:-1], (x, y)
 
 # SIGWINCH and SIGCHLD wake the select loop through this pipe
 wake_r, wake_w = os.pipe()
@@ -384,7 +396,7 @@ signal.signal(signal.SIGHUP, on_term)
 class Run:
     """One run of the sandbox, on its own pty."""
 
-    def __init__(self):
+    def __init__(self, cmd):
         self.master, slave = pty.openpty()
         fcntl.ioctl(self.master, termios.TIOCSWINSZ, winsize())
 
@@ -403,7 +415,8 @@ class Run:
         self.paste = False          # inside a bracketed paste: the prefix does not count
         self.prefix = False         # the prefix was pressed, the next key is a command
         self.frozen = None          # (rule, wall-clock time) while frozen
-        self.covered = False        # our FROZEN screen is up (on the alternate screen)
+        self.covered = False        # our FROZEN screen is up
+        self.saved = None           # claude's alternate screen under the cover (tmux_capture)
         self.held = bytearray()     # claude's output that arrived while covered
         self.next_check = 0
         log(f"started pid {self.proc.pid}")
@@ -525,18 +538,34 @@ class Run:
             return
         self.frozen = (rule, time.time())
         self.next_check = time.monotonic() + FROZEN_RECHECK
-        log(f"frozen by {rule} rule" + (" (claude on the alternate screen: no cover)"
-                                        if self.alt else ""))
-        tmux_rename(f"{window_name} [frozen]" if window_name else None)
         if not self.alt:
             term_write("\x1b[?1049h\x1b[?25l")
-            self.covered = True
-            self.draw_cover()
+        else:
+            # claude is on the alternate screen already: save what it shows, to repaint on thaw.
+            # Output written just before the freeze goes out first, so the capture has it.
+            self.read_output()
+            self.saved = tmux_capture()
+            if self.saved is None:
+                log(f"frozen by {rule} rule (claude on the alternate screen, no tmux "
+                    f"capture: no cover)")
+                return
+            term_write("\x1b[?25l")
+        log(f"frozen by {rule} rule")
+        self.covered = True
+        self.draw_cover()
 
     def uncover(self):
         if self.covered:
             self.covered = False
-            term_write(b"\x1b[?1049l" + (b"\x1b[?25l" if self.cursor_hidden else b"\x1b[?25h"))
+            if self.saved is None:
+                buf = b"\x1b[?1049l"
+            else:
+                lines, (x, y) = self.saved
+                self.saved = None
+                buf = b"\x1b[0m\x1b[2J" + b"".join(
+                    b"\x1b[%d;1H%s\x1b[0m" % (n + 1, line) for n, line in enumerate(lines))
+                buf += b"\x1b[%d;%dH" % (y + 1, x + 1)
+            term_write(buf + (b"\x1b[?25l" if self.cursor_hidden else b"\x1b[?25h"))
             held, self.held = bytes(self.held), bytearray()
             if held:
                 term_write(held)
@@ -550,7 +579,6 @@ class Run:
                 log(f"thaw failed: {r.stderr.strip()}")
         self.frozen = None
         log(f"thawed ({reason})")
-        tmux_rename(window_name)
         self.uncover()
         self.last_in = self.last_out = time.monotonic()
 
@@ -642,13 +670,11 @@ class Run:
 
 
 def wait_restart(code, ran):
-    """Between runs: True to start claude again, False to quit."""
-    delay = RESTART_DELAY if ran >= FAST_EXIT else FAST_RESTART_DELAY
+    """Between runs, wait for a key: the args for the next run, or None to quit."""
     message(f"claude exited with code {code} after {fmt_secs(ran)}. "
-            f"Restarting in {delay}s: Enter restarts now, q quits.")
-    end = time.monotonic() + delay
-    while (left := end - time.monotonic()) > 0:
-        r, _, _ = select.select([in_fd, wake_r], [], [], left)
+            f"Enter: restart with the last conversation, n: new conversation, q: quit.")
+    while True:
+        r, _, _ = select.select([in_fd, wake_r], [], [])
         if wake_r in r:
             try:
                 while os.read(wake_r, 256):
@@ -656,12 +682,13 @@ def wait_restart(code, ran):
             except BlockingIOError:
                 pass
         if in_fd in r:
-            key = os.read(in_fd, 256)
-            if key[:1] in (b"q", b"Q", b"\x03", b"\x04"):
-                return False
-            if key[:1] in (b"\r", b"\n"):
-                return True
-    return True
+            key = os.read(in_fd, 256)[:1]
+            if key in (b"q", b"Q", b"\x03", b"\x04"):
+                return None
+            if key in (b"\r", b"\n"):
+                return continue_args
+            if key in (b"n", b"N"):
+                return remaining_args
 
 
 old_tty = termios.tcgetattr(in_fd)
@@ -671,8 +698,9 @@ try:
     tty.setraw(in_fd)
     term_write(f"{start_msg}\r\n[claude-new] {PREFIX_NAME} then: f freeze, r restart, "
                f"q quit\r\n")
+    args = remaining_args
     while True:
-        run = Run()
+        run = Run(build_cmd(args))
         action = run.loop()
         run.stop()
         run.reset_terminal()
@@ -685,9 +713,11 @@ try:
             code = 0
             break
         if action == "restart":
-            message("restarting claude")
+            message("restarting claude with the last conversation")
+            args = continue_args
             continue
-        if not wait_restart(code, ran):
+        args = wait_restart(code, ran)
+        if args is None:
             message("quit")
             code = 0
             break
@@ -698,6 +728,5 @@ finally:
     if run is not None:
         run.stop()
         run.reset_terminal()
-    tmux_rename(window_name)
     termios.tcsetattr(in_fd, termios.TCSADRAIN, old_tty)
 sys.exit(code if isinstance(code, int) and code >= 0 else 1)
