@@ -5,10 +5,9 @@ claude-freeze watch, so the tmux session has no freeze window).
 
 Keys: the prefix (Ctrl-\\) and then
   f freeze   r restart claude   q quit (stop claude, no restart)   the prefix again: send it
-While frozen, the screen shows FROZEN and any key thaws; that key is passed on as usual. Claude's
-screen comes back unchanged on thaw: on the normal screen, the cover goes on the terminal's
-alternate screen; on the alternate screen (claude's own), the visible pane is saved with tmux
-capture-pane and repainted (outside tmux: no cover).
+While frozen, a FROZEN line is written over the cursor's line, from the cursor on; the rest of
+claude's screen stays as it is. Any key thaws and is passed on as usual. On thaw, the line is
+painted back from a copy taken with tmux capture-pane (outside tmux: no FROZEN line).
 
 Auto freeze: after QUIET without input or output, or after IDLE without input even with output
 (0 disables a rule). When claude exits, nothing happens until a key: Enter restarts it with
@@ -360,21 +359,21 @@ def systemctl(*args):
     return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True)
 
 
-def tmux_capture():
-    """The visible pane (lines with colors, full width) and cursor (x, y), or None."""
+def tmux_cursor_line():
+    """(x, y, the cursor's line with colors, full width) of this pane, or None."""
     if not tmux_pane:
         return None
-    r = subprocess.run(["tmux", "capture-pane", "-p", "-e", "-N", "-t", tmux_pane],
-                       capture_output=True)
     c = subprocess.run(["tmux", "display-message", "-p", "-t", tmux_pane,
                         "#{cursor_x} #{cursor_y}"], capture_output=True, text=True)
     try:
         x, y = (int(v) for v in c.stdout.split())
     except ValueError:
         return None
+    r = subprocess.run(["tmux", "capture-pane", "-p", "-e", "-N", "-S", str(y), "-E", str(y),
+                        "-t", tmux_pane], capture_output=True)
     if r.returncode != 0:
         return None
-    return r.stdout.split(b"\n")[:-1], (x, y)
+    return x, y, r.stdout.rstrip(b"\n")
 
 # SIGWINCH and SIGCHLD wake the select loop through this pipe
 wake_r, wake_w = os.pipe()
@@ -415,8 +414,8 @@ class Run:
         self.paste = False          # inside a bracketed paste: the prefix does not count
         self.prefix = False         # the prefix was pressed, the next key is a command
         self.frozen = None          # (rule, wall-clock time) while frozen
-        self.covered = False        # our FROZEN screen is up
-        self.saved = None           # claude's alternate screen under the cover (tmux_capture)
+        self.covered = False        # our FROZEN line is up
+        self.saved = None           # what it covers (tmux_cursor_line)
         self.held = bytearray()     # claude's output that arrived while covered
         self.next_check = 0
         log(f"started pid {self.proc.pid}")
@@ -511,23 +510,16 @@ class Run:
     # --- freeze ---------------------------------------------------------------
 
     def draw_cover(self):
-        rows, cols = (int.from_bytes(winsize()[i:i + 2], "little") for i in (0, 2))
-        rows, cols = rows or 24, cols or 80
+        cols = int.from_bytes(winsize()[2:4], "little") or 80
+        x, y, _ = self.saved
         rule, at = self.frozen
         why = {"quiet": f"no input or output for {fmt_secs(QUIET)}",
                "idle": f"no input for {fmt_secs(IDLE)}",
                "manual": f"{PREFIX_NAME} f"}[rule]
-        lines = [("\x1b[1;7m", "  FROZEN  "),
-                 ("", ""),
-                 ("", f"since {time.strftime('%H:%M:%S', time.localtime(at))}: {why}"),
-                 ("", ""),
-                 ("\x1b[2m", "press any key to thaw")]
-        top = max(1, (rows - len(lines)) // 2 + 1)
-        buf = "\x1b[0m\x1b[2J"
-        for n, (style, text) in enumerate(lines):
-            text = text[:cols]
-            buf += f"\x1b[{top + n};{max(1, (cols - len(text)) // 2 + 1)}H{style}{text}\x1b[0m"
-        term_write(buf)
+        text = (f" FROZEN since {time.strftime('%H:%M:%S', time.localtime(at))} ({why}), "
+                f"any key thaws ")[:cols]
+        col = min(x, cols - len(text))  # from the cursor on, moved left if it would not fit
+        term_write(f"\x1b[{y + 1};{col + 1}H\x1b[0;1;7m{text}\x1b[0m\x1b[{y + 1};{x + 1}H")
 
     def freeze(self, rule):
         r = systemctl("freeze", unit)
@@ -537,34 +529,24 @@ class Run:
             return
         self.frozen = (rule, time.time())
         self.next_check = time.monotonic() + FROZEN_RECHECK
-        if not self.alt:
-            term_write("\x1b[?1049h\x1b[?25l")
-        else:
-            # claude is on the alternate screen already: save what it shows, to repaint on thaw.
-            # Output written just before the freeze goes out first, so the capture has it.
-            self.read_output()
-            self.saved = tmux_capture()
-            if self.saved is None:
-                log(f"frozen by {rule} rule (claude on the alternate screen, no tmux "
-                    f"capture: no cover)")
-                return
-            term_write("\x1b[?25l")
-        log(f"frozen by {rule} rule")
+        # Output written just before the freeze goes out first, so the copy of the line has it
+        self.read_output()
+        self.saved = tmux_cursor_line()
+        if self.saved is None:
+            log(f"frozen by {rule} rule (no tmux: no FROZEN line)")
+            return
+        x, y, _ = self.saved
+        log(f"frozen by {rule} rule (cursor {x},{y}, "
+            f"{'hidden' if self.cursor_hidden else 'shown'})")
         self.covered = True
         self.draw_cover()
 
     def uncover(self):
         if self.covered:
             self.covered = False
-            if self.saved is None:
-                buf = b"\x1b[?1049l"
-            else:
-                lines, (x, y) = self.saved
-                self.saved = None
-                buf = b"\x1b[0m\x1b[2J" + b"".join(
-                    b"\x1b[%d;1H%s\x1b[0m" % (n + 1, line) for n, line in enumerate(lines))
-                buf += b"\x1b[%d;%dH" % (y + 1, x + 1)
-            term_write(buf + (b"\x1b[?25l" if self.cursor_hidden else b"\x1b[?25h"))
+            x, y, line = self.saved
+            self.saved = None
+            term_write(b"\x1b[%d;1H\x1b[0m\x1b[2K%s\x1b[0m\x1b[%d;%dH" % (y + 1, line, y + 1, x + 1))
             held, self.held = bytes(self.held), bytearray()
             if held:
                 term_write(held)
