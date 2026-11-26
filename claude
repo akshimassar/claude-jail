@@ -5,7 +5,7 @@ claude-freeze watch, so the tmux session has no freeze window).
 
 Keys (claude does not get them):
   Ctrl-E  the launcher's menu, in place of claude's screen: r restarts claude (with the last
-          conversation), Esc or Ctrl-E goes back. Claude's screen comes back unchanged (the
+          conversation), Esc, Enter or Ctrl-E goes back. Claude's screen comes back unchanged (the
           terminal's alternate screen, or a tmux capture-pane copy when claude is on it).
   Ctrl-S  copy tmux's most recent paste buffer to the X clipboard and primary selection.
 While frozen, FROZEN is written over the cursor's line, from the cursor on; the rest of
@@ -672,7 +672,7 @@ class Run:
         rows, cols = rows or 24, cols or 80
         lines = [("\x1b[1;7m", " claude launcher "), ("", "")]
         lines += [("", f"  {key.decode()}    {label}") for key, label, _ in MENU]
-        lines += [("", "  Esc  back to claude")]
+        lines += [("", "  Esc  back to claude (or Enter)")]
         if self.menu["output"]:
             lines += [("", "")] + [("", line) for line in self.menu["output"]]
         buf = "\x1b[0m\x1b[2J\x1b[?25l"
@@ -694,7 +694,7 @@ class Run:
 
     def menu_key(self, data):
         """A key in the menu. Returns "restart" or None."""
-        if data in MENU_KEYS or data == b"\x1b":
+        if data in MENU_KEYS or data in (b"\x1b", b"\r", b"\n"):
             self.close_menu()
             return None
         for key, label, action in MENU:
