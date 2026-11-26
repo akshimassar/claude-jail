@@ -3,10 +3,11 @@
 keys and output through, restarts claude when it exits and freezes the sandbox when idle (as
 claude-freeze watch, so the tmux session has no freeze window).
 
-Keys: the prefix (Ctrl-\\) and then
-  f freeze   r restart claude   q quit (stop claude, no restart)   the prefix again: send it
-Ctrl-S copies tmux's most recent paste buffer to the X clipboard and primary selection; claude
-does not get it.
+Keys (claude does not get them):
+  Ctrl-E  the launcher's menu, in place of claude's screen: r restarts claude (with the last
+          conversation), Esc or Ctrl-E goes back. Claude's screen comes back unchanged (the
+          terminal's alternate screen, or a tmux capture-pane copy when claude is on it).
+  Ctrl-S  copy tmux's most recent paste buffer to the X clipboard and primary selection.
 While frozen, FROZEN is written over the cursor's line, from the cursor on; the rest of
 claude's screen stays as it is. Any key thaws and is passed on as usual, except Enter (it would
 send the prompt). Focus events (window or tab switched), mouse moves without a button (hover) and
@@ -16,10 +17,10 @@ painted back from a copy taken with tmux capture-pane (outside tmux: no FROZEN l
 Auto freeze: after QUIET without input or output, or after IDLE without input even with output
 (0 disables a rule). Claude starts with --continue (the last conversation in this directory) when
 there is one (a transcript in ~/.claude/projects/<dir>). When claude exits, nothing happens until
-a key: Enter restarts it with --continue, n starts a new conversation, q quits. r restarts with
---continue too. If the command line already has -c/--continue or -r/--resume, it is used
-unchanged. Events and claude's screen mode switches are logged to TMPDIR/launcher.log; with
-CLAUDE_KEYLOG=1 in the environment, every input chunk too (all that is typed, so off by default).
+a key: Enter restarts it with --continue, n starts a new conversation, q quits. If the command
+line already has -c/--continue or -r/--resume, it is used unchanged. Events and claude's screen
+mode switches are logged to TMPDIR/launcher.log; with CLAUDE_KEYLOG=1 in the environment, every
+input chunk too (all that is typed, so off by default).
 """
 import fcntl
 import os
@@ -36,12 +37,12 @@ from pathlib import Path
 import shlex
 import stat
 
-# Ctrl-\\: plain, as tmux sends it while claude has extended keys on (modifyOtherKeys,
-# ESC [ 27 ; 5 ; 92 ~), and as CSI u
-PREFIX_KEYS = (b"\x1c", b"\x1b[27;5;92~", b"\x1b[92;5u")
-# Ctrl-S: copy tmux's paste buffer to the X clipboard and primary selection; not passed on
+# Keys for the launcher, not passed on. Each plain, as tmux sends it while claude has extended
+# keys on (modifyOtherKeys: ESC [ 27 ; 5 ; <code> ~), and as CSI u.
+# Ctrl-E: the menu
+MENU_KEYS = (b"\x05", b"\x1b[27;5;101~", b"\x1b[101;5u")
+# Ctrl-S: copy tmux's paste buffer to the X clipboard and primary selection
 COPY_KEYS = (b"\x13", b"\x1b[27;5;115~", b"\x1b[115;5u")
-PREFIX_NAME = "Ctrl-\\"
 QUIET = 60
 IDLE = 15 * 60
 # While frozen, how often to check for an external thaw (claude-freeze thaw)
@@ -417,26 +418,58 @@ def x_display():
     return line.partition("=")[2] if line.startswith("DISPLAY=") else None
 
 
-def copy_buffer():
-    """Ctrl-S: tmux's most recent paste buffer to the X clipboard and primary selection."""
-    r = subprocess.run(["tmux", "save-buffer", "-"], capture_output=True)
+def copy_to_x(data):
+    """*data* to the X clipboard and primary selection. None when done, else what failed."""
     display = x_display()
-    if r.returncode != 0 or not display:
-        log("copy: " + ("no DISPLAY" if not display else "no tmux buffer"))
-        term_write(b"\a")
-        return
+    if not display:
+        return "no DISPLAY"
     env = dict(os.environ, DISPLAY=display)
     for selection in ("clipboard", "primary"):
         # Output to /dev/null: the forked xclip, serving the selection, would hold pipes open
-        w = subprocess.run(["xclip", "-i", "-selection", selection], input=r.stdout, env=env,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            w = subprocess.run(["xclip", "-i", "-selection", selection], input=data, env=env,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            return f"xclip: {e}"
         if w.returncode != 0:
-            log(f"copy: xclip -selection {selection} failed (code {w.returncode})")
-            term_write(b"\a")
-            return
+            return f"xclip -selection {selection} failed (code {w.returncode})"
+    return None
+
+
+def copy_buffer():
+    """Ctrl-S: tmux's most recent paste buffer to the X clipboard and primary selection."""
+    r = subprocess.run(["tmux", "save-buffer", "-"], capture_output=True)
+    error = "no tmux buffer" if r.returncode != 0 else copy_to_x(r.stdout)
+    if error:
+        log(f"copy: {error}")
+        term_write(b"\a")
+        return
     if tmux_pane:
         subprocess.run(["tmux", "display-message", "-t", tmux_pane,
                         f"tmux buffer copied to X ({len(r.stdout)} bytes)"], capture_output=True)
+
+
+def tmux_capture():
+    """The visible pane (lines with colors, full width) and cursor (x, y), or None."""
+    if not tmux_pane:
+        return None
+    c = subprocess.run(["tmux", "display-message", "-p", "-t", tmux_pane,
+                        "#{cursor_x} #{cursor_y}"], capture_output=True, text=True)
+    try:
+        x, y = (int(v) for v in c.stdout.split())
+    except ValueError:
+        return None
+    r = subprocess.run(["tmux", "capture-pane", "-p", "-e", "-N", "-t", tmux_pane],
+                       capture_output=True)
+    if r.returncode != 0:
+        return None
+    return r.stdout.split(b"\n")[:-1], (x, y)
+
+
+# The Ctrl-E menu: key, label, action ("restart", or a function returning its output as text)
+MENU = [
+    (b"r", "restart claude (with the last conversation)", "restart"),
+]
 
 
 # SIGWINCH and SIGCHLD wake the select loop through this pipe
@@ -476,11 +509,11 @@ class Run:
         self.cursor_hidden = False  # claude hid the cursor
         self.tail = b""             # end of the last output, for sequences split across reads
         self.paste = False          # inside a bracketed paste: the prefix does not count
-        self.prefix = False         # the prefix was pressed, the next key is a command
         self.frozen = None          # (rule, wall-clock time) while frozen
         self.covered = False        # our FROZEN line is up
         self.saved = None           # what it covers (tmux_cursor_line)
-        self.held = bytearray()     # claude's output that arrived while covered
+        self.held = bytearray()     # claude's output that arrived while covered or in the menu
+        self.menu = None            # while the menu is up: what it covers, the last output
         self.next_check = 0
         log(f"started pid {self.proc.pid}")
 
@@ -505,7 +538,7 @@ class Run:
     def on_output(self, data):
         self.last_out = time.monotonic()
         self.track_modes(data)
-        if self.covered:
+        if self.covered or self.menu:
             self.held += data
         else:
             term_write(data)
@@ -526,7 +559,7 @@ class Run:
     # --- input ----------------------------------------------------------------
 
     def on_input(self, data):
-        """Pass keys on, except prefix commands. Returns "restart", "quit" or None."""
+        """Pass keys on, except the launcher's. Returns "restart" or None."""
         if keylog:
             log(f"input {data.hex(' ')} {bytes(data)!r}")
         if passive(data):
@@ -535,35 +568,25 @@ class Run:
             self.to_child += data
             return None
         self.last_in = time.monotonic()
+        if self.menu:
+            return self.menu_key(data)
         if self.frozen:
             self.thaw(f"input {bytes(data[:16])!r}")  # then the key is passed on as usual,
             if data in (b"\r", b"\n"):                  # except Enter: it would send the prompt
                 return None
         out = bytearray()
         i = 0
-        action = None
+        menu = False
         while i < len(data):
             if not self.paste:
-                p = next((p for p in PREFIX_KEYS if data.startswith(p, i)), None)
-                if p is not None:
-                    if self.prefix:  # pressed twice: send it
-                        out += p
-                    self.prefix = not self.prefix
-                    i += len(p)
+                if any(data.startswith(m, i) for m in MENU_KEYS):
+                    menu = True
+                    break  # the rest of the chunk was typed into the menu; dropped
+                c = next((c for c in COPY_KEYS if data.startswith(c, i)), None)
+                if c is not None:
+                    copy_buffer()
+                    i += len(c)
                     continue
-                if not self.prefix:
-                    c = next((c for c in COPY_KEYS if data.startswith(c, i)), None)
-                    if c is not None:
-                        copy_buffer()
-                        i += len(c)
-                        continue
-                if self.prefix:
-                    self.prefix = False
-                    key = data[i:i + 1].lower()
-                    action = {b"f": "freeze", b"r": "restart", b"q": "quit"}.get(key)
-                    if action is None:
-                        term_write(b"\a")
-                    break  # the rest of the chunk belongs to the command key; dropped
             if data.startswith(PASTE_START, i):
                 self.paste = True
             elif data.startswith(PASTE_END, i):
@@ -571,10 +594,9 @@ class Run:
             out.append(data[i])
             i += 1
         self.to_child += out
-        if action == "freeze":
-            self.freeze("manual")
-            return None
-        return action
+        if menu:
+            self.open_menu()
+        return None
 
     def write_input(self):
         try:
@@ -615,15 +637,81 @@ class Run:
         self.covered = True
         self.draw_cover()
 
+    def flush_held(self):
+        held, self.held = bytes(self.held), bytearray()
+        if held:
+            term_write(held)
+
     def uncover(self):
         if self.covered:
             self.covered = False
             x, y, line = self.saved
             self.saved = None
             term_write(b"\x1b[%d;1H\x1b[0m\x1b[2K%s\x1b[0m\x1b[%d;%dH" % (y + 1, line, y + 1, x + 1))
-            held, self.held = bytes(self.held), bytearray()
-            if held:
-                term_write(held)
+            self.flush_held()
+
+    # --- menu -----------------------------------------------------------------
+
+    def open_menu(self):
+        if self.alt:
+            # claude is on the alternate screen already: save what it shows, to repaint it
+            self.read_output()
+            saved = tmux_capture()
+            if saved is None:
+                log("menu: claude on the alternate screen and no tmux capture: not opened")
+                term_write(b"\a")
+                return
+        else:
+            saved = None
+            term_write(b"\x1b[?1049h")
+        self.menu = {"saved": saved, "output": []}
+        self.draw_menu()
+
+    def draw_menu(self):
+        rows, cols = (int.from_bytes(winsize()[i:i + 2], "little") for i in (0, 2))
+        rows, cols = rows or 24, cols or 80
+        lines = [("\x1b[1;7m", " claude launcher "), ("", "")]
+        lines += [("", f"  {key.decode()}    {label}") for key, label, _ in MENU]
+        lines += [("", "  Esc  back to claude")]
+        if self.menu["output"]:
+            lines += [("", "")] + [("", line) for line in self.menu["output"]]
+        buf = "\x1b[0m\x1b[2J\x1b[?25l"
+        for n, (style, text) in enumerate(lines[:rows]):
+            buf += f"\x1b[{n + 1};1H{style}{text[:cols]}\x1b[0m"
+        term_write(buf)
+
+    def close_menu(self):
+        saved, self.menu = self.menu["saved"], None
+        if saved is None:
+            buf = b"\x1b[?1049l"
+        else:
+            lines, (x, y) = saved
+            buf = b"\x1b[0m\x1b[2J" + b"".join(
+                b"\x1b[%d;1H%s\x1b[0m" % (n + 1, line) for n, line in enumerate(lines))
+            buf += b"\x1b[%d;%dH" % (y + 1, x + 1)
+        term_write(buf + (b"\x1b[?25l" if self.cursor_hidden else b"\x1b[?25h"))
+        self.flush_held()
+
+    def menu_key(self, data):
+        """A key in the menu. Returns "restart" or None."""
+        if data in MENU_KEYS or data == b"\x1b":
+            self.close_menu()
+            return None
+        for key, label, action in MENU:
+            if data.lower() != key:
+                continue
+            if action == "restart":
+                self.close_menu()
+                return "restart"
+            self.menu["output"] = [f"{label}: running..."]
+            self.draw_menu()
+            out = action()
+            log(f"menu: {label}: {out!r}")
+            self.menu["output"] = [f"{label}:"] + out.splitlines()
+            self.draw_menu()
+            return None
+        term_write(b"\a")
+        return None
 
     def thaw(self, reason):
         if self.frozen is None:
@@ -658,12 +746,14 @@ class Run:
     # --- loop -----------------------------------------------------------------
 
     def loop(self):
-        """Run until claude exits ("exit") or a prefix command ends it ("restart", "quit")."""
+        """Run until claude exits ("exit") or the menu restarts it ("restart")."""
         open_ = True
         while True:
             now = time.monotonic()
             if self.frozen:
                 timeout = max(0, self.next_check - now)
+            elif self.menu:
+                timeout = None  # no auto freeze while the menu is up
             else:
                 d = self.deadline()
                 timeout = None if d is None else max(0, d[0] - now)
@@ -680,6 +770,8 @@ class Run:
                     fcntl.ioctl(self.master, termios.TIOCSWINSZ, winsize())
                 if self.covered:
                     self.draw_cover()
+                if self.menu:
+                    self.draw_menu()
             if self.master in r and not self.read_output():
                 open_ = False
             if in_fd in r:
@@ -699,7 +791,7 @@ class Run:
                 continue  # pty closed, the sandbox is still ending
             if self.frozen:
                 self.check_frozen()
-            else:
+            elif not self.menu:
                 d = self.deadline()
                 if d is not None and time.monotonic() >= d[0]:
                     self.freeze(d[1])
@@ -724,6 +816,8 @@ class Run:
 
     def reset_terminal(self):
         self.uncover()
+        if self.menu:
+            self.close_menu()
         term_write((b"\x1b[?1049l" if self.alt else b"") + TERM_RESET)
 
 
@@ -754,8 +848,8 @@ run = None
 code = 0
 try:
     tty.setraw(in_fd)
-    term_write(f"{start_msg}\r\n[launcher] {PREFIX_NAME} then: f freeze, r restart, "
-               f"q quit\r\n")
+    term_write(f"{start_msg}\r\n[launcher] Ctrl-E: menu (restart), "
+               f"Ctrl-S: copy the tmux buffer to X\r\n")
     args = first_args
     while True:
         run = Run(build_cmd(args))
@@ -766,10 +860,6 @@ try:
         ran = time.monotonic() - run.started
         log(f"ended ({action}), code {code} after {fmt_secs(ran)}")
         run = None
-        if action == "quit":
-            message("quit")
-            code = 0
-            break
         if action == "restart":
             message("restarting claude with the last conversation")
             args = continue_args
