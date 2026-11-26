@@ -16,7 +16,8 @@ Auto freeze: after QUIET without input or output, or after IDLE without input ev
 there is one (a transcript in ~/.claude/projects/<dir>). When claude exits, nothing happens until
 a key: Enter restarts it with --continue, n starts a new conversation, q quits. r restarts with
 --continue too. If the command line already has -c/--continue or -r/--resume, it is used unchanged. Events and claude's screen mode switches are logged to
-TMPDIR/claude-new.log.
+TMPDIR/claude-new.log; with CLAUDE_NEW_KEYLOG=1 in the environment, every input chunk too (all
+that is typed, so off by default).
 """
 import fcntl
 import os
@@ -213,6 +214,7 @@ if not no_tmux_flag and os.environ.get("TMUX") is None:
         "tmux", "new-session", "-d", "-s", session_name, "-n", "claude",
         "-e", f"AI_DIR={work_dir}",
         "-e", f"AI_SCOPE={jail_name}",
+        *(["-e", "CLAUDE_NEW_KEYLOG=1"] if os.environ.get("CLAUDE_NEW_KEYLOG") == "1" else []),
         "-c", str(cwd), "bash", "-c", shell_cmd,
         ";", "set-option", "-t", session_window_target, "allow-rename", "off",
         ";", "set-option", "-t", session_window_target, "automatic-rename", "off"
@@ -317,6 +319,7 @@ unit = f"{jail_name}.scope"
 in_fd, out_fd = sys.stdin.fileno(), sys.stdout.fileno()
 log_path = jail_tmp / "claude-new.log"
 tmux_pane = os.environ.get("TMUX_PANE")
+keylog = os.environ.get("CLAUDE_NEW_KEYLOG") == "1"
 
 # DEC private modes in claude's output: ESC [ ? n ; ... h|l
 MODE_RE = re.compile(rb"\x1b\[\?([0-9;]*)([hl])")
@@ -485,6 +488,8 @@ class Run:
 
     def on_input(self, data):
         """Pass keys on, except prefix commands. Returns "restart", "quit" or None."""
+        if keylog:
+            log(f"input {data.hex(' ')} {bytes(data)!r}")
         if passive(data):
             # Only focus events (terminal window or tab switched) or hover: passed on, but
             # they are not input, so they neither thaw nor count for the auto freeze
