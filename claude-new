@@ -5,8 +5,8 @@ claude-freeze watch, so the tmux session has no freeze window).
 
 Keys: the prefix (Ctrl-\\) and then
   f freeze   r restart claude   q quit (stop claude, no restart)   the prefix again: send it
-Ctrl-S copies the visible pane as text (tmux capture-pane) to the X clipboard and primary
-selection; claude does not get it.
+Ctrl-S copies tmux's most recent paste buffer to the X clipboard and primary selection; claude
+does not get it.
 While frozen, FROZEN is written over the cursor's line, from the cursor on; the rest of
 claude's screen stays as it is. Any key thaws and is passed on as usual; focus events (window or
 tab switched), mouse moves without a button (hover) and theme change reports are passed on but
@@ -39,7 +39,7 @@ import stat
 # Ctrl-\\: plain, as tmux sends it while claude has extended keys on (modifyOtherKeys,
 # ESC [ 27 ; 5 ; 92 ~), and as CSI u
 PREFIX_KEYS = (b"\x1c", b"\x1b[27;5;92~", b"\x1b[92;5u")
-# Ctrl-S: copy the visible pane (tmux) to the X clipboard and primary selection; not passed on
+# Ctrl-S: copy tmux's paste buffer to the X clipboard and primary selection; not passed on
 COPY_KEYS = (b"\x13", b"\x1b[27;5;115~", b"\x1b[115;5u")
 PREFIX_NAME = "Ctrl-\\"
 QUIET = 60
@@ -417,30 +417,26 @@ def x_display():
     return line.partition("=")[2] if line.startswith("DISPLAY=") else None
 
 
-def copy_pane():
-    """Ctrl-S: the visible pane as text to the X clipboard and primary selection."""
-    if not tmux_pane:
-        term_write(b"\a")
-        return
-    r = subprocess.run(["tmux", "capture-pane", "-p", "-J", "-t", tmux_pane], capture_output=True)
+def copy_buffer():
+    """Ctrl-S: tmux's most recent paste buffer to the X clipboard and primary selection."""
+    r = subprocess.run(["tmux", "save-buffer", "-"], capture_output=True)
     display = x_display()
     if r.returncode != 0 or not display:
-        log("copy: " + ("no DISPLAY" if not display else "tmux capture-pane failed"))
+        log("copy: " + ("no DISPLAY" if not display else "no tmux buffer"))
         term_write(b"\a")
         return
-    text = b"\n".join(line.rstrip() for line in r.stdout.rstrip(b"\n").split(b"\n")).strip(b"\n")
     env = dict(os.environ, DISPLAY=display)
     for selection in ("clipboard", "primary"):
         # Output to /dev/null: the forked xclip, serving the selection, would hold pipes open
-        w = subprocess.run(["xclip", "-i", "-selection", selection], input=text, env=env,
+        w = subprocess.run(["xclip", "-i", "-selection", selection], input=r.stdout, env=env,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if w.returncode != 0:
             log(f"copy: xclip -selection {selection} failed (code {w.returncode})")
             term_write(b"\a")
             return
-    lines = text.count(b"\n") + 1 if text else 0
-    subprocess.run(["tmux", "display-message", "-t", tmux_pane, f"copied {lines} lines"],
-                   capture_output=True)
+    if tmux_pane:
+        subprocess.run(["tmux", "display-message", "-t", tmux_pane,
+                        f"tmux buffer copied to X ({len(r.stdout)} bytes)"], capture_output=True)
 
 
 # SIGWINCH and SIGCHLD wake the select loop through this pipe
@@ -556,7 +552,7 @@ class Run:
                 if not self.prefix:
                     c = next((c for c in COPY_KEYS if data.startswith(c, i)), None)
                     if c is not None:
-                        copy_pane()
+                        copy_buffer()
                         i += len(c)
                         continue
                 if self.prefix:
