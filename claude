@@ -1,10 +1,53 @@
 #!/usr/bin/env python3
+"""claude, with the launcher staying in between: it runs the sandbox on a pty of its own, passes
+keys and output through, restarts claude when it exits and freezes the sandbox when idle (as
+claude-freeze watch, so the tmux session has no freeze window).
+
+Keys: the prefix (Ctrl-\\) and then
+  f freeze   r restart claude   q quit (stop claude, no restart)   the prefix again: send it
+Ctrl-S copies tmux's most recent paste buffer to the X clipboard and primary selection; claude
+does not get it.
+While frozen, FROZEN is written over the cursor's line, from the cursor on; the rest of
+claude's screen stays as it is. Any key thaws and is passed on as usual, except Enter (it would
+send the prompt). Focus events (window or tab switched), mouse moves without a button (hover) and
+theme change reports are passed on but neither thaw nor count as input. On thaw, the line is
+painted back from a copy taken with tmux capture-pane (outside tmux: no FROZEN line).
+
+Auto freeze: after QUIET without input or output, or after IDLE without input even with output
+(0 disables a rule). Claude starts with --continue (the last conversation in this directory) when
+there is one (a transcript in ~/.claude/projects/<dir>). When claude exits, nothing happens until
+a key: Enter restarts it with --continue, n starts a new conversation, q quits. r restarts with
+--continue too. If the command line already has -c/--continue or -r/--resume, it is used
+unchanged. Events and claude's screen mode switches are logged to TMPDIR/launcher.log; with
+CLAUDE_KEYLOG=1 in the environment, every input chunk too (all that is typed, so off by default).
+"""
+import fcntl
 import os
+import pty
+import re
+import select
+import signal
 import sys
 import subprocess
+import termios
+import time
+import tty
 from pathlib import Path
 import shlex
 import stat
+
+# Ctrl-\\: plain, as tmux sends it while claude has extended keys on (modifyOtherKeys,
+# ESC [ 27 ; 5 ; 92 ~), and as CSI u
+PREFIX_KEYS = (b"\x1c", b"\x1b[27;5;92~", b"\x1b[92;5u")
+# Ctrl-S: copy tmux's paste buffer to the X clipboard and primary selection; not passed on
+COPY_KEYS = (b"\x13", b"\x1b[27;5;115~", b"\x1b[115;5u")
+PREFIX_NAME = "Ctrl-\\"
+QUIET = 60
+IDLE = 15 * 60
+# While frozen, how often to check for an external thaw (claude-freeze thaw)
+FROZEN_RECHECK = 5
+# After SIGTERM to the sandbox, how long until it is killed
+STOP_TIMEOUT = 5
 
 home = Path.home().resolve()
 cwd = Path.cwd().resolve()
@@ -177,6 +220,7 @@ if not no_tmux_flag and os.environ.get("TMUX") is None:
         "tmux", "new-session", "-d", "-s", session_name, "-n", "claude",
         "-e", f"AI_DIR={work_dir}",
         "-e", f"AI_SCOPE={jail_name}",
+        *(["-e", "CLAUDE_KEYLOG=1"] if os.environ.get("CLAUDE_KEYLOG") == "1" else []),
         "-c", str(cwd), "bash", "-c", shell_cmd,
         ";", "set-option", "-t", session_window_target, "allow-rename", "off",
         ";", "set-option", "-t", session_window_target, "automatic-rename", "off"
@@ -187,16 +231,6 @@ if not no_tmux_flag and os.environ.get("TMUX") is None:
         "tmux", "new-window", "-t", session_window_target, "-n", "terminal",
         "-c", str(work_dir)
     ], check=True)
-
-    # Third window: claude-freeze watch (freezes the sandbox when its pane gets no input).
-    # -d keeps it out of the current/last window pair, so claude <-> terminal stays one
-    # last-window away. AI_SCOPE comes from the session environment.
-    freeze = script_path.parent / "claude-freeze"
-    if freeze.exists():
-        subprocess.run([
-            "tmux", "new-window", "-d", "-t", session_window_target, "-n", "freeze",
-            "-c", str(work_dir), "bash", "-c", f"{shlex.quote(str(freeze))} watch; exec bash"
-        ], check=True)
 
     # Select the first window (claude)
     subprocess.run([
@@ -225,14 +259,6 @@ if has_explicit_target:
 # ---------------------------------------------------------------------------
 # Launch firejail
 # ---------------------------------------------------------------------------
-if has_explicit_target:
-    claude_cmd = " ".join(["/home/user/local/bin/claude-bin",
-                           *(shlex.quote(arg) for arg in remaining_args)])
-    shell_cmd = f"cd {shlex.quote(str(work_dir))} && exec {claude_cmd}"
-    tail = ["/bin/bash", "-c", shell_cmd]
-else:
-    tail = ["/home/user/local/bin/claude-bin", *remaining_args]
-
 # Per-project temp dir, shared with the host: /tmp inside the jail is private
 # (private-tmp in the profile), only this directory is whitelisted into it.
 jail_tmp = Path("/tmp") / f"ai-{ai_name}"
@@ -247,21 +273,518 @@ if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
     sys.exit(1)
 os.chmod(jail_tmp, 0o700)
 
-# Own systemd user scope, so claude-freeze can freeze the whole sandbox (cgroup freezer).
-# systemd-run --scope execs the command in place, keeping the tty; --collect drops the unit
-# even if it failed, so the name is free for the next start.
-cmd = [
-    "systemd-run", "--user", "--scope", "--collect", "--quiet", f"--unit={jail_name}", "--",
-    "firejail",
-    "--profile=claude",
-    f"--name={jail_name}",
-    f"--whitelist={cwd}",
-    f"--whitelist={jail_tmp}",
-    f"--env=TMPDIR={jail_tmp}",
-    "--",
-    *tail,
-]
-print(f"Starting sandboxed app in '{work_dir}' (jail={jail_name}, TMPDIR={jail_tmp})...",
-      file=sys.stderr)
 
-os.execvp(cmd[0], cmd)
+def build_cmd(args):
+    """The sandbox command line, running claude-bin with *args*."""
+    if has_explicit_target:
+        claude_cmd = " ".join(["/home/user/local/bin/claude-bin",
+                               *(shlex.quote(arg) for arg in args)])
+        shell_cmd = f"cd {shlex.quote(str(work_dir))} && exec {claude_cmd}"
+        tail = ["/bin/bash", "-c", shell_cmd]
+    else:
+        tail = ["/home/user/local/bin/claude-bin", *args]
+    # Own systemd user scope, so claude-freeze can freeze the whole sandbox (cgroup freezer).
+    # systemd-run --scope execs the command in place, keeping the tty; --collect drops the unit
+    # even if it failed, so the name is free for the next start.
+    return [
+        "systemd-run", "--user", "--scope", "--collect", "--quiet", f"--unit={jail_name}", "--",
+        "firejail",
+        "--profile=claude",
+        f"--name={jail_name}",
+        f"--whitelist={cwd}",
+        f"--whitelist={jail_tmp}",
+        f"--env=TMPDIR={jail_tmp}",
+        "--",
+        *tail,
+    ]
+
+
+# Starts and restarts resume: with --continue, unless the command line already picks a
+# conversation. Claude Code keeps a directory's transcripts in ~/.claude/projects/<the path with
+# every character other than a letter or digit as "-">; the first start resumes only if there is
+# one, as --continue without a conversation fails.
+if any(a in ("-c", "--continue", "-r", "--resume") or a.startswith("--resume=")
+       for a in remaining_args):
+    continue_args = remaining_args
+else:
+    continue_args = remaining_args + ["--continue"]
+transcripts = home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(work_dir))
+first_args = continue_args if any(transcripts.glob("*.jsonl")) else remaining_args
+cmd = build_cmd(first_args)
+start_msg = (f"Starting sandboxed app in '{work_dir}' (jail={jail_name}, TMPDIR={jail_tmp})...")
+
+# Without a terminal there is nothing to pass through: run the sandbox in place, as claude does
+if not sys.stdin.isatty() or not sys.stdout.isatty():
+    print(start_msg, file=sys.stderr)
+    os.execvp(cmd[0], cmd)
+
+# ---------------------------------------------------------------------------
+# Proxy: the sandbox runs on a pty of our own; this process stays outside its scope
+# ---------------------------------------------------------------------------
+unit = f"{jail_name}.scope"
+in_fd, out_fd = sys.stdin.fileno(), sys.stdout.fileno()
+log_path = jail_tmp / "launcher.log"
+tmux_pane = os.environ.get("TMUX_PANE")
+keylog = os.environ.get("CLAUDE_KEYLOG") == "1"
+
+# DEC private modes in claude's output: ESC [ ? n ; ... h|l
+MODE_RE = re.compile(rb"\x1b\[\?([0-9;]*)([hl])")
+ALT_MODES = (b"1049", b"1047", b"47")
+PASTE_START, PASTE_END = b"\x1b[200~", b"\x1b[201~"
+# Focus events, sent while claude has them on (?1004h)
+FOCUS_IN, FOCUS_OUT = b"\x1b[I", b"\x1b[O"
+# Mouse reports (SGR: ESC [ < b;x;y M|m, legacy: ESC [ M b x y); b with the motion bit (32) and
+# button bits 3 (none) is a move without a button: hover
+# Terminal reports of a light/dark theme change (ESC [ ? 997 ; n n), after claude asked for them
+THEME_RE = re.compile(rb"\x1b\[\?997;\d+n")
+MOUSE_RE = re.compile(rb"\x1b\[<(\d+);\d+;\d+[Mm]|\x1b\[M([\x20-\xff])[\x20-\xff]{2}")
+
+
+def passive(data):
+    """Only focus events, hover and theme reports: not input from the user."""
+    def is_hover(m):
+        b = int(m[1]) if m[1] is not None else m[2][0] - 32
+        return b & 32 and b & 3 == 3
+    rest = THEME_RE.sub(b"", data.replace(FOCUS_IN, b"").replace(FOCUS_OUT, b""))
+    rest = MOUSE_RE.sub(lambda m: b"" if is_hover(m) else m[0], rest)
+    return not rest
+# Terminal modes claude may leave on when it dies: mouse, focus events, bracketed paste,
+# modifyOtherKeys, kitty keyboard flags; then the cursor back on
+TERM_RESET = (b"\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l"
+              b"\x1b[>4m\x1b[<u\x1b[?25h")
+
+
+def log(msg):
+    try:
+        with open(log_path, "a") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+    except OSError:
+        pass
+
+
+def fmt_secs(secs):
+    secs = int(secs)
+    if secs < 60:
+        return f"{secs}s"
+    if secs < 3600:
+        return f"{secs // 60}m{secs % 60:02d}s"
+    return f"{secs // 3600}h{secs % 3600 // 60:02d}m"
+
+
+def term_write(data):
+    if isinstance(data, str):
+        data = data.encode()
+    while data:
+        n = os.write(out_fd, data)
+        data = data[n:]
+
+
+def message(text):
+    """A line of our own on the terminal (raw mode: needs \\r\\n)."""
+    term_write(f"\r\n[launcher] {text}\r\n")
+
+
+def winsize():
+    return fcntl.ioctl(in_fd, termios.TIOCGWINSZ, b"\0" * 8)
+
+
+def systemctl(*args):
+    return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True)
+
+
+def tmux_cursor_line():
+    """(x, y, the cursor's line with colors, full width) of this pane, or None."""
+    if not tmux_pane:
+        return None
+    c = subprocess.run(["tmux", "display-message", "-p", "-t", tmux_pane,
+                        "#{cursor_x} #{cursor_y}"], capture_output=True, text=True)
+    try:
+        x, y = (int(v) for v in c.stdout.split())
+    except ValueError:
+        return None
+    r = subprocess.run(["tmux", "capture-pane", "-p", "-e", "-N", "-S", str(y), "-E", str(y),
+                        "-t", tmux_pane], capture_output=True)
+    if r.returncode != 0:
+        return None
+    return x, y, r.stdout.rstrip(b"\n")
+
+def x_display():
+    """DISPLAY from the environment, else from the tmux session's."""
+    if os.environ.get("DISPLAY"):
+        return os.environ["DISPLAY"]
+    line = subprocess.run(["tmux", "show-environment", "DISPLAY"],
+                          capture_output=True, text=True).stdout.strip()
+    return line.partition("=")[2] if line.startswith("DISPLAY=") else None
+
+
+def copy_buffer():
+    """Ctrl-S: tmux's most recent paste buffer to the X clipboard and primary selection."""
+    r = subprocess.run(["tmux", "save-buffer", "-"], capture_output=True)
+    display = x_display()
+    if r.returncode != 0 or not display:
+        log("copy: " + ("no DISPLAY" if not display else "no tmux buffer"))
+        term_write(b"\a")
+        return
+    env = dict(os.environ, DISPLAY=display)
+    for selection in ("clipboard", "primary"):
+        # Output to /dev/null: the forked xclip, serving the selection, would hold pipes open
+        w = subprocess.run(["xclip", "-i", "-selection", selection], input=r.stdout, env=env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if w.returncode != 0:
+            log(f"copy: xclip -selection {selection} failed (code {w.returncode})")
+            term_write(b"\a")
+            return
+    if tmux_pane:
+        subprocess.run(["tmux", "display-message", "-t", tmux_pane,
+                        f"tmux buffer copied to X ({len(r.stdout)} bytes)"], capture_output=True)
+
+
+# SIGWINCH and SIGCHLD wake the select loop through this pipe
+wake_r, wake_w = os.pipe()
+for fd in (wake_r, wake_w):
+    os.set_blocking(fd, False)
+signal.set_wakeup_fd(wake_w)
+signal.signal(signal.SIGWINCH, lambda *a: None)
+signal.signal(signal.SIGCHLD, lambda *a: None)
+
+
+def on_term(signum, frame):
+    raise SystemExit(128 + signum)
+
+
+signal.signal(signal.SIGTERM, on_term)
+signal.signal(signal.SIGHUP, on_term)
+
+
+class Run:
+    """One run of the sandbox, on its own pty."""
+
+    def __init__(self, cmd):
+        self.master, slave = pty.openpty()
+        fcntl.ioctl(self.master, termios.TIOCSWINSZ, winsize())
+
+        def set_ctty():  # after setsid (start_new_session): the pty becomes the controlling tty
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+        self.proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave,
+                                     start_new_session=True, preexec_fn=set_ctty)
+        os.close(slave)
+        os.set_blocking(self.master, False)
+        self.started = time.monotonic()
+        self.last_in = self.last_out = self.started
+        self.to_child = bytearray()
+        self.alt = False            # claude is on the alternate screen
+        self.cursor_hidden = False  # claude hid the cursor
+        self.tail = b""             # end of the last output, for sequences split across reads
+        self.paste = False          # inside a bracketed paste: the prefix does not count
+        self.prefix = False         # the prefix was pressed, the next key is a command
+        self.frozen = None          # (rule, wall-clock time) while frozen
+        self.covered = False        # our FROZEN line is up
+        self.saved = None           # what it covers (tmux_cursor_line)
+        self.held = bytearray()     # claude's output that arrived while covered
+        self.next_check = 0
+        log(f"started pid {self.proc.pid}")
+
+    # --- output ---------------------------------------------------------------
+
+    def track_modes(self, data):
+        buf = self.tail + data
+        for m in MODE_RE.finditer(buf):
+            if m.end() <= len(self.tail):
+                continue
+            on = m[2] == b"h"
+            for p in m[1].split(b";"):
+                if p in ALT_MODES:
+                    if self.alt != on:
+                        log(f"claude {'enters' if on else 'leaves'} the alternate screen "
+                            f"(?{p.decode()})")
+                    self.alt = on
+                elif p == b"25":
+                    self.cursor_hidden = not on
+        self.tail = buf[-32:]
+
+    def on_output(self, data):
+        self.last_out = time.monotonic()
+        self.track_modes(data)
+        if self.covered:
+            self.held += data
+        else:
+            term_write(data)
+
+    def read_output(self):
+        """Pass on what claude wrote. False when the pty is closed (claude is gone)."""
+        while True:
+            try:
+                data = os.read(self.master, 65536)
+            except BlockingIOError:
+                return True
+            except OSError:  # EIO: no process has the pty open any more
+                return False
+            if not data:
+                return False
+            self.on_output(data)
+
+    # --- input ----------------------------------------------------------------
+
+    def on_input(self, data):
+        """Pass keys on, except prefix commands. Returns "restart", "quit" or None."""
+        if keylog:
+            log(f"input {data.hex(' ')} {bytes(data)!r}")
+        if passive(data):
+            # Only focus events (terminal window or tab switched), hover or theme reports: passed
+            # on, but they are not input, so they neither thaw nor count for the auto freeze
+            self.to_child += data
+            return None
+        self.last_in = time.monotonic()
+        if self.frozen:
+            self.thaw(f"input {bytes(data[:16])!r}")  # then the key is passed on as usual,
+            if data in (b"\r", b"\n"):                  # except Enter: it would send the prompt
+                return None
+        out = bytearray()
+        i = 0
+        action = None
+        while i < len(data):
+            if not self.paste:
+                p = next((p for p in PREFIX_KEYS if data.startswith(p, i)), None)
+                if p is not None:
+                    if self.prefix:  # pressed twice: send it
+                        out += p
+                    self.prefix = not self.prefix
+                    i += len(p)
+                    continue
+                if not self.prefix:
+                    c = next((c for c in COPY_KEYS if data.startswith(c, i)), None)
+                    if c is not None:
+                        copy_buffer()
+                        i += len(c)
+                        continue
+                if self.prefix:
+                    self.prefix = False
+                    key = data[i:i + 1].lower()
+                    action = {b"f": "freeze", b"r": "restart", b"q": "quit"}.get(key)
+                    if action is None:
+                        term_write(b"\a")
+                    break  # the rest of the chunk belongs to the command key; dropped
+            if data.startswith(PASTE_START, i):
+                self.paste = True
+            elif data.startswith(PASTE_END, i):
+                self.paste = False
+            out.append(data[i])
+            i += 1
+        self.to_child += out
+        if action == "freeze":
+            self.freeze("manual")
+            return None
+        return action
+
+    def write_input(self):
+        try:
+            n = os.write(self.master, self.to_child)
+        except BlockingIOError:
+            return
+        except OSError:
+            self.to_child.clear()
+            return
+        del self.to_child[:n]
+
+    # --- freeze ---------------------------------------------------------------
+
+    def draw_cover(self):
+        cols = int.from_bytes(winsize()[2:4], "little") or 80
+        x, y, _ = self.saved
+        text = " FROZEN "[:cols]
+        col = min(x, cols - len(text))  # from the cursor on, moved left if it would not fit
+        term_write(f"\x1b[{y + 1};{col + 1}H\x1b[0;1;7m{text}\x1b[0m\x1b[{y + 1};{x + 1}H")
+
+    def freeze(self, rule):
+        r = systemctl("freeze", unit)
+        if r.returncode != 0:
+            log(f"freeze failed: {r.stderr.strip()}")
+            self.last_in = time.monotonic()  # try again after the next interval
+            return
+        self.frozen = (rule, time.time())
+        self.next_check = time.monotonic() + FROZEN_RECHECK
+        # Output written just before the freeze goes out first, so the copy of the line has it
+        self.read_output()
+        self.saved = tmux_cursor_line()
+        if self.saved is None:
+            log(f"frozen by {rule} rule (no tmux: no FROZEN line)")
+            return
+        x, y, _ = self.saved
+        log(f"frozen by {rule} rule (cursor {x},{y}, "
+            f"{'hidden' if self.cursor_hidden else 'shown'})")
+        self.covered = True
+        self.draw_cover()
+
+    def uncover(self):
+        if self.covered:
+            self.covered = False
+            x, y, line = self.saved
+            self.saved = None
+            term_write(b"\x1b[%d;1H\x1b[0m\x1b[2K%s\x1b[0m\x1b[%d;%dH" % (y + 1, line, y + 1, x + 1))
+            held, self.held = bytes(self.held), bytearray()
+            if held:
+                term_write(held)
+
+    def thaw(self, reason):
+        if self.frozen is None:
+            return
+        if reason != "external":
+            r = systemctl("thaw", unit)
+            if r.returncode != 0:
+                log(f"thaw failed: {r.stderr.strip()}")
+        self.frozen = None
+        log(f"thawed ({reason})")
+        self.uncover()
+        self.last_in = self.last_out = time.monotonic()
+
+    def check_frozen(self):
+        """Notice a thaw from outside (claude-freeze thaw)."""
+        if time.monotonic() < self.next_check:
+            return
+        self.next_check = time.monotonic() + FROZEN_RECHECK
+        state = systemctl("show", "-p", "FreezerState", "--value", unit).stdout.strip()
+        if state != "frozen":
+            self.thaw("external")
+
+    def deadline(self):
+        """(time, rule) of the next auto freeze, or None."""
+        rules = []
+        if QUIET:
+            rules.append((max(self.last_in, self.last_out) + QUIET, "quiet"))
+        if IDLE:
+            rules.append((self.last_in + IDLE, "idle"))
+        return min(rules) if rules else None
+
+    # --- loop -----------------------------------------------------------------
+
+    def loop(self):
+        """Run until claude exits ("exit") or a prefix command ends it ("restart", "quit")."""
+        open_ = True
+        while True:
+            now = time.monotonic()
+            if self.frozen:
+                timeout = max(0, self.next_check - now)
+            else:
+                d = self.deadline()
+                timeout = None if d is None else max(0, d[0] - now)
+            rlist = [in_fd, wake_r] + ([self.master] if open_ else [])
+            wlist = [self.master] if open_ and self.to_child and not self.frozen else []
+            r, w, _ = select.select(rlist, wlist, [], 1 if not open_ else timeout)
+            if wake_r in r:
+                try:
+                    while os.read(wake_r, 256):
+                        pass
+                except BlockingIOError:
+                    pass
+                if open_:
+                    fcntl.ioctl(self.master, termios.TIOCSWINSZ, winsize())
+                if self.covered:
+                    self.draw_cover()
+            if self.master in r and not self.read_output():
+                open_ = False
+            if in_fd in r:
+                data = os.read(in_fd, 65536)
+                if not data:  # the terminal is gone
+                    raise SystemExit(0)
+                action = self.on_input(data)
+                if action:
+                    return action
+            if self.master in w:
+                self.write_input()
+            if self.proc.poll() is not None:
+                if open_:
+                    self.read_output()
+                return "exit"
+            if not open_:
+                continue  # pty closed, the sandbox is still ending
+            if self.frozen:
+                self.check_frozen()
+            else:
+                d = self.deadline()
+                if d is not None and time.monotonic() >= d[0]:
+                    self.freeze(d[1])
+
+    def stop(self):
+        """Thaw, then stop the sandbox: SIGTERM, after STOP_TIMEOUT kill the whole scope."""
+        if self.frozen:
+            self.thaw("stop")
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            end = time.monotonic() + STOP_TIMEOUT
+            while self.proc.poll() is None and time.monotonic() < end:
+                # keep reading, so claude is never stuck writing to a full pty
+                select.select([self.master], [], [], 0.2)
+                self.read_output()
+            if self.proc.poll() is None:
+                log("did not stop on SIGTERM: killing the scope")
+                systemctl("kill", "--signal=KILL", unit)
+                self.proc.wait(STOP_TIMEOUT)
+        self.read_output()
+        os.close(self.master)
+
+    def reset_terminal(self):
+        self.uncover()
+        term_write((b"\x1b[?1049l" if self.alt else b"") + TERM_RESET)
+
+
+def wait_restart(code, ran):
+    """Between runs, wait for a key: the args for the next run, or None to quit."""
+    message(f"claude exited with code {code} after {fmt_secs(ran)}. "
+            f"Enter: restart with the last conversation, n: new conversation, q: quit.")
+    while True:
+        r, _, _ = select.select([in_fd, wake_r], [], [])
+        if wake_r in r:
+            try:
+                while os.read(wake_r, 256):
+                    pass
+            except BlockingIOError:
+                pass
+        if in_fd in r:
+            key = os.read(in_fd, 256)[:1]
+            if key in (b"q", b"Q", b"\x03", b"\x04"):
+                return None
+            if key in (b"\r", b"\n"):
+                return continue_args
+            if key in (b"n", b"N"):
+                return remaining_args
+
+
+old_tty = termios.tcgetattr(in_fd)
+run = None
+code = 0
+try:
+    tty.setraw(in_fd)
+    term_write(f"{start_msg}\r\n[launcher] {PREFIX_NAME} then: f freeze, r restart, "
+               f"q quit\r\n")
+    args = first_args
+    while True:
+        run = Run(build_cmd(args))
+        action = run.loop()
+        run.stop()
+        run.reset_terminal()
+        code = run.proc.returncode
+        ran = time.monotonic() - run.started
+        log(f"ended ({action}), code {code} after {fmt_secs(ran)}")
+        run = None
+        if action == "quit":
+            message("quit")
+            code = 0
+            break
+        if action == "restart":
+            message("restarting claude with the last conversation")
+            args = continue_args
+            continue
+        args = wait_restart(code, ran)
+        if args is None:
+            message("quit")
+            code = 0
+            break
+        term_write(f"{start_msg}\r\n")
+except SystemExit as e:
+    code = e.code
+finally:
+    if run is not None:
+        run.stop()
+        run.reset_terminal()
+    termios.tcsetattr(in_fd, termios.TCSADRAIN, old_tty)
+sys.exit(code if isinstance(code, int) and code >= 0 else 1)
