@@ -6,7 +6,8 @@ claude-freeze watch, so the tmux session has no freeze window).
 Keys: the prefix (Ctrl-\\) and then
   f freeze   r restart claude   q quit (stop claude, no restart)   the prefix again: send it
 While frozen, a FROZEN line is written over the cursor's line, from the cursor on; the rest of
-claude's screen stays as it is. Any key thaws and is passed on as usual. On thaw, the line is
+claude's screen stays as it is. Any key thaws and is passed on as usual; focus events (window or
+tab switched) are passed on but neither thaw nor count as input. On thaw, the line is
 painted back from a copy taken with tmux capture-pane (outside tmux: no FROZEN line).
 
 Auto freeze: after QUIET without input or output, or after IDLE without input even with output
@@ -315,6 +316,8 @@ tmux_pane = os.environ.get("TMUX_PANE")
 MODE_RE = re.compile(rb"\x1b\[\?([0-9;]*)([hl])")
 ALT_MODES = (b"1049", b"1047", b"47")
 PASTE_START, PASTE_END = b"\x1b[200~", b"\x1b[201~"
+# Focus events, sent while claude has them on (?1004h)
+FOCUS_IN, FOCUS_OUT = b"\x1b[I", b"\x1b[O"
 # Terminal modes claude may leave on when it dies: mouse, focus events, bracketed paste,
 # modifyOtherKeys, kitty keyboard flags; then the cursor back on
 TERM_RESET = (b"\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l"
@@ -463,9 +466,14 @@ class Run:
 
     def on_input(self, data):
         """Pass keys on, except prefix commands. Returns "restart", "quit" or None."""
+        if not data.replace(FOCUS_IN, b"").replace(FOCUS_OUT, b""):
+            # Only focus events (terminal window or tab switched): passed on, but they are
+            # not input, so they neither thaw nor count for the auto freeze
+            self.to_child += data
+            return None
         self.last_in = time.monotonic()
         if self.frozen:
-            self.thaw("key")  # then the key is passed on as usual
+            self.thaw(f"input {bytes(data[:16])!r}")  # then the key is passed on as usual
         out = bytearray()
         i = 0
         action = None
