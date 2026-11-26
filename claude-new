@@ -5,10 +5,12 @@ claude-freeze watch, so the tmux session has no freeze window).
 
 Keys: the prefix (Ctrl-\\) and then
   f freeze   r restart claude   q quit (stop claude, no restart)   the prefix again: send it
-While frozen, a FROZEN line is written over the cursor's line, from the cursor on; the rest of
+Ctrl-S copies the visible pane as text (tmux capture-pane) to the X clipboard and primary
+selection; claude does not get it.
+While frozen, FROZEN is written over the cursor's line, from the cursor on; the rest of
 claude's screen stays as it is. Any key thaws and is passed on as usual; focus events (window or
-tab switched) and mouse moves without a button (hover) are passed on but neither thaw nor count
-as input. On thaw, the line is
+tab switched), mouse moves without a button (hover) and theme change reports are passed on but
+neither thaw nor count as input. On thaw, the line is
 painted back from a copy taken with tmux capture-pane (outside tmux: no FROZEN line).
 
 Auto freeze: after QUIET without input or output, or after IDLE without input even with output
@@ -34,7 +36,11 @@ from pathlib import Path
 import shlex
 import stat
 
-PREFIX_KEYS = (b"\x1c", b"\x1b[92;5u")  # Ctrl-\\, plain and as CSI u (tmux extended keys)
+# Ctrl-\\: plain, as tmux sends it while claude has extended keys on (modifyOtherKeys,
+# ESC [ 27 ; 5 ; 92 ~), and as CSI u
+PREFIX_KEYS = (b"\x1c", b"\x1b[27;5;92~", b"\x1b[92;5u")
+# Ctrl-S: copy the visible pane (tmux) to the X clipboard and primary selection; not passed on
+COPY_KEYS = (b"\x13", b"\x1b[27;5;115~", b"\x1b[115;5u")
 PREFIX_NAME = "Ctrl-\\"
 QUIET = 60
 IDLE = 15 * 60
@@ -329,15 +335,17 @@ PASTE_START, PASTE_END = b"\x1b[200~", b"\x1b[201~"
 FOCUS_IN, FOCUS_OUT = b"\x1b[I", b"\x1b[O"
 # Mouse reports (SGR: ESC [ < b;x;y M|m, legacy: ESC [ M b x y); b with the motion bit (32) and
 # button bits 3 (none) is a move without a button: hover
+# Terminal reports of a light/dark theme change (ESC [ ? 997 ; n n), after claude asked for them
+THEME_RE = re.compile(rb"\x1b\[\?997;\d+n")
 MOUSE_RE = re.compile(rb"\x1b\[<(\d+);\d+;\d+[Mm]|\x1b\[M([\x20-\xff])[\x20-\xff]{2}")
 
 
 def passive(data):
-    """Only focus events and hover: not input from the user."""
+    """Only focus events, hover and theme reports: not input from the user."""
     def is_hover(m):
         b = int(m[1]) if m[1] is not None else m[2][0] - 32
         return b & 32 and b & 3 == 3
-    rest = data.replace(FOCUS_IN, b"").replace(FOCUS_OUT, b"")
+    rest = THEME_RE.sub(b"", data.replace(FOCUS_IN, b"").replace(FOCUS_OUT, b""))
     rest = MOUSE_RE.sub(lambda m: b"" if is_hover(m) else m[0], rest)
     return not rest
 # Terminal modes claude may leave on when it dies: mouse, focus events, bracketed paste,
@@ -399,6 +407,41 @@ def tmux_cursor_line():
     if r.returncode != 0:
         return None
     return x, y, r.stdout.rstrip(b"\n")
+
+def x_display():
+    """DISPLAY from the environment, else from the tmux session's."""
+    if os.environ.get("DISPLAY"):
+        return os.environ["DISPLAY"]
+    line = subprocess.run(["tmux", "show-environment", "DISPLAY"],
+                          capture_output=True, text=True).stdout.strip()
+    return line.partition("=")[2] if line.startswith("DISPLAY=") else None
+
+
+def copy_pane():
+    """Ctrl-S: the visible pane as text to the X clipboard and primary selection."""
+    if not tmux_pane:
+        term_write(b"\a")
+        return
+    r = subprocess.run(["tmux", "capture-pane", "-p", "-J", "-t", tmux_pane], capture_output=True)
+    display = x_display()
+    if r.returncode != 0 or not display:
+        log("copy: " + ("no DISPLAY" if not display else "tmux capture-pane failed"))
+        term_write(b"\a")
+        return
+    text = b"\n".join(line.rstrip() for line in r.stdout.rstrip(b"\n").split(b"\n")).strip(b"\n")
+    env = dict(os.environ, DISPLAY=display)
+    for selection in ("clipboard", "primary"):
+        # Output to /dev/null: the forked xclip, serving the selection, would hold pipes open
+        w = subprocess.run(["xclip", "-i", "-selection", selection], input=text, env=env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if w.returncode != 0:
+            log(f"copy: xclip -selection {selection} failed (code {w.returncode})")
+            term_write(b"\a")
+            return
+    lines = text.count(b"\n") + 1 if text else 0
+    subprocess.run(["tmux", "display-message", "-t", tmux_pane, f"copied {lines} lines"],
+                   capture_output=True)
+
 
 # SIGWINCH and SIGCHLD wake the select loop through this pipe
 wake_r, wake_w = os.pipe()
@@ -491,8 +534,8 @@ class Run:
         if keylog:
             log(f"input {data.hex(' ')} {bytes(data)!r}")
         if passive(data):
-            # Only focus events (terminal window or tab switched) or hover: passed on, but
-            # they are not input, so they neither thaw nor count for the auto freeze
+            # Only focus events (terminal window or tab switched), hover or theme reports: passed
+            # on, but they are not input, so they neither thaw nor count for the auto freeze
             self.to_child += data
             return None
         self.last_in = time.monotonic()
@@ -510,6 +553,12 @@ class Run:
                     self.prefix = not self.prefix
                     i += len(p)
                     continue
+                if not self.prefix:
+                    c = next((c for c in COPY_KEYS if data.startswith(c, i)), None)
+                    if c is not None:
+                        copy_pane()
+                        i += len(c)
+                        continue
                 if self.prefix:
                     self.prefix = False
                     key = data[i:i + 1].lower()
@@ -544,12 +593,7 @@ class Run:
     def draw_cover(self):
         cols = int.from_bytes(winsize()[2:4], "little") or 80
         x, y, _ = self.saved
-        rule, at = self.frozen
-        why = {"quiet": f"no input or output for {fmt_secs(QUIET)}",
-               "idle": f"no input for {fmt_secs(IDLE)}",
-               "manual": f"{PREFIX_NAME} f"}[rule]
-        text = (f" FROZEN since {time.strftime('%H:%M:%S', time.localtime(at))} ({why}), "
-                f"any key thaws ")[:cols]
+        text = " FROZEN "[:cols]
         col = min(x, cols - len(text))  # from the cursor on, moved left if it would not fit
         term_write(f"\x1b[{y + 1};{col + 1}H\x1b[0;1;7m{text}\x1b[0m\x1b[{y + 1};{x + 1}H")
 
