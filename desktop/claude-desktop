@@ -2,7 +2,7 @@
 """Run the Claude desktop app (installed by install-claude-desktop.sh) in a firejail sandbox
 (profile claude-desktop) and control it: freeze, thaw, paste in, quit.
 
-  claude-desktop [--x11 xpra|xephyr] [--screen WxH] [DIR ...]
+  claude-desktop [--x11 xpra|xephyr] [--screen WxH] [--quiet 1m] [--idle 15m] [DIR ...]
 
 This program stays running as the parent of the sandbox, outside its systemd user scope
 (ai-desktop.scope), so freezing the scope never freezes it. It opens a control window (one line:
@@ -16,6 +16,11 @@ Ctrl-C (terminal) and closing the control window quit too. Quitting thaws first,
 too: once an app window has been seen, the app is stopped after CLOSED_GRACE seconds without one
 (closing the window only hides it; the app would keep running out of reach). The app's output goes to
 /tmp/ai-desktop/app.log (TMPDIR inside the jail, shared with the host).
+
+Auto freeze, as claude-freeze watch: the app is frozen after --quiet without input or redraws
+(a blinking text cursor does not count), or after --idle without input even with redraws. Input
+is keyboard or pointer input to the app, a click or key on the control window, or the app
+starting or being thawed. 0 disables a rule.
 
 Display (--x11): xpra (default) shows the app's windows as normal windows on this desktop;
 xephyr shows the app inside one nested X server window, with a minimal window manager in it.
@@ -542,6 +547,7 @@ def freeze():
     r = systemctl("freeze", unit)
     if r.returncode:
         event(f"freeze failed: {r.stderr.strip()}")
+    return r.returncode == 0
 
 
 def thaw():
@@ -660,6 +666,13 @@ def build_cmd(args, dirs):
     ]
 
 
+def duration(s):
+    m = re.fullmatch(r"(\d+)([smh]?)", s)
+    if not m:
+        raise argparse.ArgumentTypeError(f"bad duration '{s}' (use e.g. 90, 90s, 15m, 1h)")
+    return int(m[1]) * {"": 1, "s": 1, "m": 60, "h": 3600}[m[2]]
+
+
 class Controller:
     """The control window, plus terminal keys when started from a terminal. A one-second tick
     reads the scope's state, CPU and memory and runs the window-close watch. finish() ends the
@@ -673,8 +686,9 @@ class Controller:
     COLORS = {"running": "#2e7d32", "frozen": "#1565c0"}
     HOVER_OFF_COLOR = "#9e9d24"  # yellowish green: running, hover off
 
-    def __init__(self, proc, tty_fd, embed):
+    def __init__(self, proc, tty_fd, embed, quiet, idle):
         self.proc, self.tty_fd = proc, tty_fd
+        self.quiet, self.idle = quiet, idle  # auto freeze rules (seconds, 0 = off)
         self.embedded = None  # host window id of the app's main window in the area
         self.hostx = HostX() if embed else None
         self.cover = None  # dimmed snapshot over the app while frozen (embed only)
@@ -875,6 +889,26 @@ class Controller:
         elif key == "h":
             event(KEYS_HELP)
 
+    def auto_freeze(self, now):
+        """Freeze by the earliest rule whose deadline has passed (see the module docstring)."""
+        last_input = max(self.last_input or 0, self.last_control, self.since)
+        rules = []
+        if self.quiet:
+            rules.append((max(last_input, self.last_redraw or 0) + self.quiet, "quiet"))
+        if self.idle:
+            rules.append((last_input + self.idle, "idle"))
+        if not rules:
+            return False
+        deadline, rule = min(rules)
+        if now < deadline:
+            return False
+        if not freeze():
+            self.last_control = now  # try again after another full period
+            return False
+        event(f"frozen by {rule} rule (input {fmt_secs(now - last_input)}, redraw "
+              f"{fmt_secs(now - self.last_redraw) if self.last_redraw else '-'} ago)")
+        return True
+
     def tick(self, reschedule=True):
         if self.finished:
             return
@@ -897,6 +931,11 @@ class Controller:
             self.prev_cpu, self.prev_t = int(cpu), now
         mem = p.get("MemoryCurrent", "")
         mem = fmt_bytes(int(mem)) if mem.isdigit() else "-"
+        if state == "running" and self.auto_freeze(now):
+            # Not frozen yet in `state`; the next tick shows it (now, not in a second)
+            if reschedule:
+                self.root.after(0, self.tick)
+            return
         if state == "running":
             self.start_redraw_watcher()
 
@@ -963,6 +1002,12 @@ def main():
                     help="how the app is displayed (default xpra)")
     ap.add_argument("--screen", default="1600x1000",
                     help="xephyr: initial window size (default 1600x1000); the window is resizable")
+    ap.add_argument("--quiet", type=duration, default=duration("1m"),
+                    help="auto freeze after this long without input or redraws "
+                         "(default 1m, 0 disables)")
+    ap.add_argument("--idle", type=duration, default=duration("15m"),
+                    help="auto freeze after this long without input, even with redraws "
+                         "(default 15m, 0 disables)")
     ap.add_argument("dirs", nargs="*", metavar="DIR", help="directory to share read-write")
     args = ap.parse_args()
 
@@ -1010,7 +1055,8 @@ def main():
                                 stderr=subprocess.STDOUT, start_new_session=True)
     controller = None
     try:
-        controller = Controller(proc, tty_fd, embed=args.x11 == "xpra")
+        controller = Controller(proc, tty_fd, embed=args.x11 == "xpra", quiet=args.quiet,
+                                idle=args.idle)
         event(f"started (pid {proc.pid})")
         if tty_fd is not None:
             tty.setcbreak(tty_fd)
