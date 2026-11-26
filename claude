@@ -5,7 +5,8 @@ claude-freeze watch, so the tmux session has no freeze window).
 
 Keys (claude does not get them):
   Ctrl-E  the launcher's menu, in place of claude's screen: r restarts claude (with the last
-          conversation), Esc, Enter or Ctrl-E goes back. Claude's screen comes back unchanged (the
+          conversation), Esc, Enter or Ctrl-E goes back. Under it, the status (STATUS):
+          claude-freeze report. Claude's screen comes back unchanged (the
           terminal's alternate screen, or a tmux capture-pane copy when claude is on it).
   Ctrl-S  copy tmux's most recent paste buffer to the X clipboard and primary selection.
 While frozen, FROZEN is written over the cursor's line, from the cursor on; the rest of
@@ -466,6 +467,47 @@ def tmux_capture():
     return r.stdout.split(b"\n")[:-1], (x, y)
 
 
+def run_cmd(*cmd, timeout=60):
+    """A host command for the menu: its output, and the exit code when not 0, as text. Own
+    session (no terminal): a sudo that wants a password fails instead of waiting."""
+    try:
+        r = subprocess.run([str(c) for c in cmd], stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, timeout=timeout, start_new_session=True)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"{cmd[0]}: {e}"
+    out = (r.stdout + r.stderr).rstrip()
+    return out + (f"\n(exit code {r.returncode})" if r.returncode else "")
+
+
+def sandbox_status():
+    """State, input/output idle, memory and CPU of every ai-* sandbox."""
+    return run_cmd(Path(__file__).resolve().parent / "claude-freeze", "report", timeout=10)
+
+
+def close_freeze_window():
+    """Close the old launcher's third tmux window (claude-freeze watch) in this session, so it
+    does not freeze the sandbox as well."""
+    if not tmux_pane:
+        return
+    session = subprocess.run(["tmux", "display-message", "-p", "-t", tmux_pane, "#{session_id}"],
+                             capture_output=True, text=True).stdout.strip()
+    if not session:
+        return
+    windows = subprocess.run(["tmux", "list-windows", "-t", session, "-F",
+                              "#{window_id}\t#{window_name}\t#{pane_start_command}"],
+                             capture_output=True, text=True).stdout
+    for line in windows.splitlines():
+        wid, name, start = (line.split("\t", 2) + ["", ""])[:3]
+        if name == "freeze" and "claude-freeze" in start:
+            subprocess.run(["tmux", "kill-window", "-t", wid], capture_output=True)
+            log(f"closed the old freeze window ({wid})")
+
+
+# Under the menu, side by side: title, function returning the text
+STATUS = [
+    ("sandboxes", sandbox_status),
+]
+
 # The Ctrl-E menu: key, label, action ("restart", or a function returning its output as text)
 MENU = [
     (b"r", "restart claude (with the last conversation)", "restart"),
@@ -664,7 +706,12 @@ class Run:
         else:
             saved = None
             term_write(b"\x1b[?1049h")
-        self.menu = {"saved": saved, "output": []}
+        self.menu = {"saved": saved, "output": [], "status": None}
+        self.draw_menu()
+        self.read_status()
+
+    def read_status(self):
+        self.menu["status"] = [(title, fn().expandtabs().splitlines()) for title, fn in STATUS]
         self.draw_menu()
 
     def draw_menu(self):
@@ -675,10 +722,31 @@ class Run:
         lines += [("", "  Esc  back to claude (or Enter)")]
         if self.menu["output"]:
             lines += [("", "")] + [("", line) for line in self.menu["output"]]
+        lines += [("", "")] + self.status_lines(cols)
         buf = "\x1b[0m\x1b[2J\x1b[?25l"
         for n, (style, text) in enumerate(lines[:rows]):
             buf += f"\x1b[{n + 1};1H{style}{text[:cols]}\x1b[0m"
         term_write(buf)
+
+    def status_lines(self, cols):
+        """The STATUS columns side by side, or one under the other if they do not fit."""
+        status = self.menu["status"]
+        if status is None:
+            return [("\x1b[2m", "reading the status...")]
+        gap = 3
+        widths = [max([len(title)] + [len(line) for line in text]) for title, text in status]
+        if sum(widths) + gap * (len(widths) - 1) > cols:
+            lines = []
+            for title, text in status:
+                lines += [("\x1b[1m", title)] + [("", line) for line in text] + [("", "")]
+            return lines
+        rows = max(len(text) for _, text in status)
+        lines = [("\x1b[1m", (" " * gap).join(t.ljust(w) for (t, _), w in zip(status, widths)))]
+        for n in range(rows):
+            lines.append(("", (" " * gap).join(
+                (text[n] if n < len(text) else "").ljust(w)
+                for (_, text), w in zip(status, widths)).rstrip()))
+        return lines
 
     def close_menu(self):
         saved, self.menu = self.menu["saved"], None
@@ -709,6 +777,7 @@ class Run:
             log(f"menu: {label}: {out!r}")
             self.menu["output"] = [f"{label}:"] + out.splitlines()
             self.draw_menu()
+            self.read_status()
             return None
         term_write(b"\a")
         return None
@@ -843,6 +912,7 @@ def wait_restart(code, ran):
                 return remaining_args
 
 
+close_freeze_window()
 old_tty = termios.tcgetattr(in_fd)
 run = None
 code = 0
