@@ -641,7 +641,10 @@ class Run:
             if self.master in r and not self.read_output():
                 open_ = False
             if in_fd in r:
-                action = self.on_input(os.read(in_fd, 65536))
+                data = os.read(in_fd, 65536)
+                if not data:  # the terminal is gone
+                    raise SystemExit(0)
+                action = self.on_input(data)
                 if action:
                     return action
             if self.master in w:
