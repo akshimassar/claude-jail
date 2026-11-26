@@ -3,6 +3,7 @@
 # state of this directory (its current branch); uncommitted changes are not installed.
 # For each file: show a colored diff against the installed copy (a missing file counts
 # as empty), ask before replacing, and back up the existing file when it differs.
+# Files no longer installed (OBSOLETE) are removed after asking, kept as a backup.
 # Then install automode.json, permissions.json and settings.json (those that exist) into
 # ~/.claude/settings.json (install-settings: diff, ask, backup; asks before deleting permission
 # rules the repo does not give).
@@ -83,6 +84,33 @@ while read -r name dir mode dest <&3; do
   install_one "$name" "$dir" "$mode" $dest
 done 3<<EOF
 $FILES
+EOF
+
+# name  directory: files an earlier version installed, no longer used
+OBSOLETE="
+claude-new            $BIN_DIR
+"
+
+remove_one() {
+  dst="$2/$1"
+  [ -e "$dst" ] || return 0
+  echo
+  printf 'Remove %s (no longer installed)? [y/N] ' "$dst"
+  read -r answer || answer=n
+  case "$answer" in
+    y|Y) ;;
+    *) echo "kept       $dst"; return 0 ;;
+  esac
+  mv "$dst" "$dst.bak.$STAMP"
+  chmod a-x "$dst.bak.$STAMP"
+  echo "removed    $dst (backup $dst.bak.$STAMP)"
+}
+
+while read -r name dir <&3; do
+  [ -n "$name" ] || continue
+  remove_one "$name" "$dir"
+done 3<<EOF
+$OBSOLETE
 EOF
 
 # Install the auto mode sections, permission rules and other settings into the user settings.
