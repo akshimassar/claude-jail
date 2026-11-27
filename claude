@@ -47,6 +47,7 @@ import signal
 import sys
 import subprocess
 import termios
+import threading
 import time
 import tty
 from pathlib import Path
@@ -667,7 +668,8 @@ MENU = [
 ]
 
 
-# SIGWINCH and SIGCHLD wake the select loop through this pipe
+# SIGWINCH and SIGCHLD wake the select loop through this pipe, and so does the menu's status
+# thread when it is done
 wake_r, wake_w = os.pipe()
 for fd in (wake_r, wake_w):
     os.set_blocking(fd, False)
@@ -878,8 +880,17 @@ class Run:
         self.read_status()
 
     def read_status(self):
-        self.menu["status"] = [(title, fn().expandtabs().splitlines()) for title, fn in STATUS]
-        self.draw_menu()
+        """Read the status in a thread, so the menu takes keys meanwhile; the loop draws it."""
+        menu = self.menu
+
+        def read():
+            menu["status"] = [(title, fn().expandtabs().splitlines()) for title, fn in STATUS]
+            menu["redraw"] = True
+            try:
+                os.write(wake_w, b"\0")  # 0 is no signal number
+            except BlockingIOError:
+                pass  # the loop wakes anyway
+        threading.Thread(target=read, daemon=True).start()
 
     def draw_menu(self):
         rows, cols = (int.from_bytes(winsize()[i:i + 2], "little") for i in (0, 2))
@@ -1047,6 +1058,8 @@ class Run:
                     pass
                 if open_ and signal.SIGWINCH in sigs:  # not on SIGCHLD: tmux runs in on_resize
                     self.on_resize()
+            if self.menu and self.menu.pop("redraw", False):
+                self.draw_menu()  # the status came in
             if self.master in r and not self.read_output():
                 open_ = False
             if in_fd in r:
