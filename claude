@@ -5,10 +5,10 @@ claude-freeze watch, so the tmux session has no freeze window).
 
 Keys (claude does not get them):
   Ctrl-E  the launcher's menu, in place of claude's screen: r restarts claude (with the last
-          conversation), Ctrl-E again goes to the other instance (below), Esc or Enter goes
-          back. Under it, the status (STATUS): claude-freeze report. Claude's screen comes
-          back unchanged (the terminal's alternate screen, or a tmux capture-pane copy when
-          claude is on it).
+          conversation), Ctrl-E again goes to the other instance (below), Ctrl-Q quits the
+          whole tmux session (below), Esc or Enter goes back. Under it, the status (STATUS):
+          claude-freeze report. Claude's screen comes back unchanged (the terminal's alternate
+          screen, or a tmux capture-pane copy when claude is on it).
   Ctrl-S  copy tmux's most recent paste buffer to the X clipboard and primary selection.
 While frozen, FROZEN is written over the cursor's line, from the cursor on; the rest of
 claude's screen stays as it is. Any key thaws and is passed on as usual, except Enter (it would
@@ -29,6 +29,11 @@ menu, Ctrl-E switches too. Both are the same: each its own sandbox (the first fr
 ai-<name>-2), freezing on its own. Started while the other one runs, claude gets no --continue
 (the command line's conversation options are dropped for a split). When claude exits while the
 other one's sandbox runs, the launcher closes its pane; the last one left asks as below.
+
+Ctrl-Q in the menu: SIGTERM to the launchers in the session's other panes (each stops its sandbox
+as on any exit: thaw, SIGTERM, after STOP_TIMEOUT kill), this one stops its own, waits up to
+QUIT_WAIT for the others to end, then kills the tmux session (all its windows, the terminal too).
+Outside tmux it only stops this claude and quits.
 
 Auto freeze: after QUIET without input or output, or after IDLE without input even with output
 (0 disables a rule). Claude starts with --continue (the last conversation in this directory) when
@@ -60,6 +65,8 @@ import stat
 MENU_KEYS = (b"\x05", b"\x1b[27;5;101~", b"\x1b[101;5u")
 # Ctrl-S: copy tmux's paste buffer to the X clipboard and primary selection
 COPY_KEYS = (b"\x13", b"\x1b[27;5;115~", b"\x1b[115;5u")
+# In the menu, Ctrl-Q: stop both instances and close the tmux session
+QUIT_KEYS = (b"\x11", b"\x1b[27;5;113~", b"\x1b[113;5u")
 # After Ctrl-E, how long to wait for a second one (switch to the other instance) before the menu
 MENU_WAIT = 0.4
 QUIET = 60
@@ -70,6 +77,8 @@ FROZEN_RECHECK = 5
 RESIZE_NUDGE = 0.2
 # After SIGTERM to the sandbox, how long until it is killed
 STOP_TIMEOUT = 5
+# After Ctrl-Q, how long to wait for the other launchers to stop their sandboxes
+QUIT_WAIT = 2 * STOP_TIMEOUT + 2
 
 home = Path.home().resolve()
 cwd = Path.cwd().resolve()
@@ -590,6 +599,8 @@ def close_freeze_window():
 
 # Marks this window's panes that run a launcher (pane option, the jail name as value)
 PANE_MARK = "@claude-launcher"
+# The launcher's pid, on the same panes (Ctrl-Q stops the other launchers through it)
+PANE_PID = "@claude-launcher-pid"
 # "+" while two panes in the session have the mark (both instances run), for the session name in
 # the terminal title and the status bar
 TWO_FLAG = "#{?#{m:*x*x*,#{W:#{P:#{?#{" + PANE_MARK + "},x,}}}},+,}"
@@ -598,8 +609,9 @@ TWO_FLAG = "#{?#{m:*x*x*,#{W:#{P:#{?#{" + PANE_MARK + "},x,}}}},+,}"
 def mark_pane(on):
     if not tmux_pane:
         return
-    subprocess.run(["tmux", "set-option", "-p", *([] if on else ["-u"]), "-t", tmux_pane,
-                    PANE_MARK, *([jail_name] if on else [])], capture_output=True)
+    for option, value in ((PANE_MARK, jail_name), (PANE_PID, str(os.getpid()))):
+        subprocess.run(["tmux", "set-option", "-p", *([] if on else ["-u"]), "-t", tmux_pane,
+                        option, *([value] if on else [])], capture_output=True)
     if on:
         for option, value in (("set-titles-string", f"#S{TWO_FLAG}"),
                               ("status-left", f"[#S{TWO_FLAG}] ")):
@@ -655,6 +667,54 @@ def switch_instance():
         term_write(b"\a")
         return
     log(f"switch: started a second instance in pane {r.stdout.strip()}")
+
+
+def stop_others():
+    """Ctrl-Q: SIGTERM to the launchers in this session's other panes, so each stops its sandbox.
+    Their pids."""
+    if not tmux_pane:
+        return []
+    panes = subprocess.run(["tmux", "list-panes", "-s", "-t", tmux_pane, "-F",
+                            f"#{{pane_id}}\t#{{{PANE_PID}}}"],
+                           capture_output=True, text=True).stdout
+    pids = []
+    for pane, _, pid in (line.partition("\t") for line in panes.splitlines()):
+        if not pid or pane == tmux_pane:
+            continue
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+            pids.append(int(pid))
+            log(f"quit: SIGTERM to the launcher in pane {pane} (pid {pid})")
+        except (ValueError, OSError) as e:
+            log(f"quit: launcher in pane {pane} (pid {pid}): {e}")
+    return pids
+
+
+def wait_others(pids):
+    """Wait up to QUIT_WAIT for *pids* to end."""
+    end = time.monotonic() + QUIT_WAIT
+    while pids and time.monotonic() < end:
+        time.sleep(0.1)
+        alive = []
+        for pid in pids:
+            try:
+                os.kill(pid, 0)
+                alive.append(pid)
+            except ProcessLookupError:
+                pass
+            except OSError:
+                alive.append(pid)
+        pids = alive
+    if pids:
+        log(f"quit: launchers still running after {QUIT_WAIT}s: {pids}")
+
+
+def kill_session():
+    """Ctrl-Q, at the end: kill this tmux session (this process gets SIGHUP from it)."""
+    session = subprocess.run(["tmux", "display-message", "-p", "-t", tmux_pane, "#{session_id}"],
+                             capture_output=True, text=True).stdout.strip()
+    if session:
+        os.execvp("tmux", ["tmux", "kill-session", "-t", session])
 
 
 # Under the menu, side by side: title, function returning the text
@@ -760,7 +820,7 @@ class Run:
     # --- input ----------------------------------------------------------------
 
     def on_input(self, data):
-        """Pass keys on, except the launcher's. Returns "restart" or None."""
+        """Pass keys on, except the launcher's. Returns "restart", "quit" or None."""
         if keylog:
             log(f"input {data.hex(' ')} {bytes(data)!r}")
         if passive(data):
@@ -898,6 +958,7 @@ class Run:
         lines = [("\x1b[1;7m", " claude launcher "), ("", "")]
         lines += [("", f"  {key.decode()}    {label}") for key, label, _ in MENU]
         lines += [("", "  ^E   the other instance (a new one beside this when none)"),
+                  ("", "  ^Q   quit: stop both instances, close this tmux session"),
                   ("", "  Esc  back to claude (or Enter)")]
         if self.menu["output"]:
             lines += [("", "")] + [("", line) for line in self.menu["output"]]
@@ -945,7 +1006,10 @@ class Run:
             self.uncover()  # thawed from outside while the menu was up
 
     def menu_key(self, data):
-        """A key in the menu. Returns "restart" or None."""
+        """A key in the menu. Returns "restart", "quit" or None."""
+        if data in QUIT_KEYS:
+            self.close_menu()
+            return "quit"
         if data in MENU_KEYS:
             self.close_menu()
             switch_instance()
@@ -1033,7 +1097,7 @@ class Run:
     # --- loop -----------------------------------------------------------------
 
     def loop(self):
-        """Run until claude exits ("exit") or the menu restarts it ("restart")."""
+        """Run until claude exits ("exit"), the menu restarts it ("restart") or quits ("quit")."""
         open_ = True
         while True:
             now = time.monotonic()
@@ -1142,21 +1206,30 @@ old_tty = termios.tcgetattr(in_fd)
 run = None
 code = 0
 close_pane = False
+quit_session = False
 mark_pane(True)
 try:
     tty.setraw(in_fd)
-    term_write(f"{start_msg}\r\n[launcher] Ctrl-E: menu (restart; twice: the other "
-               f"instance), Ctrl-S: copy the tmux buffer to X\r\n")
+    term_write(f"{start_msg}\r\n[launcher] Ctrl-E: menu (restart, Ctrl-Q quit; twice: the "
+               f"other instance), Ctrl-S: copy the tmux buffer to X\r\n")
     args = first_args
     while True:
         run = Run(build_cmd(args))
         action = run.loop()
+        others = stop_others() if action == "quit" else []  # they stop while this one does
         run.stop()
         run.reset_terminal()
         code = run.proc.returncode
         ran = time.monotonic() - run.started
         log(f"ended ({action}), code {code} after {fmt_secs(ran)}")
         run = None
+        if action == "quit":
+            message("quit: stopping the other instance and closing the tmux session"
+                    if others else "quit: closing the tmux session")
+            wait_others(others)
+            quit_session = True
+            code = 0
+            break
         if action == "restart":
             message("restarting claude with the last conversation")
             args = continue_args
@@ -1182,4 +1255,6 @@ finally:
     mark_pane(False)
 if close_pane and tmux_pane:
     os.execvp("tmux", ["tmux", "kill-pane", "-t", tmux_pane])
+if quit_session and tmux_pane:
+    kill_session()
 sys.exit(code if isinstance(code, int) and code >= 0 else 1)
