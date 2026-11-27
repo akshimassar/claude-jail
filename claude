@@ -19,8 +19,11 @@ painted back from a copy taken with tmux capture-pane (outside tmux: no FROZEN l
 window was resized while frozen, claude is made to redraw on thaw: one column narrower, then
 after RESIZE_NUDGE the real size (a frozen claude gets the resizes as one, and when the size
 ends where it started, it would not redraw at all). While its pane is hidden behind the other
-instance's zoomed one, claude keeps its size (the pane is half width then); when the pane shows
-again, claude is made to redraw the same way (on thaw, if frozen), as tmux cut its screen to half.
+instance's zoomed one, claude keeps its size (the pane is half width then), and its output is
+held (up to HIDDEN_HOLD) instead of written into the half-width pane, where tmux would wrap it;
+when the pane shows again, the held output goes out first, at full width again, so the screen
+comes out right even when claude froze meanwhile (a freeze while hidden draws its FROZEN line
+then). Claude is also made to redraw the same way (on thaw, if frozen), as tmux cut its screen.
 
 Two instances: Ctrl-E twice switches to the other instance's pane in this window, keeping
 it zoomed (select-pane -Z); with none, it splits the window side by side and starts one, zoomed
@@ -75,6 +78,9 @@ IDLE = 15 * 60
 FROZEN_RECHECK = 5
 # After a thaw with a resize while frozen: how long claude sees one column less, so it redraws
 RESIZE_NUDGE = 0.2
+# While the pane is hidden: how much of claude's output to hold; past that it is dropped and
+# claude redraws when the pane shows (on thaw, if frozen)
+HIDDEN_HOLD = 4 << 20
 # After SIGTERM to the sandbox, how long until it is killed
 STOP_TIMEOUT = 5
 # After Ctrl-Q, how long to wait for the other launchers to stop their sandboxes
@@ -644,11 +650,11 @@ def split_args():
 
 def switch_instance():
     """Ctrl-E twice: to the other instance's pane, keeping the window zoomed; with none, a new
-    one beside this pane, zoomed."""
+    one beside this pane, zoomed. True when this pane is hidden now."""
     if not tmux_pane:
         log("switch: not in tmux")
         term_write(b"\a")
-        return
+        return False
     panes = subprocess.run(["tmux", "list-panes", "-t", tmux_pane, "-F",
                             f"#{{pane_id}}\t#{{{PANE_MARK}}}"],
                            capture_output=True, text=True).stdout
@@ -657,7 +663,7 @@ def switch_instance():
     if other:
         subprocess.run(["tmux", "select-pane", "-Z", "-t", other], capture_output=True)
         log(f"switch: to pane {other}")
-        return
+        return True
     args = [str(Path(__file__).resolve()), "--no-tmux", str(work_dir), *split_args()]
     shell_cmd = f"{' '.join(shlex.quote(a) for a in args)}; exec bash"
     r = subprocess.run(["tmux", "split-window", "-h", "-Z", "-P", "-F", "#{pane_id}",
@@ -666,8 +672,9 @@ def switch_instance():
     if r.returncode != 0:
         log(f"switch: split-window failed: {r.stderr.strip()}")
         term_write(b"\a")
-        return
+        return False
     log(f"switch: started a second instance in pane {r.stdout.strip()}")
+    return True
 
 
 def stop_others():
@@ -770,7 +777,9 @@ class Run:
         self.frozen = None          # (rule, wall-clock time) while frozen
         self.covered = False        # our FROZEN line is up
         self.saved = None           # what it covers (tmux_cursor_line)
-        self.held = bytearray()     # claude's output that arrived while covered or in the menu
+        self.held = bytearray()     # claude's output that arrived while covered, in the menu or
+        #                             hidden
+        self.dropped = False        # held output dropped while hidden (more than HIDDEN_HOLD)
         self.menu = None            # while the menu is up: what it covers, the last output
         self.menu_due = None        # after Ctrl-E: when the menu opens, unless a second one comes
         self.resized = False        # the window was resized while frozen
@@ -800,7 +809,13 @@ class Run:
     def on_output(self, data):
         self.last_out = time.monotonic()
         self.track_modes(data)
-        if self.covered or self.menu:
+        if self.hidden:
+            if self.dropped or len(self.held) + len(data) > HIDDEN_HOLD:
+                self.dropped = True
+                self.held.clear()
+            else:
+                self.held += data
+        elif self.covered or self.menu:
             self.held += data
         else:
             term_write(data)
@@ -834,7 +849,7 @@ class Run:
             # Ctrl-E again before the menu showed: switch; another key: the menu, with that key
             self.menu_due = None
             if data in MENU_KEYS:
-                switch_instance()
+                self.switch()
                 return None
             self.open_menu()
         if self.menu:
@@ -899,17 +914,28 @@ class Run:
         self.next_check = time.monotonic() + FROZEN_RECHECK
         # Output written just before the freeze goes out first, so the copy of the line has it
         self.read_output()
-        self.saved = tmux_cursor_line()
-        if self.saved is None:
+        if self.hidden:
+            log(f"frozen by {rule} rule (pane hidden: the FROZEN line when it shows)")
+            return
+        if not self.cover():
             log(f"frozen by {rule} rule (no tmux: no FROZEN line)")
             return
         x, y, _ = self.saved
         log(f"frozen by {rule} rule (cursor {x},{y}, "
             f"{'hidden' if self.cursor_hidden else 'shown'})")
+
+    def cover(self):
+        """Put the FROZEN line up, over a copy of the cursor's line. False outside tmux."""
+        self.saved = tmux_cursor_line()
+        if self.saved is None:
+            return False
         self.covered = True
         self.draw_cover()
+        return True
 
     def flush_held(self):
+        if self.hidden:
+            return  # when the pane shows
         held, self.held = bytes(self.held), bytearray()
         if held:
             term_write(held)
@@ -1013,7 +1039,7 @@ class Run:
             return "quit"
         if data in MENU_KEYS:
             self.close_menu()
-            switch_instance()
+            self.switch()
             return None
         if data in (b"\x1b", b"\r", b"\n"):
             self.close_menu()
@@ -1044,7 +1070,7 @@ class Run:
                 log(f"thaw failed: {r.stderr.strip()}")
         self.frozen = None
         log(f"thawed ({reason})")
-        if self.resized:
+        if self.resized and not self.hidden:  # hidden: when the pane shows
             self.resized = False
             self.nudge()
         self.uncover()
@@ -1058,24 +1084,46 @@ class Run:
         fcntl.ioctl(self.master, termios.TIOCSWINSZ, bytes(size))
         self.resize_due = time.monotonic() + RESIZE_NUDGE
 
+    def switch(self):
+        """To the other instance; from then on this pane is hidden (its resize comes later)."""
+        if switch_instance():
+            self.hidden = True
+
     def on_resize(self):
         """The terminal (this pane) was resized."""
         if pane_hidden():
             # Switched away: claude keeps its size, so it neither redraws for nothing nor gets
-            # cut to half
+            # cut to half; its output is held meanwhile
             self.hidden = True
             return
         shown, self.hidden = self.hidden, False
         if not self.resize_due:  # else the real size comes when that is due
             fcntl.ioctl(self.master, termios.TIOCSWINSZ, winsize())
+        if shown:
+            self.show_held()
         if self.frozen:
             self.resized = True
         elif shown and not self.resize_due:
+            self.resized = False
             self.nudge()  # tmux cut its screen to half while hidden
         if self.covered and not self.menu:
             self.draw_cover()
         if self.menu:
             self.draw_menu()
+
+    def show_held(self):
+        """The pane shows again: what claude wrote while it was hidden, then the FROZEN line if
+        it froze meanwhile."""
+        if self.dropped:
+            self.dropped = False
+            log(f"shown: output while hidden dropped (over {HIDDEN_HOLD} bytes)")
+        elif self.held:
+            log(f"shown: {len(self.held)} bytes of output while hidden")
+        if self.covered or self.menu:
+            return  # the held output goes out when they close
+        self.flush_held()
+        if self.frozen:
+            self.cover()
 
     def check_frozen(self):
         """Notice a thaw from outside (claude-freeze thaw)."""
@@ -1144,7 +1192,8 @@ class Run:
                 continue  # pty closed, the sandbox is still ending
             if self.resize_due and time.monotonic() >= self.resize_due:
                 self.resize_due = None
-                fcntl.ioctl(self.master, termios.TIOCSWINSZ, winsize())
+                if not self.hidden:  # else claude keeps its size until the pane shows
+                    fcntl.ioctl(self.master, termios.TIOCSWINSZ, winsize())
             if self.menu_due and time.monotonic() >= self.menu_due:
                 self.menu_due = None
                 self.open_menu()
