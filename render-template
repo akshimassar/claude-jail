@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""render-template <template> <output>
+Render a Jinja2 template for install-claude.sh. The template gets one function, ip("<host>"):
+the host's IPv4 address, looked up here (getaddrinfo, so mDNS for .local names). A host that does
+not resolve, or any undefined name, fails the render (exit 1) and writes no output.
+Sandboxed environment: the templates come from a repo the AI sandbox can write to."""
+import socket
+import sys
+
+from jinja2 import StrictUndefined
+from jinja2.sandbox import SandboxedEnvironment
+
+
+def ip(host):
+    try:
+        return socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+    except OSError as e:
+        sys.exit(f"render-template: cannot resolve {host}: {e}")
+
+
+if len(sys.argv) != 3:
+    sys.exit("usage: render-template <template> <output>")
+template, output = sys.argv[1:]
+env = SandboxedEnvironment(undefined=StrictUndefined, keep_trailing_newline=True,
+                           autoescape=False)
+env.globals["ip"] = ip
+with open(template) as f:
+    text = env.from_string(f.read()).render()
+with open(output, "w") as f:
+    f.write(text)

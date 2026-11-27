@@ -81,6 +81,7 @@ STOP_TIMEOUT = 5
 QUIT_WAIT = 2 * STOP_TIMEOUT + 2
 
 home = Path.home().resolve()
+CLAUDE_BIN = str(home / "local" / "bin" / "claude-bin")
 cwd = Path.cwd().resolve()
 
 
@@ -357,12 +358,12 @@ def other_running():
 def build_cmd(args):
     """The sandbox command line, running claude-bin with *args*."""
     if has_explicit_target:
-        claude_cmd = " ".join(["/home/user/local/bin/claude-bin",
+        claude_cmd = " ".join([shlex.quote(CLAUDE_BIN),
                                *(shlex.quote(arg) for arg in args)])
         shell_cmd = f"cd {shlex.quote(str(work_dir))} && exec {claude_cmd}"
         tail = ["/bin/bash", "-c", shell_cmd]
     else:
-        tail = ["/home/user/local/bin/claude-bin", *args]
+        tail = [CLAUDE_BIN, *args]
     # Own systemd user scope, so claude-freeze can freeze the whole sandbox (cgroup freezer).
     # systemd-run --scope execs the command in place, keeping the tty; --collect drops the unit
     # even if it failed, so the name is free for the next start.

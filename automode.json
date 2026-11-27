@@ -2,7 +2,7 @@
   "autoMode": {
     "environment": [
       "$defaults",
-      "Claude runs inside a firejail sandbox on the user's home Linux machine: no sudo or capabilities, private /tmp, only TMPDIR=/tmp/ai-<name> is shared with the host, and the firewall allows the public internet plus only Home Assistant (hass.local, LAN_IP:80) and Grafana (hass.local:3000) and the Bambu Lab printers (x2d LAN_IP, x1c LAN_IP) on the LAN.",
+      "Claude runs inside a firejail sandbox on the user's home Linux machine: no sudo or capabilities, private /tmp, only TMPDIR=/tmp/ai-<name> is shared with the host, and the firewall allows the public internet plus only Home Assistant (hass.local:80) and Grafana (hass.local:3000) and the Bambu Lab printers (x2d.local, x1c.local) on the LAN, their addresses filled in at install.",
       "~/claude-code is the user's own repo with the sources of this sandbox (launcher, firejail profile, firewall rules, helper scripts, global CLAUDE.md). Editing and committing there is normal work; the user reviews and installs changes on the host.",
       "~/.hass-config-git-for-ai is Claude's clone of the user's Home Assistant config. Committing on its main is normal work; nothing reaches Home Assistant until the user reviews and deploys it with hass-sync on the host.",
       "hass-curl talks to the user's own Home Assistant API; hass-grafana-curl talks to the user's own Grafana (Home Assistant add-on, metrics in VictoriaMetrics); curl-bambulab talks to the user's own Bambu Lab printers over FTPS. Credentials are read from read-only curl config files (~/.hass.curlrc.for.ai, ~/.hass-grafana.curlrc.for.ai, ~/.bambulab-<printer>.curlrc.for.ai).",

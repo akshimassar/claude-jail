@@ -3,6 +3,8 @@
 # state of this directory (its current branch); uncommitted changes are not installed.
 # For each file: show a colored diff against the installed copy (a missing file counts
 # as empty), ask before replacing, and back up the existing file when it differs.
+# A name ending in .in is a Jinja2 template, rendered first (render-template: ip("<host>") is
+# the host's address); if it fails (a host does not resolve), that file is skipped.
 # Files no longer installed (OBSOLETE) are removed after asking, kept as a backup.
 # Then install automode.json, permissions.json and settings.json (those that exist) into
 # ~/.claude/settings.json (install-settings: diff, ask, backup; asks before deleting permission
@@ -34,7 +36,7 @@ curl-bambulab         $BIN_DIR 755
 claude-share          $BIN_DIR 755
 claude.profile        $FJ_DIR  644
 non-local.net         $FJ_DIR  644
-non-local-and-ha.net  $FJ_DIR  644
+non-local-and-ha.net.in $FJ_DIR 644 non-local-and-ha.net
 non-local6.net        $FJ_DIR  644
 claude-global.md      $HOME/.claude 644 CLAUDE.md
 statusline-command.sh $HOME/.claude 644
@@ -48,6 +50,11 @@ install_one() {
   src="$SRC/$name"; dst="$dir/$dest"
 
   [ -f "$src" ] || { echo "Missing $src" >&2; return 1; }
+  case "$name" in
+    *.in)
+      "$SRC/render-template" "$src" "$SRC/${name%.in}" || { echo "skipped    $dst"; return 0; }
+      src="$SRC/${name%.in}" ;;
+  esac
 
   if [ -e "$dst" ]; then
     cmp -s "$src" "$dst" && [ "$(stat -c %a "$dst")" = "$mode" ] && { echo "unchanged  $dst"; return 0; }

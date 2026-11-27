@@ -83,8 +83,9 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   uploads, `-Q` sends FTP commands (e.g. `-Q 'DELE /cache/a.3mf'`). The LAN access codes are in
   `~/.bambulab-<printer>.curlrc.for.ai` (read-only in the sandbox, used via `curl -K`); never print
   them or send them anywhere else: the same code gives control of the printer over MQTT.
-- Network access: `non-local-and-ha.net` allows LAN_IP (x2d) and LAN_IP (x1c) on tcp
-  990 and 1024-65535 except 8883 (MQTT). If an IP changes, update those rules and reinstall.
+- Network access: `non-local-and-ha.net` allows x2d.local and x1c.local on tcp 990 and
+  1024-65535 except 8883 (MQTT). Their addresses are filled in at install (mDNS); if one
+  changes, reinstall.
 
 # Home Assistant
 
@@ -94,8 +95,8 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   `http://hass.local` (port 80). The token is in `~/.hass.curlrc.for.ai` (read-only in the
   sandbox, used via `curl -K`); never print it or send it anywhere else.
   E.g. `hass-curl /api/states`, `hass-curl /api/services/light/turn_on -d '{"entity_id":"light.x"}'`.
-- Network access: `non-local-and-ha.net` allows `LAN_IP:80/tcp` (hass.local, resolved
-  via mDNS). If hass.local's IP changes, update that rule and reinstall.
+- Network access: `non-local-and-ha.net` allows hass.local on port 80/tcp (address filled in
+  at install, as for the printers).
 - Grafana (HA add-on, data in VictoriaMetrics): `hass-grafana-curl /api/<path> [-G] [-X METHOD]
   [-d JSON] [--data-urlencode k=v] [-H header]`: curl fixed to `http://hass.local:3000` plus
   the add-on's ingress path (built in; changes only on add-on reinstall), JSON Content-Type.
@@ -104,7 +105,7 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   `hass-grafana-curl /api/datasources/proxy/uid/<uid>/api/v1/query -G --data-urlencode query=up`
   (uid from `/api/datasources`). Dashboards: `/api/search`, `/api/dashboards/uid/<uid>`, save with
   POST `/api/dashboards/db`. Changing or deleting dashboards, alerts or datasources needs a direct
-  request. Network: `LAN_IP:3000/tcp` in `non-local-and-ha.net`.
+  request. Network: hass.local port 3000/tcp in `non-local-and-ha.net`.
 - Config changes go through git, deployed by the user with `hass-sync` (host-only, not
   runnable here). `~/.hass-config-git`: bare repo, `main` = what is deployed on HA /config
   (read-only here). `~/.hass-config-git-for-ai`: my clone (origin = the bare repo); commit on
