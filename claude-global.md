@@ -26,9 +26,12 @@
 
 # Responses
 
-- Lists are numbered (1, 2, 3), with sub-items lettered (a, b, c), not bullets. Numbering runs
-  through the whole response: a later list continues from the previous one (4, 5, ...), so the
-  user can reply to any item, question or not, by its number ("2b: no, 5: yes").
+- Lists are numbered (1, 2, 3), with sub-items lettered (a, b, c), not bullets. While earlier
+  lists are still being discussed, numbering continues from the highest number in use, across
+  responses too, so every number stays unique and the user can reply to any item, question or
+  not, by its number ("2b: no, 5: yes"). A new topic or a side question starts again at 1. When I
+  mention an earlier item, I name it, with its number in parentheses ("the xpra server outside
+  the jail (8)"), never by number alone.
 - An answer longer than about 1000 characters ends with a short **Summary**: the underlying
   fact the rest follows from (the mechanism, cause or principle, in the domain's own terms), not
   a shortened list of the details. Test: knowing it, the reader could work out the details. If
