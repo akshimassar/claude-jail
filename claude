@@ -12,7 +12,8 @@ Keys (claude does not get them):
   Ctrl-S  copy tmux's most recent paste buffer to the X clipboard and primary selection.
 While frozen, FROZEN is written over the cursor's line, from the cursor on; the rest of
 claude's screen stays as it is. Any key thaws and is passed on as usual, except Enter (it would
-send the prompt). Focus events (window or tab switched), mouse moves without a button (hover) and
+send the prompt) and Ctrl-E (the menu and the switch to the other instance work while frozen; a
+restart thaws). Focus events (window or tab switched), mouse moves without a button (hover) and
 theme change reports are passed on but neither thaw nor count as input. On thaw, the line is
 painted back from a copy taken with tmux capture-pane (outside tmux: no FROZEN line).
 
@@ -732,6 +733,9 @@ class Run:
             self.open_menu()
         if self.menu:
             return self.menu_key(data)
+        if self.frozen and data in MENU_KEYS:
+            self.menu_due = time.monotonic() + MENU_WAIT  # Ctrl-E does not thaw
+            return None
         if self.frozen:
             self.thaw(f"input {bytes(data[:16])!r}")  # then the key is passed on as usual,
             if data in (b"\r", b"\n"):                  # except Enter: it would send the prompt
@@ -805,7 +809,7 @@ class Run:
             term_write(held)
 
     def uncover(self):
-        if self.covered:
+        if self.covered and not self.menu:  # with the menu up: when it closes
             self.covered = False
             x, y, line = self.saved
             self.saved = None
@@ -879,7 +883,12 @@ class Run:
                 b"\x1b[%d;1H%s\x1b[0m" % (n + 1, line) for n, line in enumerate(lines))
             buf += b"\x1b[%d;%dH" % (y + 1, x + 1)
         term_write(buf + (b"\x1b[?25l" if self.cursor_hidden else b"\x1b[?25h"))
-        self.flush_held()
+        if not self.covered:
+            self.flush_held()
+        elif self.frozen:
+            self.draw_cover()  # again, in case the window was resized meanwhile
+        else:
+            self.uncover()  # thawed from outside while the menu was up
 
     def menu_key(self, data):
         """A key in the menu. Returns "restart" or None."""
@@ -945,7 +954,7 @@ class Run:
         while True:
             now = time.monotonic()
             if self.frozen:
-                timeout = max(0, self.next_check - now)
+                timeout = max(0, min(self.next_check, self.menu_due or self.next_check) - now)
             elif self.menu:
                 timeout = None  # no auto freeze while the menu is up
             elif self.menu_due:
@@ -964,7 +973,7 @@ class Run:
                     pass
                 if open_:
                     fcntl.ioctl(self.master, termios.TIOCSWINSZ, winsize())
-                if self.covered:
+                if self.covered and not self.menu:
                     self.draw_cover()
                 if self.menu:
                     self.draw_menu()
