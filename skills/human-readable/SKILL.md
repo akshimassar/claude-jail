@@ -24,5 +24,6 @@ ago, nor codes and IDs they see for the first time.
 - **Plain words.** Short sentences, one point per paragraph or list item, conclusion first.
   Define jargon on first use.
 - **Details after.** Supporting detail goes below the main point or the summary, not dropped.
-- **Questions** in one numbered list, so the user can answer "2: yes".
+- **Numbered lists**, numbered through the whole response (a later list continues from the
+  previous one), so the user can reply to any item by its number ("2b: no, 5: yes").
 - **Summary** as the last section: the overall message in a few plain sentences.
