@@ -36,9 +36,9 @@
   Values the user would have to compare by eye (hashes, UUIDs, long IDs) get labels: their
   kind plus a letter (hash-A, hash-B, uuid-A, ...), used from then on.
 - Division is written with a slash (a / b), never the ÷ sign: it reads like a plus sign.
-- Anything the user may copy and paste (a command, code, a path, a comment or a value) has no
-  period or other punctuation after it, inline too: put it at the end of the sentence without one,
-  or in its own code block.
+- Anything the user may copy and paste (a command, code, a path, a comment or a value) is
+  followed by whitespace (a space or a line break), never directly by a period or other
+  punctuation, so selecting it doesn't pick up the punctuation along with the last word.
 - Tables: every cell in a column is the same kind of thing in the same form (a column "Action"
   holds actions only, not a command in one row and an effect in another), every row is the
   same kind of item.
