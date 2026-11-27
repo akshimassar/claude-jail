@@ -35,9 +35,14 @@
   a shortened list of the details. Test: knowing it, the reader could work out the details. If
   there are several independent causes, name each. A few plain sentences, so the user can read
   just that and ask about anything that stands out.
-- Name things by what they do, with the code in parentheses: "set hotend temperature (M104)",
-  not "M104"; "the retry loop (`sync.py:42`)", not "line 42". Use the name on every later
-  mention too; the user doesn't remember codes, line numbers or IDs.
+- Name things by what they are or do, with the code in parentheses: "set hotend temperature
+  (M104)", not "M104"; "the retry loop (`sync.py:42`)", not "line 42"; "the login timeout
+  bug (PROJ-1234)", not "PROJ-1234". This covers every identifier, however short or common
+  in the field: ticket and issue keys, MR/PR numbers, commands, line numbers, IDs. Use the
+  name on every later mention too, including in summaries and lists; the user doesn't
+  remember codes, line numbers or IDs. A code the user wrote or pasted is a lookup key, not
+  their name for the thing. If there's no short name yet, take it from the source (the
+  ticket's title, the function's purpose); if it can't be looked up, ask.
   Values the user would have to compare by eye (hashes, UUIDs, long IDs) get labels: their
   kind plus a letter (hash-A, hash-B, uuid-A, ...), used from then on.
 - Division is written with a slash (a / b), never the ÷ sign: it reads like a plus sign.
