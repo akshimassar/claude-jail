@@ -581,12 +581,26 @@ def close_freeze_window():
 
 # Marks this window's panes that run a launcher (pane option, the jail name as value)
 PANE_MARK = "@claude-launcher"
+# "+" while two panes in the session have the mark (both instances run), for the session name in
+# the terminal title and the status bar
+TWO_FLAG = "#{?#{m:*x*x*,#{W:#{P:#{?#{" + PANE_MARK + "},x,}}}},+,}"
 
 
 def mark_pane(on):
-    if tmux_pane:
-        subprocess.run(["tmux", "set-option", "-p", *([] if on else ["-u"]), "-t", tmux_pane,
-                        PANE_MARK, *([jail_name] if on else [])], capture_output=True)
+    if not tmux_pane:
+        return
+    subprocess.run(["tmux", "set-option", "-p", *([] if on else ["-u"]), "-t", tmux_pane,
+                    PANE_MARK, *([jail_name] if on else [])], capture_output=True)
+    if on:
+        for option, value in (("set-titles-string", f"#S{TWO_FLAG}"),
+                              ("status-left", f"[#S{TWO_FLAG}] ")):
+            subprocess.run(["tmux", "set-option", "-t", tmux_pane, option, value],
+                           capture_output=True)
+    # Redraw now, not at the next status-interval
+    clients = subprocess.run(["tmux", "list-clients", "-t", tmux_pane, "-F", "#{client_name}"],
+                             capture_output=True, text=True).stdout.split()
+    for client in clients:
+        subprocess.run(["tmux", "refresh-client", "-S", "-t", client], capture_output=True)
 
 
 def split_args():
