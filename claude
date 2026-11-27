@@ -114,10 +114,15 @@ def validate_dir(path, home, label="directory", interactive=True):
 def resolve_dir_arg(argv, start=1):
     """Find the first positional arg that is an existing directory.
 
-    Returns (resolved_path, remaining_args) or (None, argv[start:]).
+    Returns (resolved_path, remaining_args) or (None, argv[start:]). A positional arg right
+    after an option (without "=") is taken as its value; any other one must be a directory
+    (claude's prompt argument is not used), else the process exits with an error.
     """
     remaining = argv[start:]
+    prev = ""
     for i, arg in enumerate(argv[start:]):
+        after_option = prev.startswith("-") and "=" not in prev
+        prev = arg
         if arg.startswith("-"):
             continue
         candidate = Path(arg)
@@ -127,7 +132,10 @@ def resolve_dir_arg(argv, start=1):
         if candidate.is_dir():
             rest = argv[start:start + i] + argv[start + i + 1:]
             return candidate, rest
-        break
+        if after_option:
+            continue
+        print(f"Error: '{arg}' is not a directory.", file=sys.stderr)
+        sys.exit(1)
     return None, remaining
 
 
