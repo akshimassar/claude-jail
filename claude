@@ -15,7 +15,10 @@ claude's screen stays as it is. Any key thaws and is passed on as usual, except 
 send the prompt) and Ctrl-E (the menu and the switch to the other instance work while frozen; a
 restart thaws). Focus events (window or tab switched), mouse moves without a button (hover) and
 theme change reports are passed on but neither thaw nor count as input. On thaw, the line is
-painted back from a copy taken with tmux capture-pane (outside tmux: no FROZEN line).
+painted back from a copy taken with tmux capture-pane (outside tmux: no FROZEN line). If the
+window was resized while frozen, claude is made to redraw on thaw: one column narrower, then
+after RESIZE_NUDGE the real size (a frozen claude gets the resizes as one, and when the size
+ends where it started, e.g. zoomed out and back in by a switch, it would not redraw at all).
 
 Two instances: Ctrl-E twice switches to the other instance's pane in this window, keeping
 it zoomed (select-pane -Z); with none, it splits the window side by side and starts one, zoomed
@@ -60,6 +63,8 @@ QUIET = 60
 IDLE = 15 * 60
 # While frozen, how often to check for an external thaw (claude-freeze thaw)
 FROZEN_RECHECK = 5
+# After a thaw with a resize while frozen: how long claude sees one column less, so it redraws
+RESIZE_NUDGE = 0.2
 # After SIGTERM to the sandbox, how long until it is killed
 STOP_TIMEOUT = 5
 
@@ -670,6 +675,8 @@ class Run:
         self.held = bytearray()     # claude's output that arrived while covered or in the menu
         self.menu = None            # while the menu is up: what it covers, the last output
         self.menu_due = None        # after Ctrl-E: when the menu opens, unless a second one comes
+        self.resized = False        # the window was resized while frozen
+        self.resize_due = None      # after such a thaw: when claude gets the real size back
         self.next_check = 0
         log(f"started pid {self.proc.pid}")
 
@@ -925,6 +932,13 @@ class Run:
                 log(f"thaw failed: {r.stderr.strip()}")
         self.frozen = None
         log(f"thawed ({reason})")
+        if self.resized:
+            self.resized = False
+            size = bytearray(winsize())
+            cols = int.from_bytes(size[2:4], "little")
+            size[2:4] = max(cols - 1, 1).to_bytes(2, "little")
+            fcntl.ioctl(self.master, termios.TIOCSWINSZ, bytes(size))
+            self.resize_due = time.monotonic() + RESIZE_NUDGE
         self.uncover()
         self.last_in = self.last_out = time.monotonic()
 
@@ -954,14 +968,14 @@ class Run:
         while True:
             now = time.monotonic()
             if self.frozen:
-                timeout = max(0, min(self.next_check, self.menu_due or self.next_check) - now)
+                due = self.next_check
             elif self.menu:
-                timeout = None  # no auto freeze while the menu is up
-            elif self.menu_due:
-                timeout = max(0, self.menu_due - now)
+                due = None  # no auto freeze while the menu is up
             else:
                 d = self.deadline()
-                timeout = None if d is None else max(0, d[0] - now)
+                due = None if d is None or self.menu_due else d[0]
+            due = min([t for t in (due, self.menu_due, self.resize_due) if t], default=None)
+            timeout = None if due is None else max(0, due - now)
             rlist = [in_fd, wake_r] + ([self.master] if open_ else [])
             wlist = [self.master] if open_ and self.to_child and not self.frozen else []
             r, w, _ = select.select(rlist, wlist, [], 1 if not open_ else timeout)
@@ -971,8 +985,10 @@ class Run:
                         pass
                 except BlockingIOError:
                     pass
-                if open_:
+                if open_ and not self.resize_due:  # else the real size comes when that is due
                     fcntl.ioctl(self.master, termios.TIOCSWINSZ, winsize())
+                if self.frozen:
+                    self.resized = True
                 if self.covered and not self.menu:
                     self.draw_cover()
                 if self.menu:
@@ -994,6 +1010,9 @@ class Run:
                 return "exit"
             if not open_:
                 continue  # pty closed, the sandbox is still ending
+            if self.resize_due and time.monotonic() >= self.resize_due:
+                self.resize_due = None
+                fcntl.ioctl(self.master, termios.TIOCSWINSZ, winsize())
             if self.menu_due and time.monotonic() >= self.menu_due:
                 self.menu_due = None
                 self.open_menu()
