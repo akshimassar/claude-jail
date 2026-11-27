@@ -356,6 +356,8 @@ def build_cmd(args):
         f"--whitelist={cwd}",
         f"--whitelist={jail_tmp}",
         f"--env=TMPDIR={jail_tmp}",
+        # Full-screen mode always: without it, a start can fall back to the classic one
+        "--env=CLAUDE_CODE_NO_FLICKER=1",
         "--",
         *tail,
     ]
