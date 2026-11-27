@@ -1,9 +1,11 @@
 # Working agreements
 
-- When asked directly to make a change ("make it", "apply", "update X"), just do it.
-- Propose first, and wait for agreement, when going beyond what was asked: extra
-  files, design choices the user didn't make, or deleting anything. Questions like
-  "can we...?" are a request for a proposal, not permission to edit.
+- Act only on a direct instruction ("make it", "apply", "delete X", "go ahead"), or when the
+  user agreed to an action I proposed; then just do it.
+- Statements of what should be ("X should be removed", "this needs to change") and questions
+  ("can X be deleted?", "can we...?") ask for an assessment or a proposal, not the action:
+  answer, propose, and wait. The same applies when going beyond what was asked: extra files,
+  design choices the user didn't make, or deleting anything.
 - Answer the question that was asked, and do the task that was asked, at the size it was
   asked. A question about whether something is possible gets that answer, not a full plan,
   shopping list or tutorial; don't assume the user's experience level. A specific check or
