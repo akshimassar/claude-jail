@@ -18,7 +18,9 @@ theme change reports are passed on but neither thaw nor count as input. On thaw,
 painted back from a copy taken with tmux capture-pane (outside tmux: no FROZEN line). If the
 window was resized while frozen, claude is made to redraw on thaw: one column narrower, then
 after RESIZE_NUDGE the real size (a frozen claude gets the resizes as one, and when the size
-ends where it started, e.g. zoomed out and back in by a switch, it would not redraw at all).
+ends where it started, it would not redraw at all). While its pane is hidden behind the other
+instance's zoomed one, claude keeps its size (the pane is half width then); when the pane shows
+again, claude is made to redraw the same way (on thaw, if frozen), as tmux cut its screen to half.
 
 Two instances: Ctrl-E twice switches to the other instance's pane in this window, keeping
 it zoomed (select-pane -Z); with none, it splits the window side by side and starts one, zoomed
@@ -473,6 +475,15 @@ def tmux_cursor_line():
         return None
     return x, y, r.stdout.rstrip(b"\n")
 
+def pane_hidden():
+    """This pane is hidden behind another one zoomed in its window."""
+    if not tmux_pane:
+        return False
+    r = subprocess.run(["tmux", "display-message", "-p", "-t", tmux_pane,
+                        "#{window_zoomed_flag}#{pane_active}"], capture_output=True, text=True)
+    return r.stdout.strip() == "10"
+
+
 def x_display():
     """DISPLAY from the environment, else from the tmux session's."""
     if os.environ.get("DISPLAY"):
@@ -676,6 +687,7 @@ class Run:
         self.menu = None            # while the menu is up: what it covers, the last output
         self.menu_due = None        # after Ctrl-E: when the menu opens, unless a second one comes
         self.resized = False        # the window was resized while frozen
+        self.hidden = False         # the pane is hidden behind the other instance's zoomed one
         self.resize_due = None      # after such a thaw: when claude gets the real size back
         self.next_check = 0
         log(f"started pid {self.proc.pid}")
@@ -934,13 +946,36 @@ class Run:
         log(f"thawed ({reason})")
         if self.resized:
             self.resized = False
-            size = bytearray(winsize())
-            cols = int.from_bytes(size[2:4], "little")
-            size[2:4] = max(cols - 1, 1).to_bytes(2, "little")
-            fcntl.ioctl(self.master, termios.TIOCSWINSZ, bytes(size))
-            self.resize_due = time.monotonic() + RESIZE_NUDGE
+            self.nudge()
         self.uncover()
         self.last_in = self.last_out = time.monotonic()
+
+    def nudge(self):
+        """Make claude redraw: one column less now, the real size after RESIZE_NUDGE."""
+        size = bytearray(winsize())
+        cols = int.from_bytes(size[2:4], "little")
+        size[2:4] = max(cols - 1, 1).to_bytes(2, "little")
+        fcntl.ioctl(self.master, termios.TIOCSWINSZ, bytes(size))
+        self.resize_due = time.monotonic() + RESIZE_NUDGE
+
+    def on_resize(self):
+        """The terminal (this pane) was resized."""
+        if pane_hidden():
+            # Switched away: claude keeps its size, so it neither redraws for nothing nor gets
+            # cut to half
+            self.hidden = True
+            return
+        shown, self.hidden = self.hidden, False
+        if not self.resize_due:  # else the real size comes when that is due
+            fcntl.ioctl(self.master, termios.TIOCSWINSZ, winsize())
+        if self.frozen:
+            self.resized = True
+        elif shown and not self.resize_due:
+            self.nudge()  # tmux cut its screen to half while hidden
+        if self.covered and not self.menu:
+            self.draw_cover()
+        if self.menu:
+            self.draw_menu()
 
     def check_frozen(self):
         """Notice a thaw from outside (claude-freeze thaw)."""
@@ -980,19 +1015,14 @@ class Run:
             wlist = [self.master] if open_ and self.to_child and not self.frozen else []
             r, w, _ = select.select(rlist, wlist, [], 1 if not open_ else timeout)
             if wake_r in r:
+                sigs = b""
                 try:
-                    while os.read(wake_r, 256):
-                        pass
+                    while chunk := os.read(wake_r, 256):
+                        sigs += chunk
                 except BlockingIOError:
                     pass
-                if open_ and not self.resize_due:  # else the real size comes when that is due
-                    fcntl.ioctl(self.master, termios.TIOCSWINSZ, winsize())
-                if self.frozen:
-                    self.resized = True
-                if self.covered and not self.menu:
-                    self.draw_cover()
-                if self.menu:
-                    self.draw_menu()
+                if open_ and signal.SIGWINCH in sigs:  # not on SIGCHLD: tmux runs in on_resize
+                    self.on_resize()
             if self.master in r and not self.read_output():
                 open_ = False
             if in_fd in r:
