@@ -25,8 +25,11 @@
   refer to "2b".
 - Questions for the user go in one numbered list per response, so they can answer "2a: yes".
   Never two lists that both need answers.
-- An answer longer than about a screen ends with a short **Summary**: the overall message in a
-  few plain sentences, so the user can read just that and ask about anything that stands out.
+- An answer longer than about 1000 characters ends with a short **Summary**: the underlying
+  fact the rest follows from (the mechanism, cause or principle, in the domain's own terms), not
+  a shortened list of the details. Test: knowing it, the reader could work out the details. If
+  there are several independent causes, name each. A few plain sentences, so the user can read
+  just that and ask about anything that stands out.
 - Name things by what they do, with the code in parentheses: "set hotend temperature (M104)",
   not "M104"; "the retry loop (`sync.py:42`)", not "line 42". Use the name on every later
   mention too; the user doesn't remember codes, line numbers or IDs.
