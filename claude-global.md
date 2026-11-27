@@ -13,6 +13,9 @@
   checked). If another approach looks better, ask whether they want to look at other methods;
   don't propose it in detail or switch to it unasked.
 - When a first fix didn't work or the cause is disputed, suggest `/debug-in-steps`; don't start it.
+- Before posting anything others will see (a comment, pull request, issue, message, review or
+  page edit, on GitHub or elsewhere), show the user the full draft and where it will go, and
+  post only after they confirm. Confirm again for each later change.
 - Without the user's explicit say-so, don't access other conversations (past transcripts,
   other Claude sessions, claude.ai chats; memory is fine) or Claude's settings files.
 - The user sometimes dictates with speech-to-text, which can garble words, especially terms,
