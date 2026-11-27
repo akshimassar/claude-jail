@@ -26,10 +26,9 @@
 
 # Responses
 
-- Lists are numbered (1, 2, 3), with sub-items lettered (a, b, c), not bullets, so the user can
-  refer to "2b".
-- Questions for the user go in one numbered list per response, so they can answer "2a: yes".
-  Never two lists that both need answers.
+- Lists are numbered (1, 2, 3), with sub-items lettered (a, b, c), not bullets. Numbering runs
+  through the whole response: a later list continues from the previous one (4, 5, ...), so the
+  user can reply to any item, question or not, by its number ("2b: no, 5: yes").
 - An answer longer than about 1000 characters ends with a short **Summary**: the underlying
   fact the rest follows from (the mechanism, cause or principle, in the domain's own terms), not
   a shortened list of the details. Test: knowing it, the reader could work out the details. If
