@@ -7,7 +7,8 @@
 # without restarting the jail: the jail's /tmp/ai-<project> is a slave bind of the host's, so
 # host mounts made under it show up inside. The directories appear there, not at their real
 # paths.
-# Keeps running; Ctrl+C (or SIGTERM/SIGHUP) unmounts them all and removes the mountpoints.
+# Keeps running for 3 hours; then, or on Ctrl+C (or SIGTERM/SIGHUP), unmounts them all and
+# removes the mountpoints.
 # Runs sudo mount/umount, printing each command first. Passwordless with the sudoers line
 #   <user> ALL=(root) NOPASSWD: /usr/bin/mount, /usr/bin/umount
 set -eu
@@ -95,9 +96,8 @@ for dir in "$@"; do
   echo "shared $src -> $dst ($([ "$ro" = 1 ] && echo read-only || echo read-write))"
 done
 
-echo "Sharing with the jail of '$project'; Ctrl+C to unshare."
-while :; do
-  sleep 3600 &
-  sleep_pid=$!
-  wait "$sleep_pid" || true
-done
+echo "Sharing with the jail of '$project' for 3h; Ctrl+C to unshare."
+sleep 3h &
+sleep_pid=$!
+wait "$sleep_pid" || true
+echo "3 hours passed, unsharing; rerun claude-share to share again"
