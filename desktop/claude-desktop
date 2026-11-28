@@ -675,9 +675,10 @@ def stop(proc):
 
 def build_cmd(args, dirs):
     if args.x11 == "xephyr":
-        # The xephyr-* options must come before --x11=xephyr.
+        # The xephyr-* options must come before --x11 (Xephyr since firejail 0.9.81, which
+        # dropped --x11=xephyr).
         x11 = [f"--xephyr-screen={args.screen}", "--xephyr-extra-params=-resizeable",
-               "--x11=xephyr", "--env=CLAUDE_DESKTOP_WM=awesome"]
+               "--x11", "--env=CLAUDE_DESKTOP_WM=awesome"]
         wrapper = []
     else:
         # The session script starts the xpra server inside the jail; run_in_scope attaches the

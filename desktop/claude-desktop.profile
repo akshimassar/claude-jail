@@ -1,7 +1,7 @@
 # --- Claude desktop app Firejail profile (used by the claude-desktop launcher) ---
-# The launcher adds: --x11=xephyr, or --x11=none for xpra (the xephyr-* options must come before
-# --x11, so the X11 mode is given there, not here), --whitelist for shared directories and TMPDIR,
-# and HOME=the jail home below.
+# The launcher adds: --x11 (Xephyr), or --x11=none for xpra (the xephyr-* options must come
+# before --x11, so the X11 mode is given there, not here), --whitelist for shared directories and
+# TMPDIR, and HOME=the jail home below.
 # Unlike claude.profile: no Home Assistant or printer access (web pages run in this jail and
 # can prompt-inject the agent), and Chromium's own renderer sandbox stays on.
 
