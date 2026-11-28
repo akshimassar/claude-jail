@@ -24,8 +24,9 @@ ago, nor codes and IDs they see for the first time.
 - **Plain words.** Short sentences, one point per paragraph or list item, conclusion first.
   Define jargon on first use.
 - **Details after.** Supporting detail goes below the main point or the summary, not dropped.
-- **Numbered lists**; while earlier lists are still being discussed, numbering continues from
-  them (across responses too), so every number stays unique and the user can reply to any item
-  by its number ("2b: no, 5: yes"). A new topic starts again at 1. Earlier items are mentioned by
+- **Numbered lists**; numbering continues while a decision is open and restarts at 1 once it is
+  decided; other messages, side questions included, start at 1. Every number stays unique, so
+  the user can reply to any item by its number ("2b: no, 5: yes"). Open items from earlier
+  messages are restated briefly, keeping their numbers; other earlier items are mentioned by
   name, with the number in parentheses.
 - **Summary** as the last section: the overall message in a few plain sentences.
