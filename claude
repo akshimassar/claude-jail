@@ -44,7 +44,7 @@ Auto freeze: after QUIET without input or output, or after IDLE without input ev
 (0 disables a rule). In the menu, a (autonomous agent) and then a digit 1-9: IDLE becomes that
 many hours and QUIET becomes AUTONOMOUS_QUIET, for this instance only, until its first freeze or
 claude restarts, or a in the menu again (the menu closes after the digit, and after a that turns
-it off); meanwhile the session name in the terminal title and the status bar ends in "⏳". Claude
+it off); meanwhile the session name in the terminal title and the status bar ends in "⧖". Claude
 starts with --continue (the last conversation in this directory) when there is one (a transcript
 in ~/.claude/projects/<dir>). When claude exits, nothing happens until a key: Enter restarts it
 with --continue, n starts a new conversation, q quits. If the command line already has
@@ -648,8 +648,8 @@ PANE_PID = "@claude-launcher-pid"
 TWO_FLAG = "#{?#{m:*x*x*,#{W:#{P:#{?#{" + PANE_MARK + "},x,}}}},+,}"
 # Marks a pane whose instance runs as autonomous agent (menu: a)
 PANE_AUTONOMOUS = "@claude-autonomous"
-# "⏳" after that while one does
-AUTONOMOUS_FLAG = "#{?#{W:#{P:#{?#{" + PANE_AUTONOMOUS + "},x,}}},⏳,}"
+# "⧖" after that while one does
+AUTONOMOUS_FLAG = "#{?#{W:#{P:#{?#{" + PANE_AUTONOMOUS + "},x,}}},⧖,}"
 
 
 def mark_pane(on):
@@ -671,7 +671,7 @@ def mark_pane(on):
 
 
 def mark_autonomous(on):
-    """The autonomous agent's "⏳" after the session name."""
+    """The autonomous agent's "⧖" after the session name."""
     if not tmux_pane:
         return
     subprocess.run(["tmux", "set-option", "-p", *([] if on else ["-u"]), "-t", tmux_pane,
@@ -1097,7 +1097,7 @@ class Run:
             self.uncover()  # thawed from outside while the menu was up
 
     def set_rules(self, quiet, idle):
-        """The auto freeze rules; other than QUIET and IDLE: autonomous agent, "⏳" in the name."""
+        """The auto freeze rules; other than QUIET and IDLE: autonomous agent, "⧖" in the name."""
         self.quiet, self.idle = quiet, idle
         mark_autonomous(self.autonomous())
         log(f"auto freeze: quiet {quiet}s, idle {idle}s")
