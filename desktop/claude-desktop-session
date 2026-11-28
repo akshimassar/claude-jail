@@ -49,8 +49,10 @@ gnome-keyring-daemon --daemonize --components=secrets >/dev/null
 # - Server settings here, not in ~/.config/xpra/xpra.conf (the jail's HOME has none; that file
 #   is for the client). Off what the jail has no use for or cannot reach (mDNS, systemd-run,
 #   pulseaudio, the HTML client, input methods), and the channels from the jail to the desktop
-#   that the app does not need: notifications, sound, webcam, printing, file transfer, bell.
-#   Clipboard only from the app to the desktop.
+#   that the app does not need: notifications, sound, webcam, printing, file transfer, bell,
+#   tray icons (the app's would show on the desktop as a small window of class claude-desktop,
+#   docked in the system tray, which the launcher took for the app's main window). Clipboard only
+#   from the app to the desktop.
 # X11 for the launcher's helpers on the desktop (window-close watch, auto freeze timers, paste
 # in): socat relays X<N> in TMPDIR to the display, used there as DISPLAY=$TMPDIR/X<N>. No
 # cookie, as for Xephyr (-ac): the relay socket is mode 600 in TMPDIR (mode 700).
@@ -60,7 +62,7 @@ if [ -n "${CLAUDE_DESKTOP_XPRA:-}" ]; then
     --xvfb="Xvfb -screen 0 ${CLAUDE_DESKTOP_XPRA_SCREEN:-3840x2160}x24 +extension Composite +extension RANDR +extension RENDER -extension GLX -nolisten tcp -noreset" \
     --mdns=no --systemd-run=no --pulseaudio=no --html=off --input-method=none \
     --notifications=no --speaker=disabled --microphone=disabled --webcam=no --printing=no \
-    --file-transfer=no --bell=no --clipboard-direction=to-client &
+    --file-transfer=no --bell=no --system-tray=no --clipboard-direction=to-client &
   for _ in $(seq 60); do
     xdpyinfo -display ":$n" >/dev/null 2>&1 && break
     sleep 0.5
