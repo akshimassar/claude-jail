@@ -54,10 +54,9 @@ rmenv TMUX_PANE
 # Any whitelist in /run puts a tmpfs on it (firejail keeps /run/firejail and /run/user/$UID):
 # hides the host's sockets there (systemd-resolved, journal, ssh-unix-local, polkit, systemd
 # varlink). Without the resolved socket, lookups fall through nsswitch to resolv.conf.
-# /etc/resolv.conf links to the stub file below; `dns` (Hostname / DNS) mounts onto it, so it
-# has to exist. resolved replacing it on the host (VPN connect, link change) drops that mount:
-# the jail then sees 127.0.0.53 and DNS fails.
-whitelist /run/systemd/resolve/stub-resolv.conf
+# /run/firejail itself is skipped as internal, but its top directory still gets the tmpfs
+# (firejail 0.9.82 fs_whitelist.c: add_topdir comes before that check)
+whitelist /run/firejail
 
 # ---------- /run/user ----------
 # Whitelisting one empty dir hides everything else in /run/user/$UID: session
@@ -99,8 +98,19 @@ noblacklist /usr/bin/hostname
 noblacklist /etc/hostname
 noblacklist /etc/hosts
 #noblacklist /etc/resolv.conf
-# The home router; it also answers for hass.local and the printers
+# The home router; it also answers for hass.local and the printers. With private-etc,
+# /etc/resolv.conf is a real file in the jail, so this mount is not lost when resolved
+# rewrites its stub file on the host.
 dns LAN_IP
+
+# ---------- /etc ----------
+# Own /etc, copied at start (symlinks followed). firejail adds its base list (passwd, group,
+# nsswitch.conf, ld.so.*, locale*, localtime, login.defs, fonts, ...), the network group
+# (hostname, hosts, protocols, resolv.conf) and the sound group (alsa, asound.conf, machine-id,
+# pipewire, pulse) itself (firejail 0.9.82 etc_groups.h). Host /etc changes show after a
+# restart. Certificates (@tls-ca), shell setup (profile.d sets PATH: cuda, java, rocm), name
+# lookup, ssh client config, tool configs:
+private-etc @tls-ca,profile,profile.d,bash.bashrc,bash.bash_logout,inputrc,environment,shells,gai.conf,host.conf,services,netconfig,mtab,os-release,lsb-release,arch-release,mime.types,ssh/ssh_config,ssh/ssh_config.d,vimrc,nanorc,wgetrc
 
 # ---------- Hardening ----------
 nonewprivs
