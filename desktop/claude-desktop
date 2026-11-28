@@ -34,6 +34,7 @@ downloads, and the keyring holding the sign-in. One instance at a time: Electron
 data directory.
 """
 import argparse
+import base64
 import ctypes
 import ipaddress
 import os
@@ -511,6 +512,17 @@ def watch_redraw():
             last_scan = now
 
 
+def snapshot(wid):
+    """PNG (bytes) of a host window as it is on screen, or None. Read from the host X server,
+    which is never frozen, so it works while the app's xpra client is frozen."""
+    try:
+        shot = subprocess.run(["import", "-silent", "-window", wid, "png:-"], capture_output=True,
+                              timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return shot.stdout if shot.returncode == 0 and shot.stdout else None
+
+
 def fmt_secs(secs):
     secs = int(secs)
     if secs < 60:
@@ -748,12 +760,11 @@ class Controller:
         self.quiet, self.idle = quiet, idle  # auto freeze rules (seconds, 0 = off)
         self.embedded = None  # host window id of the app's main window in the area
         self.hostx = HostX() if embed else None
+        self.cover = None  # snapshot over the app while frozen (embed only)
         # Activity timers: last redraw on the app's display, last input to it
         self.last_redraw = self.last_input = None
         self.last_control = time.time()  # last click or key on the control window (or start)
-        # Input-only window over the app while hover is off or the app is frozen (embed only)
-        self.catcher = None
-        self.catcher_frozen = False  # it is there for the freeze: a click or key on it thaws
+        self.catcher = None  # input-only window over the app while hover is off
         self.redraw_watcher = None
         self.state, self.last_state, self.since = "starting", None, time.time()
         self.prev_cpu = self.prev_t = None
@@ -877,46 +888,52 @@ class Controller:
             elif kind == "input":
                 self.last_input = t
 
-    def add_catcher(self):
-        """The invisible window over the app; False without an embedded app window."""
-        if self.catcher is None:
-            if not self.embedded:
-                return False
-            self.catcher = self.hostx.create_catcher(
-                self.area.winfo_id(), self.area.winfo_width(), self.area.winfo_height())
-            self.root.tk.createfilehandler(self.hostx.fileno(), tkinter.READABLE,
-                                           self.on_catcher)
-        return True
-
     def hover_off(self):
-        if self.catcher is None and self.add_catcher():
-            event("hover off (no input for a while); click the app to turn it back on")
-
-    def cover_frozen(self):
-        """While frozen: the invisible window over the app keeps clicks and keys from piling up
-        in the frozen app; a click or key on it thaws."""
-        if self.add_catcher():
-            self.catcher_frozen = True
+        if self.catcher is not None or not self.embedded:
+            return
+        self.catcher = self.hostx.create_catcher(self.area.winfo_id(), self.area.winfo_width(),
+                                                 self.area.winfo_height())
+        self.root.tk.createfilehandler(self.hostx.fileno(), tkinter.READABLE, self.on_catcher)
+        event("hover off (no input for a while); click the app to turn it back on")
 
     def hover_on(self, reason=None):
         if self.catcher is None:
             return
         self.root.tk.deletefilehandler(self.hostx.fileno())
         self.hostx.destroy(self.catcher)
-        self.catcher, self.catcher_frozen = None, False
+        self.catcher = None
         if reason:
             event(reason)
 
     def on_catcher(self, fd, mask):
         if self.catcher is not None and self.catcher in self.hostx.pending_presses():
             self.last_control = time.time()
-            if self.catcher_frozen:
-                thaw()
-                self.hover_on()
-            else:
-                self.hover_on("hover on")
+            self.hover_on("hover on")
             if fd is not None:
                 self.tick(reschedule=False)
+
+    def show_cover(self):
+        """Over the frozen app: a snapshot of it, so the area keeps showing the app (the frozen
+        app does not redraw). A click on it thaws; it also keeps clicks and keys from piling up
+        in the frozen app."""
+        if self.cover is not None or not self.embedded:
+            return
+        png = snapshot(self.embedded)
+        image = tkinter.PhotoImage(data=base64.b64encode(png).decode()) if png else None
+        self.cover = tkinter.Label(self.area, image=image, bg="black", cursor="hand2",
+                                   borderwidth=0, highlightthickness=0)
+        self.cover.image = image  # keep a reference: Tk drops images Python no longer holds
+        self.cover.place(x=0, y=0, relwidth=1, relheight=1)
+        self.cover.bind("<Button-1>", lambda e: self.toggle())
+        self.root.update_idletasks()
+        # Above the app's window, which is a sibling Tk does not know about
+        self.cover.lift()
+        host_xdotool("windowraise", str(self.cover.winfo_id()))
+
+    def hide_cover(self):
+        if self.cover is not None:
+            self.cover.destroy()
+            self.cover = None
 
     def toggle(self):
         self.last_control = time.time()
@@ -969,11 +986,6 @@ class Controller:
         if self.proc.poll() is not None:
             self.finish("app exited")
             return
-        if self.catcher is not None:
-            # Before reading the state (a click there may thaw), and also here: other queries on
-            # the same X connection may have queued the click without the connection becoming
-            # readable for the file handler
-            self.on_catcher(None, None)
         p = scope_props()
         now = time.time()
         active, freezer = p.get("ActiveState", ""), p.get("FreezerState", "")
@@ -1002,20 +1014,21 @@ class Controller:
             return fmt_secs(now - t) if t else "-"
         counters = (f"{state.upper()} {fmt_secs(now - self.since)}   CPU {pct or '-'}   "
                     f"MEM {mem}   in/draw {ago(self.last_input)}/{ago(self.last_redraw)}")
-        # Hover off after HOVER_OFF_AFTER without input to the app or use of the control window.
-        # While frozen, the same invisible window covers the app, and a click there thaws.
+        # Hover off after HOVER_OFF_AFTER without input to the app or use of the control window;
+        # not while frozen (the freeze cover takes over)
         if self.area is not None:
+            if self.catcher is not None:
+                # Also here: other queries on the same X connection may have queued the click
+                # without the connection becoming readable for the file handler
+                self.on_catcher(None, None)
             if state == "running":
-                if self.catcher_frozen:
-                    self.hover_on()  # thawed some other way
                 if now - max(self.last_input or 0, self.last_control) >= HOVER_OFF_AFTER:
                     self.hover_off()
-            elif state == "frozen":
-                self.cover_frozen()
             else:
                 self.hover_on()
+            self.show_cover() if state == "frozen" else self.hide_cover()
         message, (bg, fg) = "", self.COLORS.get(state, self.OTHER_COLOR)
-        if self.catcher_frozen:
+        if self.cover is not None:
             message = "FROZEN: click to thaw"
         elif self.catcher is not None:
             message, (bg, fg) = "HOVER OFF: click the app to turn it on", self.HOVER_OFF_COLOR
