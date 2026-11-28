@@ -626,12 +626,14 @@ def paste_in(state):
 
 
 def xpra_client_pids():
-    """PIDs of the xpra client in the scope (`xpra attach ...`, possibly run by python)."""
+    """PIDs of the xpra client in the scope (`xpra attach ...`, possibly run by python). xpra
+    rewrites its process title to its command line joined with spaces (setproctitle), so
+    /proc/PID/cmdline is one string then: split on spaces as well as NULs."""
     found = []
     for pid in scope_pids():
         try:
             with open(f"/proc/{pid}/cmdline", "rb") as f:
-                argv = [a.decode(errors="replace") for a in f.read().split(b"\0") if a]
+                argv = f.read().replace(b"\0", b" ").decode(errors="replace").split()
         except OSError:
             continue
         for i, a in enumerate(argv[:-1]):
@@ -645,7 +647,9 @@ def run_in_scope(cmd):
     """Internal mode (--in-scope FIREJAIL-COMMAND, xpra only): run the jail, and once its xpra
     server listens on xpra_socket, the xpra client on the desktop. Both in the scope: frozen
     together with the app, the client never sees an unanswering server and drops the connection.
-    Ends with the jail, killing the client (see stop())."""
+    So the client never needs to reconnect: --reconnect=no, and it exits when the server goes
+    away instead of restarting itself with its connection window. Ends with the jail, killing
+    the client (see stop())."""
     jail = subprocess.Popen(cmd)
     client = None
     while jail.poll() is None:
@@ -653,7 +657,8 @@ def run_in_scope(cmd):
             try:
                 with socket.socket(socket.AF_UNIX) as s:
                     s.connect(str(xpra_socket))
-                client = subprocess.Popen(["xpra", "attach", f"socket://{xpra_socket}"],
+                client = subprocess.Popen(["xpra", "attach", "--reconnect=no",
+                                           f"socket://{xpra_socket}"],
                                           stdin=subprocess.DEVNULL)
             except OSError:
                 pass  # not listening yet
@@ -675,7 +680,8 @@ def stop(proc):
             thaw()
         # The xpra client first, and killed outright: on SIGTERM it races with the server going
         # away, may take that for a lost connection, and restart itself to reconnect (showing
-        # its connection window) instead of exiting. It holds no app data.
+        # its connection window) instead of exiting. It holds no app data. (--reconnect=no, see
+        # run_in_scope, guards against that too, should one be missed here.)
         for pid in xpra_client_pids():
             try:
                 os.kill(pid, signal.SIGKILL)
