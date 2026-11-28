@@ -50,6 +50,15 @@ x11 none
 # it points to is hidden by private-tmp anyway
 rmenv TMUX_PANE
 
+# ---------- /run ----------
+# Any whitelist in /run puts a tmpfs on it (firejail keeps /run/firejail and /run/user/$UID):
+# hides the host's sockets there (systemd-resolved, journal, ssh-unix-local, polkit, systemd
+# varlink). Without the resolved socket, lookups fall through nsswitch to resolv.conf.
+# /etc/resolv.conf links to the stub file below; `dns` (Hostname / DNS) mounts onto it, so it
+# has to exist. resolved replacing it on the host (VPN connect, link change) drops that mount:
+# the jail then sees 127.0.0.53 and DNS fails.
+whitelist /run/systemd/resolve/stub-resolv.conf
+
 # ---------- /run/user ----------
 # Whitelisting one empty dir hides everything else in /run/user/$UID: session
 # D-Bus, ssh agent (gcr/ssh), keyring, IDE/askpass, pipewire, at-spi sockets.
@@ -90,6 +99,8 @@ noblacklist /usr/bin/hostname
 noblacklist /etc/hostname
 noblacklist /etc/hosts
 #noblacklist /etc/resolv.conf
+# The home router; it also answers for hass.local and the printers
+dns LAN_IP
 
 # ---------- Hardening ----------
 nonewprivs
