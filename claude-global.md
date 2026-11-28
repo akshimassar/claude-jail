@@ -82,6 +82,9 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   (`~/.config/kicad` → `$TMPDIR/.config_kicad`), not at its real path, and only until the user
   stops it or 3 hours pass. When asked about a host directory that isn't visible, check TMPDIR first; if it's
   not there, suggest sharing it.
+- No SSH keys or ssh agent here, so `git push` over SSH fails. Pushing is done by the user,
+  host-side: commit locally and say what is ready to push (branch, remote, commit). Don't push
+  another way, e.g. over HTTPS with the `gh` login, unless the user asks for it.
 - Not available by design: tmux server, D-Bus, X11, `/run/user` sockets (ssh agent,
   keyring), webcam/audio/GPU devices, `/mnt` `/media` `/srv`, IPv6, LAN and other
   private/CGNAT IPv4 ranges (except Home Assistant and the Bambu Lab printers, below). Public internet is open.
