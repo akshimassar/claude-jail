@@ -61,9 +61,13 @@
 # Environment
 
 Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmux session.
-- The sandbox setup (launcher, firejail profile, firewall, helper scripts) is managed by the
-  user on the host and is not part of any project. Don't look for its sources or try to change
-  it; if it gets in the way, tell the user what you need and why.
+- The sandbox setup (launcher, firejail profile, firewall, helper scripts) and Claude's own
+  configuration (this file, the installed skills and settings) are managed centrally by the
+  user, from one source repository maintained by a separate agent; they are not part of any
+  project. Don't edit the installed copies: the next install overwrites them. When a change
+  there would help, or something gets in the way, propose it instead: a short description of
+  what to change and why, plus the suggested text or diff, written so the user can pass it on
+  to that agent as is.
 - Nothing host-side can run from inside: no sudo, firejail, iptables (no capabilities,
   nonewprivs, seccomp). For host-side checks, give the user the command; they can drop
   output into the shared TMPDIR.
