@@ -1,7 +1,7 @@
 # --- Claude desktop app Firejail profile (used by the claude-desktop launcher) ---
-# The launcher adds: --x11=xephyr or --x11=xpra (the xephyr-* options must come before it, so the
-# X11 mode is given there, not here), --whitelist for shared directories and TMPDIR, and HOME=the
-# jail home below.
+# The launcher adds: --x11=xephyr, or --x11=none for xpra (the xephyr-* options must come before
+# --x11, so the X11 mode is given there, not here), --whitelist for shared directories and TMPDIR,
+# and HOME=the jail home below.
 # Unlike claude.profile: no Home Assistant or printer access (web pages run in this jail and
 # can prompt-inject the agent), and Chromium's own renderer sandbox stays on.
 
@@ -31,8 +31,9 @@ blacklist /srv
 
 # ---------- /tmp ----------
 # Private /tmp; the launcher whitelists /tmp/ai-desktop and sets TMPDIR to it. The X server is
-# firejail's Xephyr or xpra one: firejail exposes only its socket, and the network namespace
-# below hides the host's abstract X11 socket.
+# firejail's Xephyr (firejail exposes only its socket), or for xpra one the session script starts
+# in the jail (--x11=none hides the host's /tmp/.X11-unix; it uses its abstract socket). The
+# network namespace below hides the host's abstract X11 sockets.
 private-tmp
 
 # ---------- /run/user ----------

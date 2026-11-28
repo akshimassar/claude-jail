@@ -24,7 +24,8 @@ starting or being thawed. 0 disables a rule.
 
 Display (--x11): xpra (default) shows the app's windows as normal windows on this desktop;
 xephyr shows the app inside one nested X server window, with a minimal window manager in it.
-Either way the jail sees only its own X server, not the host's.
+Either way the jail sees only its own X server, not the host's. With xpra, the xpra server and
+its X server run inside the jail too, and only xpra's protocol reaches the desktop.
 
 The app sees nothing of the real home except the DIRs given here (read-write; inside home, not
 home itself) and its read-only install. HOME inside the jail is ~/.claude-desktop/home: app data
@@ -41,6 +42,7 @@ import re
 import select
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -70,9 +72,15 @@ EMBED_SIZE = "1400x900"
 CLOSED_GRACE = 3
 # App windows on its X display: WM_CLASS matching this (case-insensitive); xdotool regex
 APP_WINDOW_CLASS = "claude"
-# X servers that firejail starts for the jail: Xephyr, or xpra's Xorg (dummy driver) or Xvfb;
-# xpra renames the process, e.g. "Xvfb-for-Xpra-30"
-X_SERVER_PREFIXES = ("Xephyr", "Xvfb", "Xorg", "xpra_Xdummy")
+# X server that firejail starts for the jail (outside it): Xephyr. xpra's X server runs inside
+# the jail, reached through xpra_x_relay instead.
+X_SERVER_PREFIXES = ("Xephyr",)
+# xpra: display number inside the jail (its own network namespace and /tmp: no clash with the
+# desktop's displays), the xpra server's socket for the client, and the session script's relay
+# to its X display (an X socket path, used as DISPLAY)
+XPRA_DISPLAY = 10
+xpra_socket = jail_tmp / "xpra.sock"
+xpra_x_relay = jail_tmp / f"X{XPRA_DISPLAY}"
 
 
 def die(msg):
@@ -131,9 +139,11 @@ def scope_pids():
 
 
 def app_display():
-    """The app's X display as (display, auth file or None), e.g. (":844", None) for Xephyr
-    (started with -ac) or (":30", ".../xauthority") for xpra's X server, from the X server's
-    command line in the scope. None if not found."""
+    """The app's X display as (display, auth file or None): for xpra the session script's relay
+    (("/tmp/ai-desktop/X10", None), no cookie), for Xephyr (started with -ac) e.g. (":844",
+    None) from the X server's command line in the scope. None if not found."""
+    if xpra_x_relay.is_socket():
+        return str(xpra_x_relay), None
     for pid in scope_pids():
         try:
             with open(f"/proc/{pid}/cmdline", "rb") as f:
@@ -607,11 +617,34 @@ def xpra_client_pids():
     return found
 
 
+def run_in_scope(cmd):
+    """Internal mode (--in-scope FIREJAIL-COMMAND, xpra only): run the jail, and once its xpra
+    server listens on xpra_socket, the xpra client on the desktop. Both in the scope: frozen
+    together with the app, the client never sees an unanswering server and drops the connection.
+    Ends with the jail, killing the client (see stop())."""
+    jail = subprocess.Popen(cmd)
+    client = None
+    while jail.poll() is None:
+        if client is None and xpra_socket.is_socket():
+            try:
+                with socket.socket(socket.AF_UNIX) as s:
+                    s.connect(str(xpra_socket))
+                client = subprocess.Popen(["xpra", "attach", f"socket://{xpra_socket}"],
+                                          stdin=subprocess.DEVNULL)
+            except OSError:
+                pass  # not listening yet
+        time.sleep(0.5)
+    if client is not None and client.poll() is None:
+        client.kill()
+        client.wait()
+    sys.exit(jail.returncode)
+
+
 def stop(proc):
     """Thaw, then stop the whole scope: systemd sends SIGTERM to every process in it and SIGKILL
     to what is left after STOP_TIMEOUT. Signalling only the firejail we started is not enough:
     with --x11 it starts the X server and a second firejail that runs the sandbox, and neither
-    stops when it gets SIGTERM."""
+    stops when it gets SIGTERM; with xpra the scope also holds run_in_scope and the client."""
     p = scope_props()
     if p.get("ActiveState") == "active":
         if p.get("FreezerState") not in ("running", ""):
@@ -645,13 +678,19 @@ def build_cmd(args, dirs):
         # The xephyr-* options must come before --x11=xephyr.
         x11 = [f"--xephyr-screen={args.screen}", "--xephyr-extra-params=-resizeable",
                "--x11=xephyr", "--env=CLAUDE_DESKTOP_WM=awesome"]
+        wrapper = []
     else:
-        x11 = ["--x11=xpra"]
+        # The session script starts the xpra server inside the jail; run_in_scope attaches the
+        # client. --x11=none: the jail must not get the desktop's DISPLAY, whose socket firejail
+        # would otherwise make visible in it.
+        x11 = ["--x11=none", f"--env=CLAUDE_DESKTOP_XPRA={XPRA_DISPLAY}"]
+        wrapper = [sys.executable, "-I", os.path.abspath(__file__), "--in-scope"]
     # Own systemd user scope, as for the CLI sandboxes (see the claude launcher). firejail starts
-    # the X server (Xephyr, or the xpra server and client) itself, so it is in the scope too.
+    # Xephyr itself, so it is in the scope too.
     return [
         "systemd-run", "--user", "--scope", "--collect", "--quiet", f"--unit={jail_name}",
         f"--property=TimeoutStopSec={STOP_TIMEOUT}", "--",
+        *wrapper,
         "firejail",
         "--profile=claude-desktop",
         f"--name={jail_name}",
@@ -996,6 +1035,8 @@ def main():
     if sys.argv[1:] == ["--watch-redraw"]:
         watch_redraw()
         return
+    if sys.argv[1:2] == ["--in-scope"]:
+        run_in_scope(sys.argv[2:])
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--x11", choices=["xpra", "xephyr"], default="xpra",
@@ -1035,6 +1076,9 @@ def main():
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
         die(f"'{jail_tmp}' is not a directory owned by you; refusing to use it.")
     os.chmod(jail_tmp, 0o700)
+    # Sockets left by an earlier run: the client would attach to, and app_display() pick, a dead one
+    for p in (xpra_socket, xpra_x_relay):
+        p.unlink(missing_ok=True)
 
     if not awesome_no_focus():
         print("Note: could not tell awesome to keep the app's new windows from taking focus.",

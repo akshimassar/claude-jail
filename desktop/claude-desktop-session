@@ -1,7 +1,8 @@
 #!/bin/bash
 # Runs inside the claude-desktop jail, started there by the claude-desktop launcher: a private
 # D-Bus session with gnome-keyring for the app's sign-in, a minimal awesome window manager when
-# the display is Xephyr (CLAUDE_DESKTOP_WM=awesome; xpra needs none), then the app. State lands in the jail's HOME (~/.claude-desktop/home).
+# the display is Xephyr (CLAUDE_DESKTOP_WM=awesome; xpra needs none), or the xpra server and its X
+# server (CLAUDE_DESKTOP_XPRA), then the app. State lands in the jail's HOME (~/.claude-desktop/home).
 set -eu
 
 # The app (~/.claude-desktop/install/current/claude-desktop, read-only in the jail), passed by
@@ -32,6 +33,39 @@ if [ ! -e "$keyrings/login.keyring" ]; then
   printf 'login' >"$keyrings/default"
 fi
 gnome-keyring-daemon --daemonize --components=secrets >/dev/null
+
+# xpra (CLAUDE_DESKTOP_XPRA=<display number>, set by the launcher): the xpra server and its X
+# server run here in the jail; the launcher attaches the xpra client on the desktop through
+# xpra.sock in TMPDIR. Only xpra's protocol leaves the jail, not X11 (firejail 0.9.81 dropped
+# --x11=xpra, which ran both outside). The jail has --x11=none: /tmp/.X11-unix is blacklisted, so
+# the display is the X server's abstract socket, in the jail's network namespace.
+# - Xvfb, not xpra's default Xorg with the dummy driver: that goes through the setuid Xorg.wrap,
+#   which nonewprivs blocks. GLX off: without a GPU, Xvfb crashed in the NVIDIA EGL library.
+# - xpra drops the D-Bus session it inherits and starts its own (dbus-launch) for itself; the app
+#   keeps the one from dbus-run-session above.
+# - Server settings here, not in ~/.config/xpra/xpra.conf (the jail's HOME has none; that file
+#   is for the client). Off what the jail has no use for or cannot reach (mDNS, systemd-run,
+#   pulseaudio, the HTML client, input methods), and the channels from the jail to the desktop
+#   that the app does not need: notifications, sound, webcam, printing, file transfer, bell.
+#   Clipboard only from the app to the desktop.
+# X11 for the launcher's helpers on the desktop (window-close watch, auto freeze timers, paste
+# in): socat relays X<N> in TMPDIR to the display, used there as DISPLAY=$TMPDIR/X<N>. No
+# cookie, as for Xephyr (-ac): the relay socket is mode 600 in TMPDIR (mode 700).
+if [ -n "${CLAUDE_DESKTOP_XPRA:-}" ]; then
+  n="$CLAUDE_DESKTOP_XPRA"
+  xpra start ":$n" --daemon=no --bind="$TMPDIR/xpra.sock" \
+    --xvfb="Xvfb +extension Composite +extension RANDR +extension RENDER -extension GLX -nolisten tcp -noreset" \
+    --mdns=no --systemd-run=no --pulseaudio=no --html=off --input-method=none \
+    --notifications=no --speaker=disabled --microphone=disabled --webcam=no --printing=no \
+    --file-transfer=no --bell=no --clipboard-direction=to-client &
+  for _ in $(seq 60); do
+    xdpyinfo -display ":$n" >/dev/null 2>&1 && break
+    sleep 0.5
+  done
+  xdpyinfo -display ":$n" >/dev/null 2>&1 || { echo "xpra: display :$n did not start" >&2; exit 1; }
+  socat "UNIX-LISTEN:$TMPDIR/X$n,fork,mode=600" "ABSTRACT-CONNECT:/tmp/.X11-unix/X$n" &
+  export DISPLAY=":$n"
+fi
 
 # Xephyr has no window manager: without one the app window cannot be maximized or follow the
 # Xephyr window's size. awesome with one tag in max layout, no bar; dialogs float, centered.
