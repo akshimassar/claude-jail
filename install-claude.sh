@@ -34,10 +34,12 @@ hass-grafana-curl     $BIN_DIR 755
 hass-sync             $BIN_DIR 755
 curl-bambulab         $BIN_DIR 755
 claude-share          $BIN_DIR 755
+claude-access         $BIN_DIR 755
 claude.profile        $FJ_DIR  644
 non-local.net         $FJ_DIR  644
 non-local-and-ha.net.in $FJ_DIR 644 non-local-and-ha.net
 non-local6.net        $FJ_DIR  644
+dynamic-hosts         $HOME/.config/claude-access 644
 claude-global.md      $HOME/.claude 644 CLAUDE.md
 statusline-command.sh $HOME/.claude 644
 skills/debug-in-steps/SKILL.md  $HOME/.claude/skills/debug-in-steps 644 SKILL.md

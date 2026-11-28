@@ -3,7 +3,8 @@
 Sources of the sandbox Claude runs in (the environment itself is described in the global
 `~/.claude/CLAUDE.md`, installed from `claude-global.md` here).
 Working on these sources here is the exception to the global "don't look for its sources" rule.
-- Setup in `./`: claude (launcher), claude-bin, claude-freeze, hass-curl, hass-sync, curl-bambulab, render-template (fills in the .in templates at install), claude-share,
+- Setup in `./`: claude (launcher), claude-bin, claude-freeze, hass-curl, hass-sync, curl-bambulab, render-template (fills in the .in templates at install), claude-access
+  (dynamic access: fills the DYNAMIC_ALLOW chain from dynamic-hosts), claude-share,
   claude.profile, non-local*.net (non-local-and-ha.net.in a template), claude-global.md, statusline-command.sh, install-settings (+ automode.json: auto mode
   classifier sections, permissions.json: permission rules, settings.json: other settings, all
   installed into ~/.claude/settings.json).

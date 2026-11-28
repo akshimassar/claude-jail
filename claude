@@ -5,9 +5,11 @@ claude-freeze watch, so the tmux session has no freeze window).
 
 Keys (claude does not get them):
   Ctrl-E  the launcher's menu, in place of claude's screen: r restarts claude (with the last
-          conversation), Ctrl-E again goes to the other instance (below), Ctrl-Q quits the
-          whole tmux session (below), Esc or Enter goes back. Under it, the status (STATUS):
-          claude-freeze report. Claude's screen comes back unchanged (the terminal's alternate
+          conversation), n refreshes the dynamic access (claude-access dynamic, all sandboxes;
+          only when ~/.config/claude-access/dynamic-hosts lists hosts), Ctrl-E again goes to
+          the other instance (below), Ctrl-Q quits the whole tmux session (below), Esc or Enter
+          goes back. Under it, the status (STATUS): claude-freeze report, and claude-access
+          status when hosts are listed. Claude's screen comes back unchanged (the terminal's alternate
           screen, or a tmux capture-pane copy when claude is on it).
   Ctrl-S  copy tmux's most recent paste buffer to the X clipboard and primary selection.
 While frozen, FROZEN is written over the cursor's line, from the cursor on; the rest of
@@ -361,6 +363,28 @@ def other_running():
     return scope_active(other_name)
 
 
+def dynamic_hosts():
+    """The dynamic access lists hosts (claude-access, ~/.config/claude-access/dynamic-hosts)."""
+    try:
+        text = (home / ".config" / "claude-access" / "dynamic-hosts").read_text()
+    except OSError:
+        return False
+    return any(line.split("#", 1)[0].strip() for line in text.splitlines())
+
+
+def refresh_access():
+    """With hosts listed: fill the dynamic allowlist in the new sandbox once it is up
+    (claude-access dynamic, detached). claude-access calls sudo itself, so this needs
+    passwordless sudo for it."""
+    if not dynamic_hosts():
+        return
+    access = Path(__file__).resolve().parent / "claude-access"
+    with open(home / ".cache" / "claude-access.log", "a") as access_log:
+        subprocess.Popen(["sh", "-c", f"sleep 5; {shlex.quote(str(access))} dynamic"],
+                         stdin=subprocess.DEVNULL, stdout=access_log, stderr=access_log,
+                         start_new_session=True)
+
+
 def build_cmd(args):
     """The sandbox command line, running claude-bin with *args*."""
     if has_explicit_target:
@@ -410,6 +434,7 @@ start_msg = (f"Starting sandboxed app in '{work_dir}' (jail={jail_name}, TMPDIR=
 # Without a terminal there is nothing to pass through: run the sandbox in place, as claude does
 if not sys.stdin.isatty() or not sys.stdout.isatty():
     print(start_msg, file=sys.stderr)
+    refresh_access()
     os.execvp(cmd[0], cmd)
 
 # ---------------------------------------------------------------------------
@@ -580,6 +605,10 @@ def run_cmd(*cmd, timeout=60):
     return out + (f"\n(exit code {r.returncode})" if r.returncode else "")
 
 
+def access_cmd(*args, timeout=60):
+    return run_cmd(Path(__file__).resolve().parent / "claude-access", *args, timeout=timeout)
+
+
 def sandbox_status():
     """State, input/output idle, memory and CPU of every ai-* sandbox."""
     return run_cmd(Path(__file__).resolve().parent / "claude-freeze", "report", timeout=10)
@@ -728,12 +757,13 @@ def kill_session():
 # Under the menu, side by side: title, function returning the text
 STATUS = [
     ("sandboxes", sandbox_status),
-]
+] + ([("dynamic access", lambda: access_cmd("status", timeout=20))] if dynamic_hosts() else [])
 
 # The Ctrl-E menu: key, label, action ("restart", or a function returning its output as text)
 MENU = [
     (b"r", "restart claude (with the last conversation)", "restart"),
-]
+] + ([(b"n", "network: refresh dynamic access (all sandboxes)", lambda: access_cmd("dynamic"))]
+     if dynamic_hosts() else [])
 
 
 # SIGWINCH and SIGCHLD wake the select loop through this pipe, and so does the menu's status
@@ -1265,6 +1295,7 @@ try:
     args = first_args
     while True:
         run = Run(build_cmd(args))
+        refresh_access()  # each start is a new sandbox
         action = run.loop()
         others = stop_others() if action == "quit" else []  # they stop while this one does
         run.stop()

@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Host-side helper for the Claude firejail. Run OUTSIDE the jail (needs sudo).
+
+  claude-access dynamic  resolve the hosts in HOSTS_FILE, rewrite DYNAMIC_ALLOW in every running
+                         `ai-*` sandbox (atomic, idempotent); with no hosts listed, empty it
+  claude-access status   show DYNAMIC_ALLOW in each running sandbox
+
+HOSTS_FILE (installed from dynamic-hosts): one host per line, then the TCP ports to allow
+(default 443); # starts a comment. For hosts on rotating addresses: the sandbox's firewall
+rules jump to the DYNAMIC_ALLOW chain before rejecting local addresses, so this opens them
+without a restart.
+
+Options: -n/--dry-run  print what would be applied, change nothing
+"""
+import argparse
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+HOSTS_FILE = Path.home() / ".config" / "claude-access" / "dynamic-hosts"
+DEFAULT_PORTS = [443]
+SANDBOX_PREFIX = "ai-"
+CHAIN = "DYNAMIC_ALLOW"
+
+
+def read_hosts(path=None):
+    """[(host, [port, ...]), ...] from the hosts file; a missing file lists none."""
+    path = path or HOSTS_FILE
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        return []
+    hosts = []
+    for n, line in enumerate(text.splitlines(), 1):
+        fields = line.split("#", 1)[0].split()
+        if not fields:
+            continue
+        try:
+            ports = [int(p) for p in fields[1:]] or DEFAULT_PORTS
+        except ValueError:
+            sys.exit(f"{path}:{n}: ports must be numbers")
+        hosts.append((fields[0], ports))
+    return hosts
+
+
+def sandboxes():
+    """Names of running firejail sandboxes whose name starts with SANDBOX_PREFIX."""
+    out = subprocess.run(["firejail", "--list"], capture_output=True, text=True, check=True).stdout
+    names = []
+    for line in out.splitlines():
+        parts = line.split(":", 3)  # pid:user:name:command
+        if len(parts) >= 3 and parts[2].startswith(SANDBOX_PREFIX):
+            names.append(parts[2])
+    return names
+
+
+def resolve(host):
+    return sorted({info[4][0] for info in
+                   socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)})
+
+
+def restore_payload(rules):
+    lines = ["*filter", f"-F {CHAIN}"]
+    lines += [f"-A {CHAIN} -p tcp -d {ip} --dport {port} -j ACCEPT" for ip, port in rules]
+    lines.append("COMMIT")
+    return "\n".join(lines) + "\n"
+
+
+def in_sandbox(name, cmd, stdin=None):
+    return subprocess.run(["sudo", "firejail", f"--join-network={name}", *cmd],
+                          input=stdin, text=True, capture_output=True)
+
+
+def cmd_dynamic(dry):
+    hosts = read_hosts()
+    rules, ips = [], []
+    for host, ports in hosts:
+        try:
+            found = resolve(host)
+        except OSError as e:
+            print(f"{host}: not resolved ({e})", file=sys.stderr)
+            continue
+        ips += found
+        rules += [(ip, port) for ip in found for port in ports]
+    if hosts and not rules:
+        sys.exit("no addresses resolved; refusing to flush the chain")
+    payload = restore_payload(rules)
+    summary = ", ".join(ips) or f"no hosts in {HOSTS_FILE}: empty"
+    names = sandboxes()
+    if not names:
+        print(f"no running '{SANDBOX_PREFIX}*' sandbox; {summary}")
+        return
+    for name in names:
+        if dry:
+            print(f"[dry-run] {name}:\n{payload}")
+            continue
+        # --noflush keeps the rest of the ruleset; -F on the one chain + COMMIT is one transaction.
+        r = in_sandbox(name, ["iptables-restore", "--noflush"], payload)
+        print(f"{name}: {'ok' if r.returncode == 0 else 'FAILED'} ({summary})")
+        if r.returncode:
+            print(r.stderr, file=sys.stderr)
+
+
+def cmd_status():
+    for name in sandboxes():
+        r = in_sandbox(name, ["iptables", "-S", CHAIN])
+        print(f"== {name}\n{r.stdout}{r.stderr}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("action", nargs="?", default="dynamic", choices=["dynamic", "status"])
+    ap.add_argument("-n", "--dry-run", action="store_true")
+    a = ap.parse_args()
+    if a.action == "dynamic":
+        cmd_dynamic(a.dry_run)
+    else:
+        cmd_status()
+
+
+if __name__ == "__main__":
+    main()

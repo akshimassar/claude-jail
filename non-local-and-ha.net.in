@@ -5,6 +5,7 @@
 :INPUT DROP [0:0]
 :FORWARD DROP [0:0]
 :OUTPUT ACCEPT [0:0]
+:DYNAMIC_ALLOW - [0:0]
 
 # Basic sanity
 -A INPUT  -i lo -j ACCEPT
@@ -30,6 +31,10 @@
 -A OUTPUT -p tcp -d {{ ip("x1c.local") }} --dport 990 -j ACCEPT
 -A OUTPUT -p tcp -d {{ ip("x2d.local") }} --dport 1024:65535 -j ACCEPT
 -A OUTPUT -p tcp -d {{ ip("x1c.local") }} --dport 1024:65535 -j ACCEPT
+
+# Hosts on changing addresses: claude-access dynamic (run on the host) fills this chain in the
+# running sandbox from dynamic-hosts. Must precede the rejects.
+-A OUTPUT -j DYNAMIC_ALLOW
 
 # Block local/reserved destinations outright
 -A OUTPUT -d 10.0.0.0/8      -j REJECT
