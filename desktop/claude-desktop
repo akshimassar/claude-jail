@@ -389,7 +389,8 @@ def awesome_no_focus():
 
 # Hover off: after this long without input to the app (and without clicks or keys on the control
 # window), an invisible window over the app takes the pointer, so moving the mouse over it no
-# longer makes the app redraw; a click or key there turns hover back on
+# longer makes the app redraw; a click, scroll or key there, or new input to the app (keys typed
+# into it), turns hover back on
 HOVER_OFF_AFTER = 60
 
 # Redraws that do not count as activity: a blinking text cursor, i.e. a rectangle at most this
@@ -771,6 +772,7 @@ class Controller:
         self.last_redraw = self.last_input = None
         self.last_control = time.time()  # last click or key on the control window (or start)
         self.catcher = None  # input-only window over the app while hover is off
+        self.catcher_since = None  # when hover went off
         self.redraw_watcher = None
         self.state, self.last_state, self.since = "starting", None, time.time()
         self.prev_cpu = self.prev_t = None
@@ -800,6 +802,8 @@ class Controller:
             self.area = tkinter.Frame(r, bg="black")
             self.area.pack(fill="both", expand=True)
             self.area.bind("<Configure>", lambda e: self.fit())
+            # Keys reach the control window, not the frozen app, while the cover is over it
+            r.bind("<Key>", self.wake)
 
         if tty_fd is not None:
             r.tk.createfilehandler(tty_fd, tkinter.READABLE, self.on_key)
@@ -899,6 +903,7 @@ class Controller:
             return
         self.catcher = self.hostx.create_catcher(self.area.winfo_id(), self.area.winfo_width(),
                                                  self.area.winfo_height())
+        self.catcher_since = time.time()
         self.root.tk.createfilehandler(self.hostx.fileno(), tkinter.READABLE, self.on_catcher)
         event("hover off (no input for a while); click the app to turn it back on")
 
@@ -920,8 +925,8 @@ class Controller:
 
     def show_cover(self):
         """Over the frozen app: a snapshot of it, so the area keeps showing the app (the frozen
-        app does not redraw). A click on it thaws; it also keeps clicks and keys from piling up
-        in the frozen app."""
+        app does not redraw). A click or scroll on it thaws, as does a key on the control window
+        (see wake); it also keeps clicks and keys from piling up in the frozen app."""
         if self.cover is not None or not self.embedded:
             return
         png = snapshot(self.embedded)
@@ -930,7 +935,8 @@ class Controller:
                                    borderwidth=0, highlightthickness=0)
         self.cover.image = image  # keep a reference: Tk drops images Python no longer holds
         self.cover.place(x=0, y=0, relwidth=1, relheight=1)
-        self.cover.bind("<Button-1>", lambda e: self.toggle())
+        for sequence in ("<Button>", "<MouseWheel>"):  # <Button>: any, scroll is 4 and 5
+            self.cover.bind(sequence, self.wake)
         self.root.update_idletasks()
         # Above the app's window, which is a sibling Tk does not know about
         self.cover.lift()
@@ -940,6 +946,11 @@ class Controller:
         if self.cover is not None:
             self.cover.destroy()
             self.cover = None
+
+    def wake(self, e=None):
+        """Thaw, if frozen; for clicks, scrolls and keys, which come in bursts: never freezes."""
+        if self.state == "frozen":
+            self.toggle()
 
     def toggle(self):
         self.last_control = time.time()
@@ -1027,6 +1038,10 @@ class Controller:
                 # Also here: other queries on the same X connection may have queued the click
                 # without the connection becoming readable for the file handler
                 self.on_catcher(None, None)
+            # Keys typed into the app go to it, not to the catcher (when the app has the focus)
+            if (self.catcher is not None and self.last_input
+                    and self.last_input > self.catcher_since + 1):
+                self.hover_on("hover on (input to the app)")
             if state == "running":
                 if now - max(self.last_input or 0, self.last_control) >= HOVER_OFF_AFTER:
                     self.hover_off()
