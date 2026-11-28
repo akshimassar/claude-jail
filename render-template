@@ -2,7 +2,7 @@
 """render-template <template> <output>
 Render a Jinja2 template for install-claude.sh. The template gets one function, ip("<host>"):
 the host's IPv4 address, looked up here (getaddrinfo, so mDNS for .local names), and the values
-of the [options] section in template-options.conf (next to this script, INI) as variables.
+of the [options] section in template-options.ini (next to this script) as variables.
 A host that does not resolve, or any undefined name, fails the render (exit 1) and writes no
 output.
 Sandboxed environment: the templates come from a repo the AI sandbox can write to."""
@@ -39,7 +39,7 @@ if len(sys.argv) != 3:
 template, output = sys.argv[1:]
 env = SandboxedEnvironment(undefined=StrictUndefined, keep_trailing_newline=True,
                            autoescape=False)
-env.globals.update(options(Path(__file__).resolve().parent / "template-options.conf"))
+env.globals.update(options(Path(__file__).resolve().parent / "template-options.ini"))
 env.globals["ip"] = ip
 with open(template) as f:
     text = env.from_string(f.read()).render()
