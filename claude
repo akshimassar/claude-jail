@@ -43,13 +43,14 @@ Outside tmux it only stops this claude and quits.
 Auto freeze: after QUIET without input or output, or after IDLE without input even with output
 (0 disables a rule). In the menu, a (autonomous agent) and then a digit 1-9: IDLE becomes that
 many hours and QUIET becomes AUTONOMOUS_QUIET, for this instance only, until its first freeze or
-claude restarts, or a in the menu again; meanwhile the session name in the terminal
-title and the status bar ends in "⏳". Claude starts with --continue (the last conversation in this
-directory) when there is one (a transcript in ~/.claude/projects/<dir>). When claude exits,
-nothing happens until a key: Enter restarts it with --continue, n starts a new conversation, q
-quits. If the command line already has -c/--continue or -r/--resume, it is used unchanged.
-Events and claude's screen mode switches are logged to TMPDIR/launcher.log; with CLAUDE_KEYLOG=1
-in the environment, every input chunk too (all that is typed, so off by default).
+claude restarts, or a in the menu again (the menu closes after the digit, and after a that turns
+it off); meanwhile the session name in the terminal title and the status bar ends in "⏳". Claude
+starts with --continue (the last conversation in this directory) when there is one (a transcript
+in ~/.claude/projects/<dir>). When claude exits, nothing happens until a key: Enter restarts it
+with --continue, n starts a new conversation, q quits. If the command line already has
+-c/--continue or -r/--resume, it is used unchanged. Events and claude's screen mode switches are
+logged to TMPDIR/launcher.log; with CLAUDE_KEYLOG=1 in the environment, every input chunk too
+(all that is typed, so off by default).
 """
 import fcntl
 import os
@@ -1050,7 +1051,8 @@ class Run:
                   ("", "  ^Q   quit: stop both instances, close this tmux session"),
                   ("", "  Esc  back to claude (or Enter)")]
         if self.menu["output"]:
-            lines += [("", "")] + [("", line) for line in self.menu["output"]]
+            style = "\x1b[1;7m" if self.menu.get("ask") else ""  # waiting for the hours
+            lines += [("", "")] + [(style, line) for line in self.menu["output"]]
         lines += [("", "")] + self.status_lines(cols)
         buf = "\x1b[0m\x1b[2J\x1b[?25l"
         for n, (style, text) in enumerate(lines[:rows]):
@@ -1115,8 +1117,7 @@ class Run:
         if not (len(data) == 1 and data in b"123456789"):
             return False
         self.set_rules(AUTONOMOUS_QUIET, int(data) * 3600)
-        self.menu["output"] = ["autonomous agent: on"]
-        self.draw_menu()
+        self.close_menu()
         return True
 
     def menu_key(self, data):
@@ -1141,14 +1142,13 @@ class Run:
                 return "restart"
             if action == "autonomous" and self.autonomous():
                 self.set_rules(QUIET, IDLE)
-                self.menu["output"] = ["autonomous agent: off"]
-                self.draw_menu()
+                self.close_menu()
                 return None
             if action == "autonomous":
                 self.menu["ask"] = True
                 self.menu["output"] = [
-                    "autonomous agent: hours without input before the freeze (1-9; "
-                    f"quiet becomes {fmt_secs(AUTONOMOUS_QUIET)})"]
+                    " autonomous agent: type the hours without input before the freeze, 1-9 ",
+                    f" (quiet becomes {fmt_secs(AUTONOMOUS_QUIET)}; Esc: back to claude) "]
                 self.draw_menu()
                 return None
             self.menu["output"] = [f"{label}: running..."]
