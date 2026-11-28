@@ -2,11 +2,11 @@
 """render-template <template> <output>
 Render a Jinja2 template for install-claude.sh. The template gets one function, ip("<host>"):
 the host's IPv4 address, looked up here (getaddrinfo, so mDNS for .local names), and the values
-in template-options.conf (next to this script) as variables: `key = value` lines, # comments.
+of the [options] section in template-options.conf (next to this script, INI) as variables.
 A host that does not resolve, or any undefined name, fails the render (exit 1) and writes no
 output.
 Sandboxed environment: the templates come from a repo the AI sandbox can write to."""
-import re
+import configparser
 import socket
 import sys
 from pathlib import Path
@@ -23,17 +23,14 @@ def ip(host):
 
 
 def options(path):
-    """The `key = value` lines of path; a key must be a name and not ip."""
-    found = {}
-    with open(path) as f:
-        for n, line in enumerate(f, 1):
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            key, sep, value = (part.strip() for part in line.partition("="))
-            if not sep or not re.fullmatch(r"[A-Za-z_]\w*", key) or key == "ip":
-                sys.exit(f"render-template: {path}:{n}: not a `key = value` line")
-            found[key] = value
+    """The [options] section of path (INI, configparser) as a dict; ip is taken."""
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.optionxform = str  # keep the case of keys
+    if not parser.read(path):
+        sys.exit(f"render-template: cannot read {path}")
+    found = dict(parser["options"]) if parser.has_section("options") else {}
+    if "ip" in found:
+        sys.exit(f"render-template: {path}: ip is the lookup function, not an option")
     return found
 
 
