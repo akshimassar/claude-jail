@@ -41,6 +41,9 @@ gnome-keyring-daemon --daemonize --components=secrets >/dev/null
 # the display is the X server's abstract socket, in the jail's network namespace.
 # - Xvfb, not xpra's default Xorg with the dummy driver: that goes through the setuid Xorg.wrap,
 #   which nonewprivs blocks. GLX off: without a GPU, Xvfb crashed in the NVIDIA EGL library.
+#   Screen size from the launcher (CLAUDE_DESKTOP_XPRA_SCREEN, the desktop monitor in use): Xvfb
+#   cannot grow past it (its default is 1280x1024), and the pointer cannot reach app windows
+#   beyond its edge. It holds the whole screen in memory (4 bytes per pixel).
 # - xpra drops the D-Bus session it inherits and starts its own (dbus-launch) for itself; the app
 #   keeps the one from dbus-run-session above.
 # - Server settings here, not in ~/.config/xpra/xpra.conf (the jail's HOME has none; that file
@@ -54,7 +57,7 @@ gnome-keyring-daemon --daemonize --components=secrets >/dev/null
 if [ -n "${CLAUDE_DESKTOP_XPRA:-}" ]; then
   n="$CLAUDE_DESKTOP_XPRA"
   xpra start ":$n" --daemon=no --bind="$TMPDIR/xpra.sock" \
-    --xvfb="Xvfb +extension Composite +extension RANDR +extension RENDER -extension GLX -nolisten tcp -noreset" \
+    --xvfb="Xvfb -screen 0 ${CLAUDE_DESKTOP_XPRA_SCREEN:-3840x2160}x24 +extension Composite +extension RANDR +extension RENDER -extension GLX -nolisten tcp -noreset" \
     --mdns=no --systemd-run=no --pulseaudio=no --html=off --input-method=none \
     --notifications=no --speaker=disabled --microphone=disabled --webcam=no --printing=no \
     --file-transfer=no --bell=no --clipboard-direction=to-client &

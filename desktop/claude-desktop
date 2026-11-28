@@ -79,6 +79,8 @@ X_SERVER_PREFIXES = ("Xephyr",)
 # desktop's displays), the xpra server's socket for the client, and the session script's relay
 # to its X display (an X socket path, used as DISPLAY)
 XPRA_DISPLAY = 10
+# xpra: size of the app's X server when the desktop monitor's size cannot be read
+XPRA_SCREEN = "3840x2160"
 xpra_socket = jail_tmp / "xpra.sock"
 xpra_x_relay = jail_tmp / f"X{XPRA_DISPLAY}"
 
@@ -189,6 +191,32 @@ def host_xdotool(*args):
     except (OSError, subprocess.TimeoutExpired):
         return ""
     return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def current_monitor_size():
+    """Size ("WxH") of the desktop monitor under the pointer (xrandr monitors), else of the
+    primary one, else of the whole desktop; None if none can be read."""
+    try:
+        out = subprocess.run(["xrandr", "--listactivemonitors"], capture_output=True, text=True,
+                             timeout=3).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        out = ""
+    # " 0: +*DP-0 2560/597x1440/336+0+0  DP-0": width/mm x height/mm + x + y; * = primary
+    monitors = [(int(w), int(h), int(x), int(y), "*" in flags)
+                for flags, w, h, x, y in re.findall(
+                    r"^\s*\d+:\s+(\S+)\s+(\d+)/\d+x(\d+)/\d+\+(\d+)\+(\d+)", out, re.M)]
+    pointer = dict(line.partition("=")[::2]
+                   for line in host_xdotool("getmouselocation", "--shell").splitlines())
+    if pointer.get("X", "").isdigit() and pointer.get("Y", "").isdigit():
+        px, py = int(pointer["X"]), int(pointer["Y"])
+        for w, h, x, y, _ in monitors:
+            if x <= px < x + w and y <= py < y + h:
+                return f"{w}x{h}"
+    for w, h, _, _, primary in monitors:
+        if primary:
+            return f"{w}x{h}"
+    size = host_xdotool("getdisplaygeometry").split()
+    return "x".join(size) if len(size) == 2 else None
 
 
 def host_xprop(wid, *props):
@@ -684,7 +712,10 @@ def build_cmd(args, dirs):
         # The session script starts the xpra server inside the jail; run_in_scope attaches the
         # client. --x11=none: the jail must not get the desktop's DISPLAY, whose socket firejail
         # would otherwise make visible in it.
-        x11 = ["--x11=none", f"--env=CLAUDE_DESKTOP_XPRA={XPRA_DISPLAY}"]
+        # The app's X server (Xvfb) cannot grow past the size it starts with, and pointer input
+        # past its edge never reaches the app: start it at the size of the monitor in use.
+        x11 = ["--x11=none", f"--env=CLAUDE_DESKTOP_XPRA={XPRA_DISPLAY}",
+               f"--env=CLAUDE_DESKTOP_XPRA_SCREEN={current_monitor_size() or XPRA_SCREEN}"]
         wrapper = [sys.executable, "-I", os.path.abspath(__file__), "--in-scope"]
     # Own systemd user scope, as for the CLI sandboxes (see the claude launcher). firejail starts
     # Xephyr itself, so it is in the scope too.
