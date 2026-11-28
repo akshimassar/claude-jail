@@ -34,9 +34,11 @@
   the jail (8)"), never by number alone.
 - An answer longer than about 1000 characters ends with a short **Summary**: the underlying
   fact the rest follows from (the mechanism, cause or principle, in the domain's own terms), not
-  a shortened list of the details. Test: knowing it, the reader could work out the details. If
-  there are several independent causes, name each. A few plain sentences, so the user can read
-  just that and ask about anything that stands out.
+  a shortened list of the details. Test: knowing it, the reader could work out the details. It
+  must make sense read without the answer above it: if the answer covers several things
+  (alternatives, independent causes, findings), say so first ("two approaches: ...") and name
+  each the way the answer did, so every sentence is clearly about one of them. A few plain
+  sentences, so the user can read just that and ask about anything that stands out.
 - Name things by what they are or do, with the code in parentheses: "set hotend temperature
   (M104)", not "M104"; "the retry loop (`sync.py:42`)", not "line 42"; "the login timeout
   bug (PROJ-1234)", not "PROJ-1234". This covers every identifier, however short or common
