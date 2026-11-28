@@ -41,12 +41,15 @@ QUIT_WAIT for the others to end, then kills the tmux session (all its windows, t
 Outside tmux it only stops this claude and quits.
 
 Auto freeze: after QUIET without input or output, or after IDLE without input even with output
-(0 disables a rule). Claude starts with --continue (the last conversation in this directory) when
-there is one (a transcript in ~/.claude/projects/<dir>). When claude exits, nothing happens until
-a key: Enter restarts it with --continue, n starts a new conversation, q quits. If the command
-line already has -c/--continue or -r/--resume, it is used unchanged. Events and claude's screen
-mode switches are logged to TMPDIR/launcher.log; with CLAUDE_KEYLOG=1 in the environment, every
-input chunk too (all that is typed, so off by default).
+(0 disables a rule). In the menu, a (autonomous agent) and then a digit 1-9: IDLE becomes that
+many hours and QUIET becomes AUTONOMOUS_QUIET, for this instance only, until its first freeze or
+claude restarts, or a in the menu again; meanwhile the session name in the terminal
+title and the status bar ends in "@". Claude starts with --continue (the last conversation in this
+directory) when there is one (a transcript in ~/.claude/projects/<dir>). When claude exits,
+nothing happens until a key: Enter restarts it with --continue, n starts a new conversation, q
+quits. If the command line already has -c/--continue or -r/--resume, it is used unchanged.
+Events and claude's screen mode switches are logged to TMPDIR/launcher.log; with CLAUDE_KEYLOG=1
+in the environment, every input chunk too (all that is typed, so off by default).
 """
 import fcntl
 import os
@@ -76,6 +79,8 @@ QUIT_KEYS = (b"\x11", b"\x1b[27;5;113~", b"\x1b[113;5u")
 MENU_WAIT = 0.4
 QUIET = 60
 IDLE = 15 * 60
+# Autonomous agent (menu: a): QUIET instead; IDLE becomes the hours chosen
+AUTONOMOUS_QUIET = 15 * 60
 # While frozen, how often to check for an external thaw (claude-freeze thaw)
 FROZEN_RECHECK = 5
 # After a thaw with a resize while frozen: how long claude sees one column less, so it redraws
@@ -640,6 +645,10 @@ PANE_PID = "@claude-launcher-pid"
 # "+" while two panes in the session have the mark (both instances run), for the session name in
 # the terminal title and the status bar
 TWO_FLAG = "#{?#{m:*x*x*,#{W:#{P:#{?#{" + PANE_MARK + "},x,}}}},+,}"
+# Marks a pane whose instance runs as autonomous agent (menu: a)
+PANE_AUTONOMOUS = "@claude-autonomous"
+# "@" after that while one does
+AUTONOMOUS_FLAG = "#{?#{W:#{P:#{?#{" + PANE_AUTONOMOUS + "},x,}}},@,}"
 
 
 def mark_pane(on):
@@ -649,11 +658,28 @@ def mark_pane(on):
         subprocess.run(["tmux", "set-option", "-p", *([] if on else ["-u"]), "-t", tmux_pane,
                         option, *([value] if on else [])], capture_output=True)
     if on:
-        for option, value in (("set-titles-string", f"#S{TWO_FLAG}"),
-                              ("status-left", f"[#S{TWO_FLAG}] ")):
+        flags = TWO_FLAG + AUTONOMOUS_FLAG
+        for option, value in (("set-titles-string", f"#S{flags}"),
+                              ("status-left", f"[#S{flags}] ")):
             subprocess.run(["tmux", "set-option", "-t", tmux_pane, option, value],
                            capture_output=True)
-    # Redraw now, not at the next status-interval
+    else:
+        subprocess.run(["tmux", "set-option", "-p", "-u", "-t", tmux_pane, PANE_AUTONOMOUS],
+                       capture_output=True)
+    refresh_clients()
+
+
+def mark_autonomous(on):
+    """The autonomous agent's "@" after the session name."""
+    if not tmux_pane:
+        return
+    subprocess.run(["tmux", "set-option", "-p", *([] if on else ["-u"]), "-t", tmux_pane,
+                    PANE_AUTONOMOUS, *(["1"] if on else [])], capture_output=True)
+    refresh_clients()
+
+
+def refresh_clients():
+    """Redraw the status bar and title now, not at the next status-interval."""
     clients = subprocess.run(["tmux", "list-clients", "-t", tmux_pane, "-F", "#{client_name}"],
                              capture_output=True, text=True).stdout.split()
     for client in clients:
@@ -762,6 +788,7 @@ STATUS = [
 # The Ctrl-E menu: key, label, action ("restart", or a function returning its output as text)
 MENU = [
     (b"r", "restart claude (with the last conversation)", "restart"),
+    (b"a", "autonomous agent: freeze after N hours without input", "autonomous"),
 ] + ([(b"n", "network: refresh dynamic access (all sandboxes)", lambda: access_cmd("dynamic"))]
      if dynamic_hosts() else [])
 
@@ -816,6 +843,7 @@ class Run:
         self.hidden = False         # the pane is hidden behind the other instance's zoomed one
         self.resize_due = None      # after such a thaw: when claude gets the real size back
         self.next_check = 0
+        self.set_rules(QUIET, IDLE)  # the auto freeze rules (autonomous agent: menu a)
         log(f"started pid {self.proc.pid}")
 
     # --- output ---------------------------------------------------------------
@@ -941,6 +969,8 @@ class Run:
             self.last_in = time.monotonic()  # try again after the next interval
             return
         self.frozen = (rule, time.time())
+        if self.autonomous():
+            self.set_rules(QUIET, IDLE)  # the autonomous agent ends with its first freeze
         self.next_check = time.monotonic() + FROZEN_RECHECK
         # Output written just before the freeze goes out first, so the copy of the line has it
         self.read_output()
@@ -1013,7 +1043,9 @@ class Run:
         rows, cols = (int.from_bytes(winsize()[i:i + 2], "little") for i in (0, 2))
         rows, cols = rows or 24, cols or 80
         lines = [("\x1b[1;7m", " claude launcher "), ("", "")]
-        lines += [("", f"  {key.decode()}    {label}") for key, label, _ in MENU]
+        lines += [("", f"  {key.decode()}    {label}"
+                       + (self.autonomous_note() if action == "autonomous" else ""))
+                  for key, label, action in MENU]
         lines += [("", "  ^E   the other instance (a new one beside this when none)"),
                   ("", "  ^Q   quit: stop both instances, close this tmux session"),
                   ("", "  Esc  back to claude (or Enter)")]
@@ -1062,8 +1094,35 @@ class Run:
         else:
             self.uncover()  # thawed from outside while the menu was up
 
+    def set_rules(self, quiet, idle):
+        """The auto freeze rules; other than QUIET and IDLE: autonomous agent, "@" in the name."""
+        self.quiet, self.idle = quiet, idle
+        mark_autonomous(self.autonomous())
+        log(f"auto freeze: quiet {quiet}s, idle {idle}s")
+
+    def autonomous(self):
+        return (self.quiet, self.idle) != (QUIET, IDLE)
+
+    def autonomous_note(self):
+        if not self.autonomous():
+            return ""
+        return (f" (on: {fmt_secs(self.idle)} without input, {fmt_secs(self.quiet)} quiet;"
+                " a turns it off)")
+
+    def autonomous_key(self, data):
+        """After a in the menu: the hours (1-9). False for another key (it is then handled as
+        usual)."""
+        if not (len(data) == 1 and data in b"123456789"):
+            return False
+        self.set_rules(AUTONOMOUS_QUIET, int(data) * 3600)
+        self.menu["output"] = ["autonomous agent: on"]
+        self.draw_menu()
+        return True
+
     def menu_key(self, data):
         """A key in the menu. Returns "restart", "quit" or None."""
+        if self.menu.pop("ask", False) and self.autonomous_key(data):
+            return None
         if data in QUIT_KEYS:
             self.close_menu()
             return "quit"
@@ -1080,6 +1139,18 @@ class Run:
             if action == "restart":
                 self.close_menu()
                 return "restart"
+            if action == "autonomous" and self.autonomous():
+                self.set_rules(QUIET, IDLE)
+                self.menu["output"] = ["autonomous agent: off"]
+                self.draw_menu()
+                return None
+            if action == "autonomous":
+                self.menu["ask"] = True
+                self.menu["output"] = [
+                    "autonomous agent: hours without input before the freeze (1-9; "
+                    f"quiet becomes {fmt_secs(AUTONOMOUS_QUIET)})"]
+                self.draw_menu()
+                return None
             self.menu["output"] = [f"{label}: running..."]
             self.draw_menu()
             out = action()
@@ -1167,10 +1238,10 @@ class Run:
     def deadline(self):
         """(time, rule) of the next auto freeze, or None."""
         rules = []
-        if QUIET:
-            rules.append((max(self.last_in, self.last_out) + QUIET, "quiet"))
-        if IDLE:
-            rules.append((self.last_in + IDLE, "idle"))
+        if self.quiet:
+            rules.append((max(self.last_in, self.last_out) + self.quiet, "quiet"))
+        if self.idle:
+            rules.append((self.last_in + self.idle, "idle"))
         return min(rules) if rules else None
 
     # --- loop -----------------------------------------------------------------
