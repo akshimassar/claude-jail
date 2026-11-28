@@ -48,6 +48,20 @@ skills/be-precise/SKILL.md      $HOME/.claude/skills/be-precise     644 SKILL.md
 skills/human-readable/SKILL.md  $HOME/.claude/skills/human-readable 644 SKILL.md
 "
 
+# show_diff OLD-LABEL NEW-LABEL OLD NEW: delta side by side, only the changed
+# words coloured, when delta is installed; a coloured diff -u otherwise.
+show_diff() {
+  if command -v delta >/dev/null; then
+    diff -u --label "$1" --label "$2" "$3" "$4" |
+      delta --paging=never --side-by-side --syntax-theme=none \
+        --minus-style=normal --plus-style=normal \
+        --minus-non-emph-style=normal --plus-non-emph-style=normal \
+        --minus-emph-style='bold red' --plus-emph-style='bold green' || true
+  else
+    diff -u --color=always --label "$1" --label "$2" "$3" "$4" || true
+  fi
+}
+
 install_one() {
   name="$1"; dir="$2"; mode="$3"; dest="${4:-$1}"
   src="$SRC/$name"; dst="$dir/$dest"
@@ -69,7 +83,7 @@ install_one() {
   if ! cmp -s "$src" "$old"; then
     echo
     echo "=== $dst"
-    diff -u --color=always --label "$dst" --label "$REPO/$name" "$old" "$src" || true
+    show_diff "$dst" "$REPO/$name" "$old" "$src"
     echo
     printf 'Replace %s? [y/N] ' "$dst"
     read -r answer || answer=n

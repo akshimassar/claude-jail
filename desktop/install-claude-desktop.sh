@@ -45,6 +45,20 @@ echo "using      $(git -C "$TMP/src" log --oneline -1)"
 
 die() { echo "Error: $*" >&2; exit 1; }
 
+# show_diff OLD-LABEL NEW-LABEL OLD NEW: delta side by side, only the changed
+# words coloured, when delta is installed; a coloured diff -u otherwise.
+show_diff() {
+  if command -v delta >/dev/null; then
+    diff -u --label "$1" --label "$2" "$3" "$4" |
+      delta --paging=never --side-by-side --syntax-theme=none \
+        --minus-style=normal --plus-style=normal \
+        --minus-non-emph-style=normal --plus-non-emph-style=normal \
+        --minus-emph-style='bold red' --plus-emph-style='bold green' || true
+  else
+    diff -u --color=always --label "$1" --label "$2" "$3" "$4" || true
+  fi
+}
+
 ask() {
   printf '%s [y/N] ' "$1"
   read -r answer || answer=n
@@ -157,7 +171,7 @@ install_file() {
   if ! cmp -s "$src" "$old"; then
     echo
     echo "=== $dst"
-    diff -u --color=always --label "$dst" --label "desktop/$name" "$old" "$src" || true
+    show_diff "$dst" "desktop/$name" "$old" "$src"
     echo
     ask "Replace $dst?" || { echo "skipped    $dst"; return 0; }
     if [ -e "$dst" ]; then
