@@ -98,10 +98,10 @@ noblacklist /usr/bin/hostname
 noblacklist /etc/hostname
 noblacklist /etc/hosts
 #noblacklist /etc/resolv.conf
-# The home router; it also answers for hass.local and the printers. With private-etc,
-# /etc/resolv.conf is a real file in the jail, so this mount is not lost when resolved
-# rewrites its stub file on the host.
-dns LAN_IP
+# The home router (template-options.conf); it also answers for hass.local and the printers.
+# With private-etc, /etc/resolv.conf is a real file in the jail, so this mount is not lost
+# when resolved rewrites its stub file on the host.
+dns {{ dns }}
 
 # ---------- /etc ----------
 # Own /etc, copied at start (symlinks followed). firejail adds its base list (passwd, group,

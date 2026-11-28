@@ -4,7 +4,8 @@
 # For each file: show a colored diff against the installed copy (a missing file counts
 # as empty), ask before replacing, and back up the existing file when it differs.
 # A name ending in .in is a Jinja2 template, rendered first (render-template: ip("<host>") is
-# the host's address); if it fails (a host does not resolve), that file is skipped.
+# the host's address, template-options.conf gives the variables); if it fails (a host does not
+# resolve, a variable is missing), that file is skipped.
 # Files no longer installed (OBSOLETE) are removed after asking, kept as a backup.
 # Then install automode.json, permissions.json and settings.json (those that exist) into
 # ~/.claude/settings.json (install-settings: diff, ask, backup; asks before deleting permission
@@ -35,7 +36,7 @@ hass-sync             $BIN_DIR 755
 curl-bambulab         $BIN_DIR 755
 claude-share          $BIN_DIR 755
 claude-access         $BIN_DIR 755
-claude.profile        $FJ_DIR  644
+claude.profile.in     $FJ_DIR  644 claude.profile
 non-local.net         $FJ_DIR  644
 non-local-and-ha.net.in $FJ_DIR 644 non-local-and-ha.net
 non-local6.net        $FJ_DIR  644
