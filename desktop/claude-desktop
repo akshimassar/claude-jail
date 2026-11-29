@@ -66,6 +66,9 @@ log_path = jail_tmp / "app.log"
 STOP_TIMEOUT = 15
 
 KEYS_HELP = "f freeze  t thaw  space toggle  p paste in  l log  q quit  h help"
+# Keys that alone do not thaw (Tk keysyms; Win is Super, on some layouts Meta or Hyper)
+MODIFIER_KEYS = {f"{k}_{side}" for k in ("Shift", "Control", "Alt", "Meta", "Super", "Hyper")
+                 for side in "LR"} | {"ISO_Level3_Shift", "Caps_Lock", "Num_Lock"}
 # Initial size of the control window when the app is shown inside it (xpra)
 EMBED_SIZE = "1400x900"
 # Quit when the app has had no visible window for this long (seconds), once one has been seen
@@ -925,8 +928,9 @@ class Controller:
 
     def show_cover(self):
         """Over the frozen app: a snapshot of it, so the area keeps showing the app (the frozen
-        app does not redraw). A click or scroll on it thaws, as does a key on the control window
-        (see wake); it also keeps clicks and keys from piling up in the frozen app."""
+        app does not redraw). A click or scroll on it thaws, as does a key on the control window,
+        not a modifier alone (see wake); it also keeps clicks and keys from piling up in the
+        frozen app."""
         if self.cover is not None or not self.embedded:
             return
         png = snapshot(self.embedded)
@@ -948,7 +952,10 @@ class Controller:
             self.cover = None
 
     def wake(self, e=None):
-        """Thaw, if frozen; for clicks, scrolls and keys, which come in bursts: never freezes."""
+        """Thaw, if frozen; for clicks, scrolls and keys, which come in bursts: never freezes.
+        Modifier keys alone do not thaw (Alt-Tab, Win for the window manager)."""
+        if getattr(e, "keysym", None) in MODIFIER_KEYS:
+            return
         if self.state == "frozen":
             self.toggle()
 
