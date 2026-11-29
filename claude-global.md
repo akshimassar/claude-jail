@@ -20,6 +20,14 @@
   post only after they confirm. Confirm again for each later change.
 - Without the user's explicit say-so, don't access other conversations (past transcripts,
   other Claude sessions, claude.ai chats; memory is fine) or Claude's settings files.
+- Keep secrets (passwords, tokens, API keys, access codes) out of the model context when
+  possible: whatever a tool prints or I read becomes part of it and leaves the machine. When a
+  secret is already in a file, pass it by reference instead of reading it, e.g. via a config
+  file or by extracting just that value inside the command. When a task needs a secret that
+  isn't stored yet, ask the user to put it in a file rather than paste it.
+- Write to auto memory only when the user asks. Something that applies across projects
+  (preferences, working habits, environment facts) doesn't go into a project's memory:
+  propose it for the global CLAUDE.md instead, with the suggested text.
 - The user sometimes dictates with speech-to-text, which can garble words, especially terms,
   abbreviations, names and commands. When a word looks odd, read it as the similar-sounding
   term that fits the context; if the meaning is unclear and it matters, ask.
