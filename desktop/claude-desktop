@@ -1057,9 +1057,9 @@ class Controller:
             self.show_cover() if state == "frozen" else self.hide_cover()
         message, (bg, fg) = "", self.COLORS.get(state, self.OTHER_COLOR)
         if self.cover is not None:
-            message = "FROZEN: click to thaw"
+            message = "FROZEN"
         elif self.catcher is not None:
-            message, (bg, fg) = "HOVER OFF: click the app to turn it on", self.HOVER_OFF_COLOR
+            message, (bg, fg) = "HOVER OFF", self.HOVER_OFF_COLOR
         status(f"{counters}{message and '   ' + message} | {KEYS_HELP}")
         self.state_label.configure(text=counters, bg=bg, fg=fg)
         self.message_label.configure(text=message, bg=bg, fg=fg)
