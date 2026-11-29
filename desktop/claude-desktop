@@ -73,6 +73,11 @@ MODIFIER_KEYS = {f"{k}_{side}" for k in ("Shift", "Control", "Alt", "Meta", "Sup
 EMBED_SIZE = "1400x900"
 # Quit when the app has had no visible window for this long (seconds), once one has been seen
 CLOSED_GRACE = 3
+# Freeze cover taken while the app was hidden or covered: once the app is in full view again, it
+# is thawed until its window has repainted (no drawing on it for REFRESH_SETTLE seconds after
+# the first), at most REFRESH_MAX seconds, then snapshotted and frozen again
+REFRESH_SETTLE = 0.05
+REFRESH_MAX = 1.0
 # App windows on its X display: WM_CLASS matching this (case-insensitive); xdotool regex
 APP_WINDOW_CLASS = "claude"
 # X server that firejail starts for the jail (outside it): Xephyr. xpra's X server runs inside
@@ -247,7 +252,8 @@ def is_main_window(wid):
 class HostX:
     """Parent and map state of host windows (XQueryTree, XGetWindowAttributes via libX11): what
     xdotool cannot tell, needed to see whether the window manager still holds a window. Also an
-    input-only window (invisible, takes the pointer and keys) to keep hover from the app."""
+    input-only window (invisible, takes the pointer and keys) to keep hover from the app, and
+    the time a window was last drawn to (DAMAGE extension)."""
 
     class SetAttributes(ctypes.Structure):  # XSetWindowAttributes
         _fields_ = [(n, t) for n, t in (
@@ -292,6 +298,9 @@ class HostX:
         self.x.XCreateWindow.restype = ctypes.c_ulong
         self.x.XCreateFontCursor.restype = ctypes.c_ulong
         self.event = ctypes.create_string_buffer(192)
+        self.presses = []  # windows clicked or typed into, not yet taken by pending_presses
+        self.xd = self.damage_event = None  # libXdamage, DamageNotify event type (loaded on use)
+        self.damages, self.damaged = [], None  # watched damages, time of the last drawing
 
     def fileno(self):
         return self.x.XConnectionNumber(self.d)
@@ -318,25 +327,66 @@ class HostX:
         self.x.XDestroyWindow(self.d, ctypes.c_ulong(int(wid)))
         self.x.XFlush(self.d)
 
-    def pending_presses(self):
-        """Windows that got a click or key press since the last call."""
-        found = []
+    def read_events(self):
         while self.x.XPending(self.d):
             self.x.XNextEvent(self.d, self.event)
             etype = ctypes.c_int.from_buffer(self.event).value
             if etype in (self.KEY_PRESS, self.BUTTON_PRESS):
-                found.append(ctypes.c_ulong.from_buffer(self.event, 32).value)  # .window
+                self.presses.append(ctypes.c_ulong.from_buffer(self.event, 32).value)  # .window
+            elif etype == self.damage_event:
+                self.damaged = time.time()
+
+    def pending_presses(self):
+        """Windows that got a click or key press since the last call."""
+        self.read_events()
+        found, self.presses = self.presses, []
         return found
 
-    def parent(self, wid):
+    def watch_damage(self, wid):
+        """Record drawing on `wid` and its subwindows from now on (last_damage); drawing already
+        reported, such as the background painted when the window was mapped, does not count."""
+        if self.xd is None:
+            self.xd = ctypes.cdll.LoadLibrary("libXdamage.so.1")
+            self.xd.XDamageCreate.restype = ctypes.c_ulong
+            base, error_base = ctypes.c_int(), ctypes.c_int()
+            if self.xd.XDamageQueryExtension(self.d, ctypes.byref(base), ctypes.byref(error_base)):
+                self.damage_event = base.value  # XDamageNotify
+        if self.damage_event is not None:
+            todo = [int(wid)]
+            while todo:
+                w = todo.pop()
+                # ReportRawRectangles: an event for every drawing, none to acknowledge
+                self.damages.append(self.xd.XDamageCreate(self.d, ctypes.c_ulong(w), 0))
+                todo += self.tree(w)[2]
+        self.x.XSync(self.d, 0)
+        self.read_events()
+        self.damaged = None
+
+    def unwatch_damage(self):
+        for damage in self.damages:
+            self.xd.XDamageDestroy(self.d, ctypes.c_ulong(damage))
+        self.damages = []
+        self.x.XFlush(self.d)
+
+    def last_damage(self):
+        """Time of the last drawing seen since watch_damage, or None."""
+        self.read_events()
+        return self.damaged
+
+    def tree(self, wid):
+        """Parent, root and children of a window; (None, None, []) if it is gone."""
         root, parent = ctypes.c_ulong(), ctypes.c_ulong()
         children, n = ctypes.POINTER(ctypes.c_ulong)(), ctypes.c_uint()
         if not self.x.XQueryTree(self.d, ctypes.c_ulong(int(wid)), ctypes.byref(root),
                                  ctypes.byref(parent), ctypes.byref(children), ctypes.byref(n)):
-            return None, None
+            return None, None, []
+        found = [children[i] for i in range(n.value)]
         if children:
             self.x.XFree(children)
-        return parent.value, root.value
+        return parent.value, root.value, found
+
+    def parent(self, wid):
+        return self.tree(wid)[:2]
 
     def viewable(self, wid):
         a = self.Attributes()
@@ -771,6 +821,11 @@ class Controller:
         self.embedded = None  # host window id of the app's main window in the area
         self.hostx = HostX() if embed else None
         self.cover = None  # snapshot over the app while frozen (embed only)
+        self.cover_ok = False  # the cover shows the app as it is (taken in full view)
+        self.refreshing = False  # thawed to repaint the app for a new cover (refresh_cover)
+        # The area's visibility (Tk <Visibility> state), ignoring windows inside it (the app's
+        # window, the cover); not updated when it stops being viewable (see viewable)
+        self.visibility = None
         # Activity timers: last redraw on the app's display, last input to it
         self.last_redraw = self.last_input = None
         self.last_control = time.time()  # last click or key on the control window (or start)
@@ -807,6 +862,7 @@ class Controller:
             self.area.bind("<Configure>", lambda e: self.fit())
             # Keys reach the control window, not the frozen app, while the cover is over it
             r.bind("<Key>", self.wake)
+            self.area.bind("<Visibility>", self.on_visibility)
 
         if tty_fd is not None:
             r.tk.createfilehandler(tty_fd, tkinter.READABLE, self.on_key)
@@ -930,12 +986,20 @@ class Controller:
         """Over the frozen app: a snapshot of it, so the area keeps showing the app (the frozen
         app does not redraw). A click or scroll on it thaws, as does a key on the control window,
         not a modifier alone (see wake); it also keeps clicks and keys from piling up in the
-        frozen app."""
+        frozen app. The snapshot is read from the screen: on a hidden tag (the window manager
+        unmaps it) there is none, only a text, and where other windows cover the area it shows
+        them; such a cover is replaced once the area is in full view again (on_visibility)."""
         if self.cover is not None or not self.embedded:
             return
-        png = snapshot(self.embedded)
+        viewable = self.hostx.viewable(self.area.winfo_id())
+        png = None
+        if viewable and self.visibility != "VisibilityFullyObscured":
+            png = snapshot(self.embedded)
+        self.cover_ok = bool(png) and viewable and self.visibility == "VisibilityUnobscured"
         image = tkinter.PhotoImage(data=base64.b64encode(png).decode()) if png else None
         self.cover = tkinter.Label(self.area, image=image, bg="black", cursor="hand2",
+                                   text="" if image else "Frozen: click to thaw",
+                                   fg="#9e9e9e", font=("Sans", 14),
                                    borderwidth=0, highlightthickness=0)
         self.cover.image = image  # keep a reference: Tk drops images Python no longer holds
         self.cover.place(x=0, y=0, relwidth=1, relheight=1)
@@ -950,6 +1014,39 @@ class Controller:
         if self.cover is not None:
             self.cover.destroy()
             self.cover = None
+
+    def on_visibility(self, e):
+        self.visibility = e.state
+        if (e.state == "VisibilityUnobscured" and self.cover is not None and not self.cover_ok
+                and not self.refreshing and not self.finished):
+            self.refresh_cover()
+
+    def refresh_cover(self):
+        """Replace a cover that does not show the app as it is: thaw the app with the cover
+        removed, so its window repaints, and freeze it again once that is done (refresh_wait).
+        The area shows the live app meanwhile, the same picture as the new cover."""
+        self.refreshing = True
+        self.hide_cover()
+        self.hostx.watch_damage(self.embedded)
+        start = time.time()
+        thaw()
+        self.root.after(1, self.refresh_wait, start)
+
+    def refresh_wait(self, start):
+        if self.finished:
+            return
+        now, drawn = time.time(), self.hostx.last_damage()
+        if (drawn is None or now - drawn < REFRESH_SETTLE) and now - start < REFRESH_MAX:
+            self.root.after(1, self.refresh_wait, start)
+            return
+        self.hostx.unwatch_damage()
+        self.refreshing = False
+        if self.last_control > start:
+            return  # thawed or frozen from the control window meanwhile: that stands
+        freeze()
+        event(f"freeze cover renewed; app thawed {(now - start) * 1000:.0f} ms"
+              + ("" if drawn else ", no repaint seen"))
+        self.tick(reschedule=False)  # frozen: shows the new cover
 
     def wake(self, e=None):
         """Thaw, if frozen; for clicks, scrolls and keys, which come in bursts: never freezes.
@@ -1049,7 +1146,7 @@ class Controller:
             if (self.catcher is not None and self.last_input
                     and self.last_input > self.catcher_since + 1):
                 self.hover_on("hover on (input to the app)")
-            if state == "running":
+            if state == "running" and not self.refreshing:
                 if now - max(self.last_input or 0, self.last_control) >= HOVER_OFF_AFTER:
                     self.hover_off()
             else:
