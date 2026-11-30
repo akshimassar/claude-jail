@@ -7,7 +7,7 @@ working here is the separate agent that maintains it, so it edits these sources 
 instead of proposing changes.
 - Setup in `./`: claude (launcher), claude-bin, claude-freeze, hass-curl, hass-sync, curl-bambulab, render-template (fills in the .in templates at install, variables from template-options.ini), claude-access
   (dynamic access: fills the DYNAMIC_ALLOW chain from dynamic-hosts), claude-share,
-  claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), claude-global.md, statusline-command.sh, install-settings (+ automode.json: auto mode
+  claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), claude-global.md, statusline-command.sh, grafana-dashboard-rules.md (installed to ~/.claude), install-settings (+ automode.json: auto mode
   classifier sections, permissions.json: permission rules, settings.json: other settings, all
   installed into ~/.claude/settings.json).
 - Claude desktop app in `desktop/`: install-claude-desktop.sh (separate from install-claude.sh)

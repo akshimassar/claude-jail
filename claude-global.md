@@ -128,7 +128,8 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   `hass-grafana-curl /api/datasources/proxy/uid/<uid>/api/v1/query -G --data-urlencode query=up`
   (uid from `/api/datasources`). Dashboards: `/api/search`, `/api/dashboards/uid/<uid>`, save with
   POST `/api/dashboards/db`. Changing or deleting dashboards, alerts or datasources needs a direct
-  request. Network: hass.local port 3000/tcp in `non-local-and-ha.net`.
+  request. Before designing or changing a dashboard, read `~/.claude/grafana-dashboard-rules.md`.
+  Network: hass.local port 3000/tcp in `non-local-and-ha.net`.
 - Config changes go through git, deployed by the user with `hass-sync` (host-only, not
   runnable here). `~/.hass-config-git`: bare repo, `main` = what is deployed on HA /config
   (read-only here). `~/.hass-config-git-for-ai`: my clone (origin = the bare repo); commit on
