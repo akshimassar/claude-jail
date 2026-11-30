@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install the Claude firejail launcher, profile, netfilter, global CLAUDE.md and skills from the committed
+# Install the Claude firejail launcher, profile, netfilter, global CLAUDE.md, skills and agents from the committed
 # state of this directory (its current branch); uncommitted changes are not installed.
 # For each file: show a colored diff against the installed copy (a missing file counts
 # as empty), ask before replacing, and back up the existing file when it differs.
@@ -46,6 +46,7 @@ statusline-command.sh $HOME/.claude 644
 skills/debug-in-steps/SKILL.md  $HOME/.claude/skills/debug-in-steps 644 SKILL.md
 skills/be-precise/SKILL.md      $HOME/.claude/skills/be-precise     644 SKILL.md
 skills/human-readable/SKILL.md  $HOME/.claude/skills/human-readable 644 SKILL.md
+agents/hass-reviewer.md         $HOME/.claude/agents                644 hass-reviewer.md
 "
 
 # show_diff OLD-LABEL NEW-LABEL OLD NEW: delta side by side, only the changed

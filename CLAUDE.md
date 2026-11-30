@@ -20,6 +20,8 @@ instead of proposing changes.
   gets its own HOME, ~/.claude-desktop/home.
 - Skills in `skills/<name>/SKILL.md`.
   Each skill is listed by hand in the FILES table of install-claude.sh.
+- Agents in `agents/<name>.md`, installed to ~/.claude/agents by the home install-claude.sh only
+  (hass-reviewer: reviews commits in the HA config clone, whose CLAUDE.md says when).
 - Installed copies live in `~/local/bin`, `~/.config/firejail`, `~/.claude/CLAUDE.md` and `~/.claude/skills`.
   Edit the copies here, not the installed ones (`~/.claude/CLAUDE.md` is writable from the
   sandbox, but a direct edit gets overwritten). The user installs them on the host with

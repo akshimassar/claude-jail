@@ -16,6 +16,11 @@
 #         with regular files; show it, ask, push to HA; check config (roll back if invalid);
 #         set the sandbox clone's origin/main to what is deployed; sync dashboard resources; ask
 #         whether to reload or restart
+#         Custom components (custom_components/<name>/, committed with git add -f, as the
+#         .gitignore leaves them out): a new directory is shown by its git log instead of its
+#         diff and needs its own confirmation (also with --yes), and is refused if it already
+#         exists on HA (installed by HACS); a changed one gets its git log after the diff. They
+#         need a restart; after it, the log lines naming them are shown, with a rollback offer.
 #         --yes      push and sync resources without asking; reload/restart only if given as flags
 #         --reload   reload YAML without asking
 #         --restart  restart HA without asking (instead of reloading)
@@ -40,20 +45,26 @@ CURLRC="${HASS_CURLRC:-$HOME/.hass.curlrc.admin}"
 
 # Paths the sandbox may change. UI-managed files (automations/scripts/scenes.yaml, blueprints/)
 # are changed on HA or by hand only. The root .gitignore is allowed, push warns about it.
+# Custom components: a domain name as directory (also keeps it safe in the ssh command line),
+# no Python caches.
 allowed() {
   case "$1" in
     .gitignore) return 0 ;;
     .git*|*/.git*) return 1 ;;  # .gitattributes could hide later diffs, .gitmodules
-    configuration.yaml|climate.yaml|light_double_click.yaml|automations/*|templates/*|packages/*|dashboards/*|www/dashboards/*|www/custom-sidebar-config.yaml) return 0 ;;
+    */__pycache__/*|*.pyc) return 1 ;;
+    CLAUDE.md|configuration.yaml|climate.yaml|light_double_click.yaml|automations/*|templates/*|packages/*|dashboards/*|www/dashboards/*|www/custom-sidebar-config.yaml) return 0 ;;
+    custom_components/*/*) [[ "$1" =~ ^custom_components/[a-z0-9_]+/ ]] ;;
     *) return 1 ;;
   esac
 }
 
 # Tracked in the HA repo; everything else (secrets.yaml, .storage, databases, logs, tts, www,
 # custom_components, zigbee2mqtt, www apart from www/dashboards and the custom-sidebar config) stays out of git and never reaches
-# the sandbox.
+# the sandbox. Custom components pushed from the sandbox are tracked anyway (added with
+# git add -f there); files HA or HACS create next to them stay untracked.
 GITIGNORE='/*
 !/.gitignore
+!/CLAUDE.md
 !/configuration.yaml
 !/automations.yaml
 !/scripts.yaml
@@ -82,6 +93,42 @@ hgit() { git -C "$HOST_REPO" "$@"; }
 
 # POST to the HA API with the token from the curl config; prints the response body.
 api() { curl -sS --fail-with-body --max-time 120 -K "$CURLRC" -X POST "$HA_URL$1"; }
+api_get() { curl -sS --fail-with-body --max-time 30 -K "$CURLRC" "$HA_URL$1"; }
+
+# Force-push the deployed main back to $1 (from $2) and point both clones at it.
+roll_back() {
+  echo "Rolling back to $(hgit log --oneline -1 "$1")" >&2
+  hgit push -q --force origin "$1:refs/heads/main" ||
+    die "ROLLBACK FAILED: $(hgit rev-parse --short "$2") is deployed; fix on HA"
+  hgit update-ref refs/heads/main "$1" "$2"
+  set_ai_origin "$1"
+}
+
+restart_ha() {
+  api /api/services/homeassistant/restart >/dev/null ||
+    echo "Restart requested (an error here is usual: HA drops the connection while restarting)"
+}
+
+# After a restart: wait until HA answers again (the old instance may still answer at first), then
+# show the error log lines that name the given custom components. Returns 1 if there are any.
+check_components() {
+  local i log pat
+  echo "Waiting for HA to come back..."
+  sleep 15
+  for i in $(seq 60); do
+    api_get /api/ >/dev/null 2>&1 && break
+    [ "$i" = 60 ] && { echo "HA did not answer within 5 minutes; check it manually." >&2; return 0; }
+    sleep 5
+  done
+  log=$(api_get /api/error_log) ||
+    { echo "Could not read the HA error log; check the custom components manually." >&2; return 0; }
+  pat=$(printf '%s|' "$@"); pat="custom_components[./](${pat%|})([./ ]|$)"
+  log=$(printf '%s\n' "$log" | grep -E "$pat" || true)
+  [ -n "$log" ] || { echo "HA is up; no log lines about $*."; return 0; }
+  echo "HA log lines about $*:" >&2
+  printf '%s\n' "$log" | sed 's/^/  /' >&2
+  return 1
+}
 
 # Commit pending UI edits in HA /config, so they are in history and pushes stay fast-forwards.
 ha_commit_ui() {
@@ -378,12 +425,30 @@ cmd_push() {
   done <<<"$raw"
   [ "$bad" = 0 ] || die "refusing to push"
 
+  # Custom components the push touches, split into new ones (not deployed yet) and changed ones
+  local comps=() new_comps=() changed_comps=() c exclude=()
+  mapfile -t comps < <(hgit diff --name-only "$base" "$new" -- custom_components/ | cut -d/ -f2 | sort -u)
+  for c in "${comps[@]}"; do
+    if [ -n "$(hgit ls-tree "$base" "custom_components/$c")" ]; then changed_comps+=("$c")
+    else new_comps+=("$c"); exclude+=(":(exclude)custom_components/$c")
+    fi
+  done
+  for c in "${new_comps[@]}"; do
+    ssh "$HASS_SSH" "test ! -e '$HA_DIR/custom_components/$c'" ||
+      die "custom_components/$c already exists on HA outside git (installed by HACS?); refusing to push"
+  done
+
   echo
   hgit log --reverse --format='%h %an: %s' "$base..$new"
   echo
   hgit diff --stat "$base" "$new"
   echo
-  hgit --no-pager diff --color=always "$base" "$new"
+  hgit --no-pager diff --color=always "$base" "$new" -- . "${exclude[@]}"
+  for c in "${changed_comps[@]}"; do
+    echo
+    echo "History of custom_components/$c:"
+    hgit --no-pager log --format='  %h %ad %an: %s' --date=short "$new" -- "custom_components/$c"
+  done
   risky=$(hgit diff "$base" "$new" |
     grep -E '^\+.*(shell_command|command_line|rest_command|python_script|!secret|!include|!env_var|auth_providers|allowlist_external|trusted_)' || true)
   if [ -n "$risky" ]; then
@@ -400,6 +465,12 @@ cmd_push() {
     echo "Changed www/ files; served without login, the diff does not show binaries:" >&2
     printf '%s\n' "$www" | sed -E 's/\.(js|mjs|html?|svg)$/& (can run code in your session)/I; s/^/  /' >&2
   fi
+  for c in "${new_comps[@]}"; do
+    echo
+    echo "New custom component $c (runs as Python inside HA), history:"
+    hgit --no-pager log --format='  %h %ad %an: %s' --date=short "$new" -- "custom_components/$c"
+    ask "Deploy new custom component $c?" || exit 0
+  done
   [ "$yes" = 1 ] || ask "Push to $HASS_SSH:$HA_DIR?" || exit 0
 
   hgit push -q origin "$new:refs/heads/main" ||
@@ -411,16 +482,22 @@ cmd_push() {
   result=$(api /api/config/core/check_config) || die "config check request failed; files are deployed, check HA manually"
   if ! printf '%s' "$result" | python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("result") != "valid")'; then
     echo "$result" >&2
-    echo "Config invalid, rolling back to $(hgit log --oneline -1 "$base")" >&2
-    hgit push -q --force origin "$base:refs/heads/main" ||
-      die "ROLLBACK FAILED: invalid config is deployed at $(hgit rev-parse --short "$new"); fix on HA"
-    hgit update-ref refs/heads/main "$base" "$new"
-    set_ai_origin "$base"
+    echo "Config invalid." >&2
+    roll_back "$base" "$new"
     exit 1
   fi
   echo "Config valid, deployed to HA: $(hgit log --oneline -1 main)"
   ( if [ "$yes" = 1 ]; then cmd_resources --yes; else cmd_resources; fi ) ||
     echo "hass-sync: dashboard resources not synced; run hass-sync resources" >&2
+  if [ ${#comps[@]} -gt 0 ] && [ "$after" != restart ]; then
+    # A reload does not load Python code
+    if [ "$yes" = 0 ]; then
+      ask "Custom components changed; restart HA (needed to load them)?" && after=restart || after=
+    else
+      after=
+    fi
+    [ "$after" = restart ] || { echo "Not restarted; the custom components load on the next restart."; return 0; }
+  fi
   if [ -z "$after" ] && [ "$yes" = 0 ]; then
     printf 'Reload YAML (y), restart HA (r) or neither (n)? [y/r/N] '
     read -r answer || answer=n
@@ -434,8 +511,12 @@ cmd_push() {
       api /api/services/homeassistant/reload_all >/dev/null
       echo "Reloaded YAML." ;;
     restart)
-      api /api/services/homeassistant/restart >/dev/null ||
-        echo "Restart requested (an error here is usual: HA drops the connection while restarting)" ;;
+      restart_ha
+      if [ ${#comps[@]} -gt 0 ] && ! check_components "${comps[@]}" &&
+         ask "Roll back to $(hgit log --oneline -1 "$base") and restart again?"; then
+        roll_back "$base" "$new"
+        restart_ha
+      fi ;;
     *) echo "Not reloaded; changes take effect on the next reload or restart." ;;
   esac
 }

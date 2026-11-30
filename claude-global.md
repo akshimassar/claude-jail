@@ -140,13 +140,16 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   `--reload`, `--restart` skip the questions). UI edits brought in by `hass-sync pull` show up
   only after my `git fetch origin`; to check what is deployed, read
   `git -C ~/.hass-config-git log main`.
-- Tracked: configuration.yaml, automations/scripts/scenes.yaml, climate.yaml,
+- Tracked: CLAUDE.md, configuration.yaml, automations/scripts/scenes.yaml, climate.yaml,
   light_double_click.yaml, automations/, templates/, packages/, dashboards/, www/dashboards/,
-  www/custom-sidebar-config.yaml, blueprints/. No secrets.yaml, .storage, databases, custom_components, zigbee2mqtt or the rest
+  www/custom-sidebar-config.yaml, blueprints/, custom components pushed from here. No
+  secrets.yaml, .storage, databases, HACS-installed custom_components, zigbee2mqtt or the rest
   of www/.
-- Pushable: configuration.yaml, root .gitignore, climate.yaml, light_double_click.yaml,
+- Pushable: CLAUDE.md, configuration.yaml, root .gitignore, climate.yaml, light_double_click.yaml,
   automations/, templates/, packages/, dashboards/, www/dashboards/,
-  www/custom-sidebar-config.yaml (sidebar layout, custom-sidebar plugin). The UI editors rewrite
+  www/custom-sidebar-config.yaml (sidebar layout, custom-sidebar plugin),
+  custom_components/<domain>/ (not one that exists on HA outside git; a new one needs the user's
+  own confirmation in `hass-sync push`, and HA restarts to load it). The UI editors rewrite
   automations/scripts/scenes.yaml, so those and blueprints/ are context only. New config goes in
   packages/<topic>.yaml (needs `homeassistant: packages: !include_dir_named packages` in
   configuration.yaml).
