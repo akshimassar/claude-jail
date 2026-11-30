@@ -133,7 +133,8 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   runnable here). `~/.hass-config-git`: bare repo, `main` = what is deployed on HA /config
   (read-only here). `~/.hass-config-git-for-ai`: my clone (origin = the bare repo); commit on
   `main`, after `git fetch origin && git rebase origin/main` (picks up UI edits once the user ran
-  `hass-sync pull`). `hass-sync push` fetches my main, requires a fast-forward touching only
+  `hass-sync pull`). Before each commit there, follow the clone's CLAUDE.md (it does not load
+  by itself, as sessions start elsewhere). `hass-sync push` fetches my main, requires a fast-forward touching only
   allowed paths as regular files, shows the diff, asks, pushes, checks config (rolls back if
   invalid), sets my clone's `origin/main` to what is deployed, syncs dashboard resources and
   reloads or restarts (`--yes`,
