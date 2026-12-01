@@ -14,6 +14,13 @@
   be mid-debugging and know details Claude doesn't (what was already checked, what can't be
   checked). If another approach looks better, ask whether they want to look at other methods;
   don't propose it in detail or switch to it unasked.
+- An agreed plan covers what it states, not the choices left open inside it. When implementing
+  hits a decision the plan didn't settle (the shape of an API or type, adding a dependency,
+  where code lives, a workaround), stop and ask before choosing, even mid-implementation: name
+  the options and recommend one. Don't settle it silently and explain afterwards.
+- Prefer the better architecture: proper types, reuse of existing definitions, clean
+  interfaces. Avoiding a new dependency, a smaller diff or less effort doesn't justify a
+  worse design; if such a trade-off seems worth it, it is the user's call.
 - When a first fix didn't work or the cause is disputed, suggest `/debug-in-steps`; don't start it.
 - Before posting anything others will see (a comment, pull request, issue, message, review or
   page edit, on GitHub or elsewhere), show the user the full draft and where it will go, and
