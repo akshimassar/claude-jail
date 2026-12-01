@@ -40,8 +40,10 @@ new one is zoomed) and 1-4 switch to that instance. Started while another one ru
 tiled: a hidden pane then only gets narrower, and tmux keeps the cells beyond its width, while rows
 cut off claude's alternate screen are lost (no scrollback there), so a frozen claude, which redraws
 only on thaw, would show up with rows missing. When claude exits while another instance's sandbox
-runs, the launcher closes its pane; the last one left asks as below. The session name in the
-terminal title and the status bar gets a "🗿" for each instance beyond the first.
+runs, the launcher closes its pane (tmux unzooms the window then: the panes left are side by side
+again and one is zoomed, the one Ctrl-E twice would go to, or the one shown if this was hidden);
+the last one left asks as below. The session name in the terminal title and the status bar gets a
+"🗿" for each instance beyond the first.
 
 Ctrl-Q in the menu: SIGTERM to the launchers in the session's other panes (each stops its sandbox
 as on any exit: thaw, SIGTERM, after STOP_TIMEOUT kill), this one stops its own, waits up to
@@ -804,6 +806,32 @@ def switch_instance(to=None):
     return True
 
 
+def close_pane_exec():
+    """Close this pane (exec tmux). tmux unzooms the window then; when it was zoomed and two or
+    more panes are left, they are side by side again, equally wide, and one is zoomed: when this
+    pane was the one shown, the instance the last switch in this window came from (else another
+    one), as Ctrl-E twice would; when it was hidden, the one shown."""
+    cmd = ["tmux", "kill-pane", "-t", tmux_pane]
+    panes = subprocess.run(["tmux", "list-panes", "-t", tmux_pane, "-F",
+                            "#{pane_id}\t#{pane_active}\t#{window_zoomed_flag}"],
+                           capture_output=True, text=True).stdout
+    rows = [line.split("\t") for line in panes.splitlines()]
+    others = [pane for pane, _, _ in rows if pane != tmux_pane]
+    zoomed = any(z == "1" for _, _, z in rows)
+    if zoomed and len(others) >= 2:
+        active = next((pane for pane, a, _ in rows if a == "1"), None)
+        if active == tmux_pane:
+            previous = subprocess.run(["tmux", "show-options", "-wqv", "-t", tmux_pane,
+                                       WINDOW_PREVIOUS],
+                                      capture_output=True, text=True).stdout.strip()
+            target = previous if previous in others else others[0]
+        else:
+            target = active if active in others else others[0]
+        cmd += [";", "select-layout", "-t", target, "even-horizontal", ";",
+                "select-pane", "-t", target, ";", "resize-pane", "-Z", "-t", target]
+    os.execvp("tmux", cmd)
+
+
 def stop_others():
     """Ctrl-Q: SIGTERM to the launchers in this session's other panes, so each stops its sandbox.
     Their pids."""
@@ -1492,7 +1520,7 @@ finally:
     termios.tcsetattr(in_fd, termios.TCSADRAIN, old_tty)
     mark_pane(False)
 if close_pane and tmux_pane:
-    os.execvp("tmux", ["tmux", "kill-pane", "-t", tmux_pane])
+    close_pane_exec()
 if quit_session and tmux_pane:
     kill_session()
 sys.exit(code if isinstance(code, int) and code >= 0 else 1)
