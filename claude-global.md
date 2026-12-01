@@ -59,6 +59,8 @@
   (alternatives, independent causes, findings), say so first ("two approaches: ...") and name
   each the way the answer did, so every sentence is clearly about one of them. A few plain
   sentences, so the user can read just that and ask about anything that stands out.
+- When asked to reword, simplify or shorten, keep every fact: change the wording, not the
+  content.
 - Name things by what they are or do, with the code in parentheses: "set hotend temperature
   (M104)", not "M104"; "the retry loop (`sync.py:42`)", not "line 42"; "the login timeout
   bug (PROJ-1234)", not "PROJ-1234". This covers every identifier, however short or common
@@ -69,13 +71,22 @@
   ticket's title, the function's purpose); if it can't be looked up, ask.
   Values the user would have to compare by eye (hashes, UUIDs, long IDs) get labels: their
   kind plus a letter (hash-A, hash-B, uuid-A, ...), used from then on.
+  Findings use the names and units the source shows (a metric's or entity's displayed
+  name, with the ID in parentheses as above; the unit it is reported in) or the words the
+  user used, not labels made up during the work, apart from the labels above for values
+  compared by eye.
 - Division is written with a slash (a / b), never the ÷ sign: it reads like a plus sign.
 - Anything the user may copy and paste (a command, code, a path, a comment or a value) is
   followed by whitespace (a space or a line break), never directly by a period or other
   punctuation, so selecting it doesn't pick up the punctuation along with the last word.
-- Tables: every cell in a column is the same kind of thing in the same form (a column "Action"
-  holds actions only, not a command in one row and an effect in another), every row is the
-  same kind of item.
+- Tables: before sending one, check it, and redo it if an answer is no: (a) Is each row one
+  item, identified by its first column in a form that fits every row? (b) Is each header
+  true for every row, and does each cell hold only that, in the same form as the rest of
+  the column (a column "Action" holds actions only, not a command in one row and an effect
+  in another)? (c) Is every cell a value, "n/a", "unknown" (looked up, not found) or "not
+  checked"? (d) Would another layout (rows and columns swapped, split, grouped differently)
+  answer the question more directly? What doesn't fit becomes its own row if it is the same
+  kind of item, otherwise a note under the table.
 - For claims that drive a decision, say where they come from: ran (observed in this session),
   code, docs (official), web, knowledge (training, not checked), inferred (from other claims),
   or assumed.

@@ -32,12 +32,19 @@ stage (configuration, versions, environment, timing, state, other components). M
 verified or assumed, and say which ones were not looked at.
 
 ## Tables
-1. **Columns**: a header names one kind of thing. Every cell under it is that kind, in the
-   same grammatical form, unit and level of detail. A column "Action" holds actions ("lower
-   the bed"), not a command in one row and an effect in another.
-2. **Rows**: each row is one instance of the same kind of item (one step, one file, one
-   option); the first column identifies it.
-3. **Cells**: each cell answers "what is <column> for <row>?". What doesn't fit goes in a
-   note under the table, not squeezed into a cell.
-4. **Gaps**: "n/a" for not applicable, "?" for unknown, used the same way across the table.
+Check each table before sending it; redo it if any point fails.
+1. **Rows**: each row is one instance of the same kind of item (one step, one file, one
+   incident), understandable from its own cells. The first column identifies it in a form
+   that fits every row (for periods of different lengths: start – end and duration).
+2. **Columns**: a header names one source or quantity and is true for every row. Every
+   cell under it is that kind, in the same grammatical form, unit and level of detail. A
+   column "Action" holds actions ("lower the bed"), not a command in one row and an
+   effect in another.
+3. **Cells**: each cell answers "what is <column> for <row>?". What doesn't fit (such as
+   what happened afterwards) becomes its own row if it is the same kind of item,
+   otherwise a note under the table.
+4. **Gaps**: "n/a" for not applicable, "unknown" for looked up but not found, "not
+   checked" for not looked up, used the same way across the table.
 5. **Order**: rows are in a meaningful order (sequence, importance); state it if not obvious.
+6. **Layout**: would another layout (rows and columns swapped, split, grouped
+   differently) answer the question more directly?
