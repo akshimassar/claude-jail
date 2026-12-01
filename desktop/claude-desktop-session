@@ -94,4 +94,6 @@ EOF
   awesome -c "$rc" >/dev/null 2>&1 &
 fi
 
-exec "$APP" --password-store=gnome-libsecret "$@"
+# --mute-audio: no sound output at all (dictation chimes, which have no setting); the microphone
+# still works
+exec "$APP" --password-store=gnome-libsecret --mute-audio "$@"
