@@ -12,7 +12,8 @@
       "$defaults",
       "Reading Home Assistant state with hass-curl (GET requests such as /api/states, /api/history, /api/config) when the user asked about their home or Home Assistant.",
       "Reading Grafana with hass-grafana-curl (GET requests: /api/search, /api/dashboards/uid/..., /api/datasources, metric queries through /api/datasources/proxy/...) when the user asked about their metrics, dashboards or Grafana.",
-      "Committing (not pushing) on main in ~/claude-code and ~/.hass-config-git-for-ai."
+      "Committing (not pushing) on main in ~/claude-code and ~/.hass-config-git-for-ai.",
+      "Deleting files or directories under the session scratchpad or TMPDIR (/tmp/ai-*) that Claude created in this session, also as part of a longer command, as long as every path resolves inside them (no .., no unexpanded or empty variables that could point elsewhere)."
     ],
     "soft_deny": [
       "$defaults",
