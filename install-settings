@@ -25,12 +25,12 @@ for f; do
 done
 
 # show_diff OLD-LABEL NEW-LABEL OLD NEW: delta side by side, changed lines on a
-# dark background, changed words on a brighter one, when delta is installed; a
-# coloured diff -u otherwise.
+# dark background, changed words on a brighter one, syntax highlighted, when
+# delta is installed; a coloured diff -u otherwise.
 show_diff() {
   if command -v delta >/dev/null; then
     diff -u --label "$1" --label "$2" "$3" "$4" |
-      delta --paging=never --side-by-side --syntax-theme=none || true
+      delta --paging=never --side-by-side || true
   else
     diff -u --color=always --label "$1" --label "$2" "$3" "$4" || true
   fi
