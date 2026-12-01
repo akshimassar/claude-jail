@@ -28,18 +28,20 @@ when the pane shows again, the held output goes out first, at full width again, 
 comes out right even when claude froze meanwhile (a freeze while hidden draws its FROZEN line
 then). Claude is also made to redraw the same way (on thaw, if frozen), as tmux cut its screen.
 
-Up to MAX_INSTANCES instances, numbered: instance N runs in its own sandbox, ai-<name>-N
-(instance 1: ai-<name>), and a new one takes the lowest free number. Each has a pane in this
-window, which stays zoomed (Ctrl-A z shows them all, tiled); each freezes on its own. Ctrl-E
-twice goes back to the instance the last switch in this window came from (window option
-WINDOW_PREVIOUS; when that one is gone, to another one), with select-pane -Z; when this is the
-only one, it starts a second one. A second Ctrl-E within MENU_WAIT switches before the menu
-shows; in the menu, Ctrl-E switches too, e starts a new instance (a new pane, then all are tiled
-and the new one is zoomed) and 1-4 switch to that instance. Started while another one runs,
-claude gets no --continue (the command line's conversation options are dropped for a new pane).
-When claude exits while another instance's sandbox runs, the launcher closes its pane; the last
-one left asks as below. The session name in the terminal title and the status bar gets a "🗿"
-for each instance beyond the first.
+Up to MAX_INSTANCES instances, numbered: instance N runs in its own sandbox, ai-<name>-N (instance
+1: ai-<name>), and a new one takes the lowest free number. Each has a pane in this window, which
+stays zoomed (Ctrl-A z shows them all, side by side); each freezes on its own. Ctrl-E twice goes
+back to the instance the last switch in this window came from (window option WINDOW_PREVIOUS; when
+that one is gone, to another one), with select-pane -Z; when this is the only one, it starts a
+second one. A second Ctrl-E within MENU_WAIT switches before the menu shows; in the menu, Ctrl-E
+switches too, e starts a new instance (a new pane, then all are side by side, equally wide, and the
+new one is zoomed) and 1-4 switch to that instance. Started while another one runs, claude gets no
+--continue (the command line's conversation options are dropped for a new pane). Side by side, not
+tiled: a hidden pane then only gets narrower, and tmux keeps the cells beyond its width, while rows
+cut off claude's alternate screen are lost (no scrollback there), so a frozen claude, which redraws
+only on thaw, would show up with rows missing. When claude exits while another instance's sandbox
+runs, the launcher closes its pane; the last one left asks as below. The session name in the
+terminal title and the status bar gets a "🗿" for each instance beyond the first.
 
 Ctrl-Q in the menu: SIGTERM to the launchers in the session's other panes (each stops its sandbox
 as on any exit: thaw, SIGTERM, after STOP_TIMEOUT kill), this one stops its own, waits up to
@@ -731,7 +733,7 @@ def instance_panes():
 def switch_instance(to=None):
     """Ctrl-E twice (*to* None): back to the instance the last switch in this window came from,
     else to another one, keeping the window zoomed; when this is the only one, a new one. Ctrl-E e
-    ("new"): a new one, in a new pane, then all are tiled and the new one is zoomed. Ctrl-E 1-4
+    ("new"): a new one, in a new pane, then all side by side and the new one zoomed. Ctrl-E 1-4
     (a number): to that instance. True when this pane is hidden now."""
     if not tmux_pane:
         log("switch: not in tmux")
@@ -770,7 +772,7 @@ def switch_instance(to=None):
     # zooms it again, on the new pane
     r = subprocess.run(["tmux", "split-window", "-h", "-P", "-F", "#{pane_id}",
                         "-t", tmux_pane, "-c", str(cwd), "bash", "-c", shell_cmd, ";",
-                        "select-layout", "-t", window, "tiled", ";",
+                        "select-layout", "-t", window, "even-horizontal", ";",
                         "resize-pane", "-Z", "-t", window, ";",
                         "set-option", "-w", "-t", window, WINDOW_PREVIOUS, tmux_pane],
                        capture_output=True, text=True)
