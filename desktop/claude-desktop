@@ -19,8 +19,8 @@ too: once an app window has been seen, the app is stopped after CLOSED_GRACE sec
 
 Auto freeze, as claude-freeze watch: the app is frozen after --quiet without input or redraws
 (a blinking text cursor does not count), or after --idle without input even with redraws. Input
-is keyboard or pointer input to the app, a click or key on the control window, or the app
-starting or being thawed. 0 disables a rule.
+is keyboard or pointer input to the app (not a modifier key alone), a click or key on the
+control window, or the app starting or being thawed. 0 disables a rule.
 
 Display (--x11): xpra (default) shows the app's windows as normal windows on this desktop;
 xephyr shows the app inside one nested X server window, with a minimal window manager in it.
@@ -66,7 +66,8 @@ log_path = jail_tmp / "app.log"
 STOP_TIMEOUT = 15
 
 KEYS_HELP = "f freeze  t thaw  space toggle  p paste in  l log  q quit  h help"
-# Keys that alone do not thaw (Tk keysyms; Win is Super, on some layouts Meta or Hyper)
+# Keys that alone do not thaw and are not input to the app (keysyms, the same in Tk and X; Win is
+# Super, on some layouts Meta or Hyper)
 MODIFIER_KEYS = {f"{k}_{side}" for k in ("Shift", "Control", "Alt", "Meta", "Super", "Hyper")
                  for side in "LR"} | {"ISO_Level3_Shift", "Caps_Lock", "Num_Lock"}
 # Initial size of the control window when the app is shown inside it (xpra)
@@ -443,7 +444,7 @@ def awesome_no_focus():
 # Hover off: after this long without input to the app (and without clicks or keys on the control
 # window), an invisible window over the app takes the pointer, so moving the mouse over it no
 # longer makes the app redraw; a click, scroll or key there, or new input to the app (keys typed
-# into it), turns hover back on
+# into it; a modifier key alone does not count), turns hover back on
 HOVER_OFF_AFTER = 60
 
 # Redraws that do not count as activity: a blinking text cursor, i.e. a rectangle at most this
@@ -455,29 +456,26 @@ redraw_log_path = jail_tmp / "redraw.log"
 
 def watch_redraw():
     """Internal mode (--watch-redraw): print "redraw <time>" whenever anything is drawn on the X
-    display in DISPLAY (XAUTHORITY), at most once a second, and "input <time>" once a second
-    with the time of the last keyboard or pointer input there (MIT-SCREEN-SAVER idle counter;
-    xpra and Xephyr pass the user's input in as such). Not counting a blinking text cursor (a
-    rectangle within CURSOR_MAX_WIDTH x CURSOR_MAX_HEIGHT). Each second with redraws, the sizes
-    seen go to redraw_log_path, marked counted or ignored. Uses the DAMAGE extension on every window
-    of the display: the root window covers windows drawn directly to the screen (Xephyr); windows
-    redirected by a compositing manager (xpra's server) only report damage on themselves, and
-    xpra moves them under its own windows when they are unmapped and mapped again. A separate
-    process: the display belongs to the app and freezes with it, which would hang the caller."""
+    display in DISPLAY (XAUTHORITY), at most once a second, and "input <time>", at most once a
+    second, with the time of the last keyboard or pointer input there (XInput2 raw events on the
+    root window, delivered whatever the grabs; xpra and Xephyr pass the user's input in as
+    such). A modifier key alone (MODIFIER_KEYS) is not input: Win or Alt-Tab for the window
+    manager, or xpra syncing the modifier state, reach the app too. Redraws do not count a
+    blinking text cursor (a rectangle within CURSOR_MAX_WIDTH x CURSOR_MAX_HEIGHT). Each second
+    with redraws, the sizes seen go to redraw_log_path, marked counted or ignored. Uses the
+    DAMAGE extension on every window of the display: the root window covers windows drawn
+    directly to the screen (Xephyr); windows redirected by a compositing manager (xpra's server)
+    only report damage on themselves, and xpra moves them under its own windows when they are
+    unmapped and mapped again. A separate process: the display belongs to the app and freezes
+    with it, which would hang the caller."""
     x = ctypes.cdll.LoadLibrary("libX11.so.6")
     xd = ctypes.cdll.LoadLibrary("libXdamage.so.1")
     x.XOpenDisplay.restype = ctypes.c_void_p
     x.XDefaultRootWindow.restype = ctypes.c_ulong
     xd.XDamageCreate.restype = ctypes.c_ulong
-    xss = ctypes.cdll.LoadLibrary("libXss.so.1")
-
-    class ScreenSaverInfo(ctypes.Structure):  # XScreenSaverInfo
-        _fields_ = [("window", ctypes.c_ulong), ("state", ctypes.c_int), ("kind", ctypes.c_int),
-                    ("til_or_since", ctypes.c_ulong), ("idle", ctypes.c_ulong),
-                    ("eventMask", ctypes.c_ulong)]
-
-    xss.XScreenSaverAllocInfo.restype = ctypes.POINTER(ScreenSaverInfo)
-    ss_info = xss.XScreenSaverAllocInfo()
+    xi = ctypes.cdll.LoadLibrary("libXi.so.6")
+    x.XkbKeycodeToKeysym.restype = ctypes.c_ulong
+    x.XKeysymToString.restype = ctypes.c_char_p
     handler = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda d, e: 0)
     x.XSetErrorHandler(handler)  # windows come and go; errors about gone ones are expected
     d = ctypes.c_void_p(x.XOpenDisplay(None))
@@ -487,6 +485,43 @@ def watch_redraw():
     if not xd.XDamageQueryExtension(d, ctypes.byref(event_base), ctypes.byref(error_base)):
         sys.exit("no DAMAGE extension")
     root = x.XDefaultRootWindow(d)
+    # XInput2 2.2: raw events always reach the root window, even while a client grabs the input
+    xi_opcode, unused = ctypes.c_int(), ctypes.c_int()
+    major, minor = ctypes.c_int(2), ctypes.c_int(2)
+    if (not x.XQueryExtension(d, b"XInputExtension", ctypes.byref(xi_opcode),
+                              ctypes.byref(unused), ctypes.byref(unused))
+            or xi.XIQueryVersion(d, ctypes.byref(major), ctypes.byref(minor))):
+        sys.exit("no XInput2 extension")
+
+    class EventMask(ctypes.Structure):  # XIEventMask
+        _fields_ = [("deviceid", ctypes.c_int), ("mask_len", ctypes.c_int),
+                    ("mask", ctypes.POINTER(ctypes.c_ubyte))]
+
+    XI_ALL_DEVICES, GENERIC_EVENT = 0, 35
+    XI_RAW_KEY_PRESS, XI_RAW_BUTTON_PRESS, XI_RAW_MOTION = 13, 15, 17
+    bits = (ctypes.c_ubyte * 4)()
+    for ev in (XI_RAW_KEY_PRESS, XI_RAW_BUTTON_PRESS, XI_RAW_MOTION):
+        bits[ev // 8] |= 1 << (ev % 8)
+    mask = EventMask(XI_ALL_DEVICES, len(bits), bits)
+    xi.XISelectEvents(d, ctypes.c_ulong(root), ctypes.byref(mask), 1)
+
+    class Cookie(ctypes.Structure):  # XGenericEventCookie
+        _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+                    ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                    ("extension", ctypes.c_int), ("evtype", ctypes.c_int),
+                    ("cookie", ctypes.c_uint), ("data", ctypes.c_void_p)]
+
+    class RawEvent(ctypes.Structure):  # XIRawEvent, up to detail (the keycode of a key)
+        _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+                    ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                    ("extension", ctypes.c_int), ("evtype", ctypes.c_int),
+                    ("time", ctypes.c_ulong), ("deviceid", ctypes.c_int),
+                    ("sourceid", ctypes.c_int), ("detail", ctypes.c_int)]
+
+    def is_modifier(keycode):
+        name = x.XKeysymToString(x.XkbKeycodeToKeysym(d, keycode, 0, 0))
+        return name is not None and name.decode() in MODIFIER_KEYS
+
     REPORT_RAW_RECTANGLES = 0  # one event per drawn rectangle, with its size; nothing to subtract
     damages = {}  # window -> damage
 
@@ -528,13 +563,22 @@ def watch_redraw():
     fd = x.XConnectionNumber(d)
     event = ctypes.create_string_buffer(192)
     notify = DamageNotify.from_buffer(event)
-    last_print = last_scan = last_log = last_input = 0
+    cookie = Cookie.from_buffer(event)
+    last_print = last_scan = last_log = last_input_print = 0
+    last_input = None  # time of the last input not yet printed
     counted, ignored = {}, {}  # "WxH" -> number of rectangles, since the last log line
     while True:
         select.select([fd], [], [], 1.0)
         activity = False
         while x.XPending(d):
             x.XNextEvent(d, event)
+            if cookie.type == GENERIC_EVENT and cookie.extension == xi_opcode.value:
+                if x.XGetEventData(d, ctypes.byref(cookie)):
+                    raw = RawEvent.from_address(cookie.data)
+                    if raw.evtype != XI_RAW_KEY_PRESS or not is_modifier(raw.detail):
+                        last_input = time.time()
+                    x.XFreeEventData(d, ctypes.byref(cookie))
+                continue
             if notify.type != event_base.value:  # XDamageNotify
                 continue
             w, h = notify.area.width, notify.area.height
@@ -548,10 +592,9 @@ def watch_redraw():
         if activity and now - last_print >= 1:
             print(f"redraw {now:.1f}", flush=True)
             last_print = now
-        if now - last_input >= 1:
-            if xss.XScreenSaverQueryInfo(d, ctypes.c_ulong(root), ss_info):
-                print(f"input {now - ss_info.contents.idle / 1000:.1f}", flush=True)
-            last_input = now
+        if last_input is not None and now - last_input_print >= 1:
+            print(f"input {last_input:.1f}", flush=True)
+            last_input, last_input_print = None, now
         if (counted or ignored) and now - last_log >= 1:
             try:
                 with open(redraw_log_path, "a") as f:
