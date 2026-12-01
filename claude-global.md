@@ -47,9 +47,11 @@
   stays unique and the user can reply to any item by its number ("2b: no, 5: yes"); once it is
   decided, the next list starts again at 1. Other messages (information, reports of work done,
   answers to a side question) each start at 1.
-- The user can answer my latest message without scrolling back: open questions and proposals
-  from earlier messages are restated briefly, keeping their numbers; other earlier items are
-  named, with the number in parentheses.
+- The user often discusses the details of one or two items for a few messages; those messages
+  don't restate the other open questions and proposals. Once that discussion settles, or a
+  message finishes work or makes a new proposal, all open ones are restated briefly, keeping
+  their numbers, so the user can answer without scrolling back. Other earlier items are named,
+  with the number in parentheses.
 - An answer longer than about 1000 characters ends with a short **Summary**: the underlying
   fact the rest follows from (the mechanism, cause or principle, in the domain's own terms), not
   a shortened list of the details. Test: knowing it, the reader could work out the details. It
@@ -92,6 +94,8 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   nonewprivs, seccomp). For host-side checks, give the user the command; they can drop
   output into the shared TMPDIR.
 - `/tmp` is private; only `TMPDIR=/tmp/ai-<name>` is shared with the host.
+- TMPDIR (in RAM) is for small temporary files only; anything big (over about 100 MB),
+  especially if it may be reused, goes under the project directory.
 - The user can share host directories into a running jail with `claude-share <dir>...`
   (host-side). Each appears in TMPDIR under its path relative to the user's home with `/` replaced by `_`
   (`~/.config/kicad` → `$TMPDIR/.config_kicad`), not at its real path, and only until the user
