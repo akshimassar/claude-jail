@@ -2,7 +2,8 @@
 """Run the Claude desktop app (installed by install-claude-desktop.sh) in a firejail sandbox
 (profile claude-desktop) and control it: freeze, thaw, paste in, quit.
 
-  claude-desktop [--x11 xpra|xephyr] [--screen WxH] [--quiet 1m] [--idle 15m] [DIR ...]
+  claude-desktop [--x11 xpra|xephyr] [--screen WxH] [--quiet 1m] [--idle 15m] [--log-keys]
+                 [DIR ...]
 
 This program stays running as the parent of the sandbox, outside its systemd user scope
 (ai-desktop.scope), so freezing the scope never freezes it. It opens a control window (one line:
@@ -15,6 +16,10 @@ started from a terminal, it also shows a status line there and reads single keys
 With xpra, Ctrl-V (and Ctrl-Shift-V) in the app's window in the control window pastes in first:
 the key is taken from the app, the clipboard sent in, then the key typed into the app's display.
 The middle of the status line flashes green for each paste in, red when it failed.
+--log-keys (xpra, for debugging the Ctrl-V grab) logs key presses typed into the app's window in
+the control window, with the modifiers held and the modifier state, and Ctrl-V taken by the grab.
+Not logged: letters and digits without a held modifier (Caps Lock and Num Lock are states, not
+held modifiers), and modifier keys alone.
 Ctrl-C (terminal) and closing the control window quit too. Quitting thaws first, then stops the app. Closing the app's last window quits
 too: once an app window has been seen, the app is stopped after CLOSED_GRACE seconds without one
 (closing the window only hides it; the app would keep running out of reach). The app's output goes to
@@ -253,12 +258,84 @@ def is_main_window(wid):
     return "not found" in wtype or "_NET_WM_WINDOW_TYPE_NORMAL" in wtype
 
 
+# XInput2 (libXi) 2.2: raw events always reach the root window, even while a client grabs the
+# input
+XI_ALL_DEVICES, XI_ALL_MASTER_DEVICES, GENERIC_EVENT = 0, 1, 35
+XI_RAW_KEY_PRESS, XI_RAW_KEY_RELEASE, XI_RAW_BUTTON_PRESS, XI_RAW_MOTION = 13, 14, 15, 17
+
+
+class XIEventMask(ctypes.Structure):
+    _fields_ = [("deviceid", ctypes.c_int), ("mask_len", ctypes.c_int),
+                ("mask", ctypes.POINTER(ctypes.c_ubyte))]
+
+
+class XGenericEventCookie(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+                ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                ("extension", ctypes.c_int), ("evtype", ctypes.c_int),
+                ("cookie", ctypes.c_uint), ("data", ctypes.c_void_p)]
+
+
+class XIRawEvent(ctypes.Structure):  # up to detail (the keycode of a key)
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+                ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                ("extension", ctypes.c_int), ("evtype", ctypes.c_int),
+                ("time", ctypes.c_ulong), ("deviceid", ctypes.c_int),
+                ("sourceid", ctypes.c_int), ("detail", ctypes.c_int)]
+
+
+def select_raw_events(x, d, root, events, devices=XI_ALL_DEVICES):
+    """Select XInput2 raw events (XI_RAW_*) of `devices` on the root window. The XInput
+    extension's opcode (its events carry it), or None without XInput2 2.2."""
+    xi = ctypes.cdll.LoadLibrary("libXi.so.6")
+    opcode, unused = ctypes.c_int(), ctypes.c_int()
+    major, minor = ctypes.c_int(2), ctypes.c_int(2)
+    if (not x.XQueryExtension(d, b"XInputExtension", ctypes.byref(opcode),
+                              ctypes.byref(unused), ctypes.byref(unused))
+            or xi.XIQueryVersion(d, ctypes.byref(major), ctypes.byref(minor))):
+        return None
+    bits = (ctypes.c_ubyte * 4)()
+    for ev in events:
+        bits[ev // 8] |= 1 << (ev % 8)
+    mask = XIEventMask(devices, len(bits), bits)
+    xi.XISelectEvents(d, ctypes.c_ulong(root), ctypes.byref(mask), 1)
+    return opcode.value
+
+
+class XkbStateRec(ctypes.Structure):
+    _fields_ = [("group", ctypes.c_ubyte), ("locked_group", ctypes.c_ubyte),
+                ("base_group", ctypes.c_ushort), ("latched_group", ctypes.c_ushort),
+                ("mods", ctypes.c_ubyte), ("base_mods", ctypes.c_ubyte),
+                ("latched_mods", ctypes.c_ubyte), ("locked_mods", ctypes.c_ubyte),
+                ("compat_state", ctypes.c_ubyte), ("grab_mods", ctypes.c_ubyte),
+                ("compat_grab_mods", ctypes.c_ubyte), ("lookup_mods", ctypes.c_ubyte),
+                ("compat_lookup_mods", ctypes.c_ubyte), ("ptr_buttons", ctypes.c_ushort)]
+
+
+class XModifierKeymap(ctypes.Structure):
+    _fields_ = [("max_keypermod", ctypes.c_int), ("modifiermap", ctypes.POINTER(ctypes.c_ubyte))]
+
+
+class XErrorEvent(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("display", ctypes.c_void_p),
+                ("resourceid", ctypes.c_ulong), ("serial", ctypes.c_ulong),
+                ("error_code", ctypes.c_ubyte), ("request_code", ctypes.c_ubyte),
+                ("minor_code", ctypes.c_ubyte)]
+
+
+# X error codes, for messages
+X_ERRORS = {2: "BadValue", 3: "BadWindow", 10: "BadAccess"}
+# Held modifiers (X modifier masks) by name, for the key log; not Lock (Caps Lock) and Mod2 (Num
+# Lock): states, not keys held
+HELD_MODIFIERS = {1: "shift", 4: "ctrl", 8: "alt", 0x20: "mod3", 0x40: "super", 0x80: "altgr"}
+
+
 class HostX:
     """Parent and map state of host windows (XQueryTree, XGetWindowAttributes via libX11): what
     xdotool cannot tell, needed to see whether the window manager still holds a window. Also an
     input-only window (invisible, takes the pointer and keys) to keep hover from the app, and
-    the time a window was last drawn to (DAMAGE extension), and Ctrl-V taken from the app
-    (passive key grab)."""
+    the time a window was last drawn to (DAMAGE extension), Ctrl-V taken from the app (passive
+    key grab), and the key log (log_keys)."""
 
     class SetAttributes(ctypes.Structure):  # XSetWindowAttributes
         _fields_ = [(n, t) for n, t in (
@@ -297,9 +374,11 @@ class HostX:
     def __init__(self):
         self.x = ctypes.cdll.LoadLibrary("libX11.so.6")
         self.x.XOpenDisplay.restype = ctypes.c_void_p
-        # Errors (a window that is gone) must not end the program: ignore them
+        # Errors (a window that is gone) must not end the program: ignore them, except during
+        # checked()
+        self.errors = None  # errors seen during checked(): (error code, request code)
         self.handler = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(
-            lambda d, e: 0)
+            self.on_error)
         self.x.XSetErrorHandler(self.handler)
         self.d = ctypes.c_void_p(self.x.XOpenDisplay(None))
         self.x.XCreateWindow.restype = ctypes.c_ulong
@@ -308,8 +387,28 @@ class HostX:
         self.presses = []  # windows clicked or typed into, not yet taken by pending_presses
         self.paste_window = None  # window whose Ctrl-V is grabbed (grab_paste_keys)
         self.paste_keys = []  # Ctrl-V taken, not yet taken by pending_paste_keys: with Shift?
+        self.xi_opcode = None  # XInput extension opcode, set by log_keys
+        self.log_area = None  # window keys typed into are logged for (log_keys)
+        self.modifier_keys = {}  # keycode -> its modifier mask (log_keys)
+        self.held = {}  # modifier keys held now: keycode -> mask
         self.xd = self.damage_event = None  # libXdamage, DamageNotify event type (loaded on use)
         self.damages, self.damaged = [], None  # watched damages, time of the last drawing
+
+    def on_error(self, d, e):
+        if self.errors is not None:
+            err = ctypes.cast(e, ctypes.POINTER(XErrorEvent)).contents
+            self.errors.append((err.error_code, err.request_code))
+        return 0
+
+    def checked(self, call):
+        """Run `call` (Xlib requests) and wait for the X server's answer: the errors it caused,
+        as messages."""
+        self.errors = []
+        call()
+        self.x.XSync(self.d, 0)
+        errors, self.errors = self.errors, None
+        return [f"X error {X_ERRORS.get(code, code)} (request {request})"
+                for code, request in errors]
 
     def fileno(self):
         return self.x.XConnectionNumber(self.d)
@@ -331,16 +430,111 @@ class HostX:
     def grab_paste_keys(self, wid):
         """Take Ctrl-V and Ctrl-Shift-V pressed over `wid` (or its subwindows, with the focus on
         its toplevel) from whatever window is under the pointer: they come here instead
-        (pending_paste_keys). Also with Caps Lock or Num Lock on: they count as modifiers."""
+        (pending_paste_keys). Also with Caps Lock or Num Lock on: they count as modifiers.
+        Messages for grabs that failed."""
         self.x.XStringToKeysym.restype = ctypes.c_ulong
         keycode = self.x.XKeysymToKeycode(self.d, ctypes.c_ulong(self.x.XStringToKeysym(b"v")))
+        if not keycode:
+            return ["no key for v in the desktop's keyboard map"]
+        self.paste_window = int(wid)
+        failed = []
         for mods in (self.CONTROL_MASK, self.CONTROL_MASK | self.SHIFT_MASK):
             for locks in (0, self.LOCK_MASK, self.NUM_LOCK_MASK,
                           self.LOCK_MASK | self.NUM_LOCK_MASK):
-                self.x.XGrabKey(self.d, keycode, mods | locks, ctypes.c_ulong(int(wid)), 0,
-                                self.GRAB_MODE_ASYNC, self.GRAB_MODE_ASYNC)
-        self.paste_window = int(wid)
+                errors = self.checked(lambda: self.x.XGrabKey(
+                    self.d, keycode, mods | locks, ctypes.c_ulong(int(wid)), 0,
+                    self.GRAB_MODE_ASYNC, self.GRAB_MODE_ASYNC))
+                failed += [f"grab of v with modifier state 0x{mods | locks:x}: {e}"
+                           for e in errors]
+        return failed
+
+    def log_keys(self, area):
+        """Log keys typed into the app's window in `area` from now on (see the module
+        docstring): XInput2 raw key presses on the whole desktop, of which only those going
+        into `area` are logged. The modifiers held come from the raw presses and releases of
+        modifier keys (the X server's state is read later, when the keys may be up already).
+        False without XInput2."""
+        self.x.XDefaultRootWindow.restype = ctypes.c_ulong
+        self.x.XkbKeycodeToKeysym.restype = ctypes.c_ulong
+        self.x.XKeysymToString.restype = ctypes.c_char_p
+        self.x.XGetModifierMapping.restype = ctypes.POINTER(XModifierKeymap)
+        keymap = self.x.XGetModifierMapping(self.d)
+        if keymap:
+            n = keymap.contents.max_keypermod
+            for i in range(8 * n):
+                if keymap.contents.modifiermap[i]:
+                    self.modifier_keys[keymap.contents.modifiermap[i]] = 1 << (i // n)
+            self.x.XFreeModifiermap(keymap)
+        # Master devices: each key once (slave devices report it too)
+        self.xi_opcode = select_raw_events(self.x, self.d, self.x.XDefaultRootWindow(self.d),
+                                           (XI_RAW_KEY_PRESS, XI_RAW_KEY_RELEASE),
+                                           XI_ALL_MASTER_DEVICES)
         self.x.XFlush(self.d)
+        self.log_area = int(area)
+        return self.xi_opcode is not None
+
+    def top(self, wid):
+        """The window's ancestors from itself up to the child of the root window (its
+        toplevel, or the window manager's frame of it)."""
+        chain = []
+        while wid:
+            parent, root, _ = self.tree(wid)
+            if parent is None:
+                return chain
+            chain.append(wid)
+            if parent == root:
+                return chain
+            wid = parent
+        return chain
+
+    def into_area(self):
+        """Whether keys now go into the log area: the focus is in it, or the focus is on its
+        toplevel and the pointer is over it."""
+        focus, revert = ctypes.c_ulong(), ctypes.c_int()
+        self.x.XGetInputFocus(self.d, ctypes.byref(focus), ctypes.byref(revert))
+        chain = self.top(focus.value) if focus.value > 1 else []  # 0 None, 1 PointerRoot
+        if self.log_area in chain:
+            return True
+        area_chain = self.top(self.log_area)
+        if not chain or not area_chain or chain[-1] != area_chain[-1]:
+            return False
+        a = self.Attributes()
+        if not self.x.XGetWindowAttributes(self.d, ctypes.c_ulong(self.log_area),
+                                           ctypes.byref(a)):
+            return False
+        root, child = ctypes.c_ulong(), ctypes.c_ulong()
+        ints = [ctypes.c_int() for _ in range(4)]  # root x, y; window x, y
+        mask = ctypes.c_uint()
+        if not self.x.XQueryPointer(self.d, ctypes.c_ulong(self.log_area), ctypes.byref(root),
+                                    ctypes.byref(child), *map(ctypes.byref, ints),
+                                    ctypes.byref(mask)):
+            return False
+        x, y = ints[2].value, ints[3].value  # relative to the area
+        return 0 <= x < a.width and 0 <= y < a.height
+
+    def log_key(self, keycode, press):
+        if keycode in self.modifier_keys:
+            if press:
+                self.held[keycode] = self.modifier_keys[keycode]
+            else:
+                self.held.pop(keycode, None)
+        if not press:
+            return
+        held_mask = 0
+        for mask in self.held.values():
+            held_mask |= mask
+        state = XkbStateRec()  # locks and layout group: states, still right when read late
+        self.x.XkbGetState(self.d, 0x100, ctypes.byref(state))  # XkbUseCoreKbd
+        name = self.x.XKeysymToString(self.x.XkbKeycodeToKeysym(self.d, keycode, state.group, 0))
+        name = name.decode() if name else f"keycode {keycode}"
+        held = [n for m, n in HELD_MODIFIERS.items() if held_mask & m]
+        if name in MODIFIER_KEYS or (not held and len(name) == 1 and name.isalnum()):
+            return
+        if not self.into_area():
+            return
+        event(f"key {'+'.join(held + [name])}: modifier state 0x{held_mask | state.locked_mods:x} "
+              f"(held 0x{held_mask:x}, locked 0x{state.locked_mods:x}), layout group "
+              f"{state.group}")
 
     def resize(self, wid, width, height):
         self.x.XResizeWindow(self.d, ctypes.c_ulong(int(wid)), max(width, 1), max(height, 1))
@@ -359,8 +553,19 @@ class HostX:
                 if etype == self.KEY_PRESS and window == self.paste_window:
                     state = ctypes.c_uint.from_buffer(self.event, 80).value  # XKeyEvent.state
                     self.paste_keys.append(bool(state & self.SHIFT_MASK))
+                    if self.log_area is not None:
+                        event(f"key taken by the Ctrl-V grab: event state 0x{state:x}")
                 else:
                     self.presses.append(window)
+            elif etype == GENERIC_EVENT and self.xi_opcode is not None:
+                cookie = XGenericEventCookie.from_buffer(self.event)
+                if (cookie.extension == self.xi_opcode
+                        and self.x.XGetEventData(self.d, ctypes.byref(cookie))):
+                    raw = XIRawEvent.from_address(cookie.data)
+                    evtype, keycode = raw.evtype, raw.detail
+                    self.x.XFreeEventData(self.d, ctypes.byref(cookie))
+                    if evtype in (XI_RAW_KEY_PRESS, XI_RAW_KEY_RELEASE):
+                        self.log_key(keycode, evtype == XI_RAW_KEY_PRESS)
             elif etype == self.damage_event:
                 self.damaged = time.time()
 
@@ -506,7 +711,6 @@ def watch_redraw():
     x.XOpenDisplay.restype = ctypes.c_void_p
     x.XDefaultRootWindow.restype = ctypes.c_ulong
     xd.XDamageCreate.restype = ctypes.c_ulong
-    xi = ctypes.cdll.LoadLibrary("libXi.so.6")
     x.XkbKeycodeToKeysym.restype = ctypes.c_ulong
     x.XKeysymToString.restype = ctypes.c_char_p
     handler = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda d, e: 0)
@@ -518,38 +722,10 @@ def watch_redraw():
     if not xd.XDamageQueryExtension(d, ctypes.byref(event_base), ctypes.byref(error_base)):
         sys.exit("no DAMAGE extension")
     root = x.XDefaultRootWindow(d)
-    # XInput2 2.2: raw events always reach the root window, even while a client grabs the input
-    xi_opcode, unused = ctypes.c_int(), ctypes.c_int()
-    major, minor = ctypes.c_int(2), ctypes.c_int(2)
-    if (not x.XQueryExtension(d, b"XInputExtension", ctypes.byref(xi_opcode),
-                              ctypes.byref(unused), ctypes.byref(unused))
-            or xi.XIQueryVersion(d, ctypes.byref(major), ctypes.byref(minor))):
+    xi_opcode = select_raw_events(x, d, root,
+                                  (XI_RAW_KEY_PRESS, XI_RAW_BUTTON_PRESS, XI_RAW_MOTION))
+    if xi_opcode is None:
         sys.exit("no XInput2 extension")
-
-    class EventMask(ctypes.Structure):  # XIEventMask
-        _fields_ = [("deviceid", ctypes.c_int), ("mask_len", ctypes.c_int),
-                    ("mask", ctypes.POINTER(ctypes.c_ubyte))]
-
-    XI_ALL_DEVICES, GENERIC_EVENT = 0, 35
-    XI_RAW_KEY_PRESS, XI_RAW_BUTTON_PRESS, XI_RAW_MOTION = 13, 15, 17
-    bits = (ctypes.c_ubyte * 4)()
-    for ev in (XI_RAW_KEY_PRESS, XI_RAW_BUTTON_PRESS, XI_RAW_MOTION):
-        bits[ev // 8] |= 1 << (ev % 8)
-    mask = EventMask(XI_ALL_DEVICES, len(bits), bits)
-    xi.XISelectEvents(d, ctypes.c_ulong(root), ctypes.byref(mask), 1)
-
-    class Cookie(ctypes.Structure):  # XGenericEventCookie
-        _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
-                    ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
-                    ("extension", ctypes.c_int), ("evtype", ctypes.c_int),
-                    ("cookie", ctypes.c_uint), ("data", ctypes.c_void_p)]
-
-    class RawEvent(ctypes.Structure):  # XIRawEvent, up to detail (the keycode of a key)
-        _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
-                    ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
-                    ("extension", ctypes.c_int), ("evtype", ctypes.c_int),
-                    ("time", ctypes.c_ulong), ("deviceid", ctypes.c_int),
-                    ("sourceid", ctypes.c_int), ("detail", ctypes.c_int)]
 
     def is_modifier(keycode):
         name = x.XKeysymToString(x.XkbKeycodeToKeysym(d, keycode, 0, 0))
@@ -596,7 +772,7 @@ def watch_redraw():
     fd = x.XConnectionNumber(d)
     event = ctypes.create_string_buffer(192)
     notify = DamageNotify.from_buffer(event)
-    cookie = Cookie.from_buffer(event)
+    cookie = XGenericEventCookie.from_buffer(event)
     last_print = last_scan = last_log = last_input_print = 0
     last_input = None  # time of the last input not yet printed
     counted, ignored = {}, {}  # "WxH" -> number of rectangles, since the last log line
@@ -605,9 +781,9 @@ def watch_redraw():
         activity = False
         while x.XPending(d):
             x.XNextEvent(d, event)
-            if cookie.type == GENERIC_EVENT and cookie.extension == xi_opcode.value:
+            if cookie.type == GENERIC_EVENT and cookie.extension == xi_opcode:
                 if x.XGetEventData(d, ctypes.byref(cookie)):
-                    raw = RawEvent.from_address(cookie.data)
+                    raw = XIRawEvent.from_address(cookie.data)
                     if raw.evtype != XI_RAW_KEY_PRESS or not is_modifier(raw.detail):
                         last_input = time.time()
                     x.XFreeEventData(d, ctypes.byref(cookie))
@@ -917,7 +1093,7 @@ class Controller:
     PASTE_FAILED_FLASH = ("PASTE IN FAILED", "#e53935", "white")
     FLASH_MS = 700
 
-    def __init__(self, proc, tty_fd, embed, quiet, idle):
+    def __init__(self, proc, tty_fd, embed, quiet, idle, log_keys):
         self.proc, self.tty_fd = proc, tty_fd
         self.quiet, self.idle = quiet, idle  # auto freeze rules (seconds, 0 = off)
         self.embedded = None  # host window id of the app's main window in the area
@@ -967,7 +1143,13 @@ class Controller:
             # Keys reach the control window, not the frozen app, while the cover is over it
             r.bind("<Key>", self.wake)
             self.area.bind("<Visibility>", self.on_visibility)
-            self.hostx.grab_paste_keys(self.area.winfo_id())
+            # Tk sends the area's creation to the X server only when it flushes; the grab goes
+            # over another connection (HostX) and would find no such window (BadWindow)
+            r.update_idletasks()
+            for failure in self.hostx.grab_paste_keys(self.area.winfo_id()):
+                event(f"Ctrl-V paste in: {failure}")
+            if log_keys and not self.hostx.log_keys(self.area.winfo_id()):
+                event("--log-keys: no XInput2 2.2 on the desktop's X server; no key log")
             r.tk.createfilehandler(self.hostx.fileno(), tkinter.READABLE, self.on_hostx)
 
         if tty_fd is not None:
@@ -1334,9 +1516,14 @@ def main():
     ap.add_argument("--idle", type=duration, default=duration("15m"),
                     help="auto freeze after this long without input, even with redraws "
                          "(default 15m, 0 disables)")
+    ap.add_argument("--log-keys", action="store_true",
+                    help="xpra: log keys typed into the app (not letters and digits without a "
+                         "held modifier), to debug the Ctrl-V paste in")
     ap.add_argument("dirs", nargs="*", metavar="DIR", help="directory to share read-write")
     args = ap.parse_args()
 
+    if args.log_keys and args.x11 != "xpra":
+        die("--log-keys works with --x11 xpra only.")
     if not re.fullmatch(r"\d+x\d+", args.screen):
         die(f"bad --screen '{args.screen}' (use e.g. 1600x1000)")
     if not os.environ.get("DISPLAY"):
@@ -1385,7 +1572,7 @@ def main():
     controller = None
     try:
         controller = Controller(proc, tty_fd, embed=args.x11 == "xpra", quiet=args.quiet,
-                                idle=args.idle)
+                                idle=args.idle, log_keys=args.log_keys)
         event(f"started (pid {proc.pid})")
         if tty_fd is not None:
             tty.setcbreak(tty_fd)
