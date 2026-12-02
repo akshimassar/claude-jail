@@ -97,7 +97,7 @@ MAX_INSTANCES = 4
 QUIET = 60
 IDLE = 15 * 60
 # Autonomous agent (menu: a): QUIET instead; IDLE becomes the quarter hours chosen
-AUTONOMOUS_QUIET = 15 * 60
+AUTONOMOUS_QUIET = 5 * 60
 # While frozen, how often to check for an external thaw (claude-freeze thaw)
 FROZEN_RECHECK = 5
 # After a thaw with a resize while frozen: how long claude sees one column less, so it redraws
