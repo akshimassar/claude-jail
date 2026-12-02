@@ -136,14 +136,27 @@ def systemctl(*args):
     return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True)
 
 
+def failure(r):
+    """Error message of a finished command (text output), or None if it worked: the first line
+    of its error output (later lines, e.g. of X errors, carry serial numbers that would make
+    each attempt's message new to outcome)."""
+    if not r.returncode:
+        return None
+    return next((line.strip() for line in r.stderr.splitlines() if line.strip()),
+                f"exit code {r.returncode}")
+
+
 def scope_props():
-    out = systemctl("show", "-pActiveState", "-pFreezerState", "-pMemoryCurrent",
-                    "-pCPUUsageNSec", unit).stdout
-    return dict(line.partition("=")[::2] for line in out.splitlines())
+    r = systemctl("show", "-pActiveState", "-pFreezerState", "-pMemoryCurrent",
+                  "-pCPUUsageNSec", unit)
+    outcome("reading the app's state (systemctl show)", failure(r))
+    return dict(line.partition("=")[::2] for line in r.stdout.splitlines())
 
 
 def scope_pids():
-    cg = systemctl("show", "-p", "ControlGroup", "--value", unit).stdout.strip()
+    r = systemctl("show", "-p", "ControlGroup", "--value", unit)
+    outcome("listing the app's processes (systemctl show)", failure(r))
+    cg = r.stdout.strip()
     pids = []
     if not cg:
         return pids
@@ -190,23 +203,31 @@ def app_windows(target):
     """Number of visible app windows on the app's X display, or None if it cannot be asked.
     The app's own display, not the desktop: there the window manager unmaps windows on other
     tags or workspaces, which would look like a closed window."""
+    step = "counting the app's windows (xdotool search on its display)"
     try:
         r = subprocess.run(["xdotool", "search", "--onlyvisible", "--class", APP_WINDOW_CLASS],
                            env=x_env(target), capture_output=True,
                            text=True, timeout=3)
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired) as e:
+        outcome(step, str(e))
         return None
     if r.returncode not in (0, 1):  # 1: no window found
+        outcome(step, failure(r))
         return None
+    outcome(step)
     return len(r.stdout.split())
 
 
 def host_xdotool(*args):
-    """xdotool on the host desktop (this program's DISPLAY); stdout, or "" on failure."""
+    """xdotool on the host desktop (this program's DISPLAY); stdout, or "" on failure (logged,
+    see outcome; a search that finds nothing is no failure)."""
+    step = f"xdotool {args[0]} on the desktop"
     try:
         r = subprocess.run(["xdotool", *args], capture_output=True, text=True, timeout=3)
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired) as e:
+        outcome(step, str(e))
         return ""
+    outcome(step, None if args[0] == "search" and r.returncode == 1 else failure(r))
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
@@ -418,13 +439,17 @@ class HostX:
         keys and pointer movement (hand cursor), so they do not reach windows below."""
         a = self.SetAttributes()
         a.event_mask = self.BUTTON_PRESS_MASK | self.KEY_PRESS_MASK
-        a.cursor = self.x.XCreateFontCursor(self.d, self.XC_HAND2)
-        wid = self.x.XCreateWindow(self.d, ctypes.c_ulong(int(parent)), 0, 0, max(width, 1),
-                                   max(height, 1), 0, 0, self.INPUT_ONLY, None,
-                                   ctypes.c_ulong(self.CW_EVENT_MASK | self.CW_CURSOR),
-                                   ctypes.byref(a))
-        self.x.XMapRaised(self.d, ctypes.c_ulong(wid))
-        self.x.XFlush(self.d)
+        wid = None
+
+        def create():
+            nonlocal wid
+            a.cursor = self.x.XCreateFontCursor(self.d, self.XC_HAND2)
+            wid = self.x.XCreateWindow(self.d, ctypes.c_ulong(int(parent)), 0, 0, max(width, 1),
+                                       max(height, 1), 0, 0, self.INPUT_ONLY, None,
+                                       ctypes.c_ulong(self.CW_EVENT_MASK | self.CW_CURSOR),
+                                       ctypes.byref(a))
+            self.x.XMapRaised(self.d, ctypes.c_ulong(wid))
+        outcome("creating the hover-off window", "; ".join(self.checked(create)) or None)
         return wid
 
     def grab_paste_keys(self, wid):
@@ -537,12 +562,13 @@ class HostX:
               f"{state.group}")
 
     def resize(self, wid, width, height):
-        self.x.XResizeWindow(self.d, ctypes.c_ulong(int(wid)), max(width, 1), max(height, 1))
-        self.x.XFlush(self.d)
+        errors = self.checked(lambda: self.x.XResizeWindow(
+            self.d, ctypes.c_ulong(int(wid)), max(width, 1), max(height, 1)))
+        outcome("resizing the hover-off window", "; ".join(errors) or None)
 
     def destroy(self, wid):
-        self.x.XDestroyWindow(self.d, ctypes.c_ulong(int(wid)))
-        self.x.XFlush(self.d)
+        errors = self.checked(lambda: self.x.XDestroyWindow(self.d, ctypes.c_ulong(int(wid))))
+        outcome("removing the hover-off window", "; ".join(errors) or None)
 
     def read_events(self):
         while self.x.XPending(self.d):
@@ -821,12 +847,22 @@ def watch_redraw():
 def snapshot(wid):
     """PNG (bytes) of a host window as it is on screen, or None. Read from the host X server,
     which is never frozen, so it works while the app's xpra client is frozen."""
+    step = "snapshot for the freeze cover (import)"
     try:
         shot = subprocess.run(["import", "-silent", "-window", wid, "png:-"], capture_output=True,
                               timeout=5)
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired) as e:
+        outcome(step, str(e))
         return None
-    return shot.stdout if shot.returncode == 0 and shot.stdout else None
+    if shot.returncode:
+        outcome(step, shot.stderr.decode(errors="replace").strip()
+                or f"exit code {shot.returncode}")
+        return None
+    if not shot.stdout:
+        outcome(step, "no image")
+        return None
+    outcome(step)
+    return shot.stdout
 
 
 def fmt_secs(secs):
@@ -868,6 +904,21 @@ def output(line):
 
 def event(msg):
     output(f"{time.strftime('%H:%M:%S')} {msg}")
+
+
+# Steps that run again and again (every tick) and fail now: step -> error message
+failing = {}
+
+
+def outcome(step, error=None):
+    """Log a repeated step's failure (`error`) when it starts or its message changes, and the
+    step working again, not each attempt."""
+    if error:
+        if failing.get(step) != error:
+            event(f"{step} failed: {error}")
+        failing[step] = error
+    elif failing.pop(step, None) is not None:
+        event(f"{step} works again")
 
 
 def show_log(lines=20):
@@ -984,11 +1035,19 @@ def run_in_scope(cmd):
             try:
                 with socket.socket(socket.AF_UNIX) as s:
                     s.connect(str(xpra_socket))
-                client = subprocess.Popen(["xpra", "attach", "--reconnect=no",
-                                           f"socket://{xpra_socket}"],
-                                          stdin=subprocess.DEVNULL)
             except OSError:
                 pass  # not listening yet
+            else:
+                try:
+                    client = subprocess.Popen(["xpra", "attach", "--reconnect=no",
+                                               f"socket://{xpra_socket}"],
+                                              stdin=subprocess.DEVNULL)
+                except OSError as e:
+                    # Without the client the app cannot be reached: end; the launcher then
+                    # stops the scope
+                    print(f"claude-desktop: cannot start the xpra client: {e}", file=sys.stderr,
+                          flush=True)
+                    sys.exit(1)
         time.sleep(0.5)
     if client is not None and client.poll() is None:
         client.kill()
@@ -1110,6 +1169,7 @@ class Controller:
         self.catcher = None  # input-only window over the app while hover is off
         self.catcher_since = None  # when hover went off
         self.redraw_watcher = None
+        self.watcher_error = None  # last line the activity watcher printed that is no report
         self.message_style = ("", *self.OTHER_COLOR)  # the bar's middle by state (show_message)
         self.flash = None  # (text, background, text color) shown there instead for FLASH_MS
         self.state, self.last_state, self.since = "starting", None, time.time()
@@ -1224,8 +1284,9 @@ class Controller:
             return
         self.redraw_watcher = subprocess.Popen(
             [sys.executable, "-I", os.path.abspath(__file__), "--watch-redraw"],
-            env=x_env(target), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env=x_env(target), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             start_new_session=True)
+        self.watcher_error = None
         self.root.tk.createfilehandler(self.redraw_watcher.stdout, tkinter.READABLE,
                                        self.on_redraw)
 
@@ -1233,13 +1294,19 @@ class Controller:
         data = os.read(f.fileno(), 4096)
         if not data:  # the watcher ended (display gone); restarted by a later tick
             self.root.tk.deletefilehandler(f)
+            if self.watcher_error:
+                outcome("activity watcher (--watch-redraw)", self.watcher_error)
             return
         for line in data.decode(errors="replace").splitlines():
             kind, _, value = line.partition(" ")
             try:
                 t = float(value)
             except ValueError:
+                # Not one of its reports: an error message (the last line of one, if several)
+                if line.strip():
+                    self.watcher_error = line.strip()
                 continue
+            outcome("activity watcher (--watch-redraw)")
             if kind == "redraw":
                 self.last_redraw = t
             elif kind == "input":
@@ -1417,7 +1484,8 @@ class Controller:
         if self.finished:
             return
         if self.proc.poll() is not None:
-            self.finish("app exited")
+            rc = self.proc.returncode
+            self.finish("app exited" + (f" (exit code {rc}; see {log_path})" if rc else ""))
             return
         p = scope_props()
         now = time.time()
