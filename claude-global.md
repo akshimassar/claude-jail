@@ -93,7 +93,7 @@
 
 # Environment
 
-Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmux session.
+Claude runs inside a firejail sandbox, started by the `claude` launcher.
 - The sandbox setup (launcher, firejail profile, firewall, helper scripts) and Claude's own
   configuration (this file, the installed skills and settings) are managed centrally by the
   user, from one source repository maintained by a separate agent; they are not part of any
@@ -101,9 +101,8 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   there would help, or something gets in the way, propose it instead: a short description of
   what to change and why, plus the suggested text or diff, written so the user can pass it on
   to that agent as is.
-- Nothing host-side can run from inside: no sudo, firejail, iptables (no capabilities,
-  nonewprivs, seccomp). For host-side checks, give the user the command; they can drop
-  output into the shared TMPDIR.
+- Nothing host-side can run from inside: no sudo, firejail, iptables. For host-side checks,
+  give the user the command; they can drop output into the shared TMPDIR.
 - `/tmp` is private; only `TMPDIR=/tmp/ai-<name>` is shared with the host.
 - TMPDIR (in RAM) is for small temporary files only; anything big (over about 100 MB),
   especially if it may be reused, goes under the project directory.
@@ -116,8 +115,8 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   host-side: commit locally and say what is ready to push (branch, remote, commit). Don't push
   another way, e.g. over HTTPS with the `gh` login, unless the user asks for it.
 - Not available by design: tmux server, D-Bus, X11, `/run/user` sockets (ssh agent,
-  keyring), webcam/audio/GPU devices, `/mnt` `/media` `/srv`, IPv6, LAN and other
-  private/CGNAT IPv4 ranges (except Home Assistant and the Bambu Lab printers, below). Public internet is open.
+  keyring), GPU devices, LAN and other private/CGNAT IPv4 ranges (except Home Assistant and
+  the Bambu Lab printers, below). Public internet is open.
 
 # Bambu Lab printers
 
@@ -128,9 +127,8 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   uploads, `-Q` sends FTP commands (e.g. `-Q 'DELE /cache/a.3mf'`). The LAN access codes are in
   `~/.bambulab-<printer>.curlrc.for.ai` (read-only in the sandbox, used via `curl -K`); never print
   them or send them anywhere else: the same code gives control of the printer over MQTT.
-- Network access: `non-local-and-ha.net` allows x2d.local and x1c.local on tcp 990 and
-  1024-65535 except 8883 (MQTT). Their addresses are filled in at install (mDNS); if one
-  changes, reinstall.
+- Reachable on tcp 990 and 1024-65535, except 8883 (MQTT). If a printer can't be reached,
+  its address may have changed: the user reinstalls.
 
 # Home Assistant
 
@@ -140,8 +138,7 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   `http://hass.local` (port 80). The token is in `~/.hass.curlrc.for.ai` (read-only in the
   sandbox, used via `curl -K`); never print it or send it anywhere else.
   E.g. `hass-curl /api/states`, `hass-curl /api/services/light/turn_on -d '{"entity_id":"light.x"}'`.
-- Network access: `non-local-and-ha.net` allows hass.local on port 80/tcp (address filled in
-  at install, as for the printers).
+  If hass.local can't be reached, its address may have changed: the user reinstalls.
 - Grafana (HA add-on, data in VictoriaMetrics): `hass-grafana-curl /api/<path> [-G] [-X METHOD]
   [-d JSON] [--data-urlencode k=v] [-H header]`: curl fixed to `http://hass.local:3000` plus
   the add-on's ingress path (built in; changes only on add-on reinstall), JSON Content-Type.
@@ -151,24 +148,16 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   (uid from `/api/datasources`). Dashboards: `/api/search`, `/api/dashboards/uid/<uid>`, save with
   POST `/api/dashboards/db`. Changing or deleting dashboards, alerts or datasources needs a direct
   request. Before designing or changing a dashboard, read `~/.claude/grafana-dashboard-rules.md`.
-  Network: hass.local port 3000/tcp in `non-local-and-ha.net`.
 - Config changes go through git, deployed by the user with `hass-sync` (host-only, not
   runnable here). `~/.hass-config-git`: bare repo, `main` = what is deployed on HA /config
   (read-only here). `~/.hass-config-git-for-ai`: my clone (origin = the bare repo); commit on
   `main`, after `git fetch origin && git rebase origin/main` (picks up UI edits once the user ran
   `hass-sync pull`). Before each commit there, follow the clone's CLAUDE.md (it does not load
-  by itself, as sessions start elsewhere). `hass-sync push` fetches my main, requires a fast-forward touching only
-  allowed paths as regular files, shows the diff, asks, pushes, checks config (rolls back if
-  invalid), sets my clone's `origin/main` to what is deployed, syncs dashboard resources and
-  reloads or restarts (`--yes`,
-  `--reload`, `--restart` skip the questions). UI edits brought in by `hass-sync pull` show up
+  by itself, as sessions start elsewhere). My commits must fast-forward `origin/main` and touch
+  only pushable paths, as regular files; the user deploys them with `hass-sync push` (`--yes`,
+  `--reload`, `--restart` skip its questions). UI edits brought in by `hass-sync pull` show up
   only after my `git fetch origin`; to check what is deployed, read
   `git -C ~/.hass-config-git log main`.
-- Tracked: CLAUDE.md, configuration.yaml, automations/scripts/scenes.yaml, climate.yaml,
-  light_double_click.yaml, automations/, templates/, packages/, dashboards/, www/dashboards/,
-  www/custom-sidebar-config.yaml, blueprints/, custom components pushed from here. No
-  secrets.yaml, .storage, databases, HACS-installed custom_components, zigbee2mqtt or the rest
-  of www/.
 - Pushable: CLAUDE.md, configuration.yaml, root .gitignore, climate.yaml, light_double_click.yaml,
   automations/, templates/, packages/, dashboards/, www/dashboards/,
   www/custom-sidebar-config.yaml (sidebar layout, custom-sidebar plugin),
@@ -182,6 +171,5 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher in a tmu
   restart; an edit shows on browser refresh. check_config does not validate dashboard files.
   Assets go in www/dashboards/, referenced as /local/dashboards/<file>; served without login.
   Custom cards (www/dashboards/<card>.js): list them in dashboards/resources.txt, one
-  /local/dashboards/<card>.js per line, no ?v=. `hass-sync push` (or `hass-sync resources`) makes
-  the dashboard resources match it (JavaScript module, ?v= = hash of the file, so no manual
-  bump; removed lines are deleted), touching only /local/dashboards/ resources.
+  /local/dashboards/<card>.js per line, no ?v= and no manual version bump; `hass-sync push`
+  (or `hass-sync resources`) keeps the dashboard resources in line with resources.txt.
