@@ -688,6 +688,9 @@ for _n in range(2, MAX_INSTANCES + 1):
 PANE_AUTONOMOUS = "@claude-autonomous"
 # "⏰" after that while one does
 AUTONOMOUS_FLAG = "#{?#{W:#{P:#{?#{" + PANE_AUTONOMOUS + "},x,}}},⏰,}"
+# The session name as shown in the terminal title and the status bar: "👾 " in place of its
+# "AI-" prefix (the session itself keeps the typeable name)
+SESSION_LABEL = "#{s/^AI-/👾 /:session_name}"
 
 
 def mark_pane(on):
@@ -698,8 +701,8 @@ def mark_pane(on):
                         option, *([value] if on else [])], capture_output=True)
     if on:
         flags = INSTANCES_FLAG + AUTONOMOUS_FLAG
-        for option, value in (("set-titles-string", f"#S{flags}"),
-                              ("status-left", f"[#S{flags}] ")):
+        for option, value in (("set-titles-string", SESSION_LABEL + flags),
+                              ("status-left", f"[{SESSION_LABEL}{flags}] ")):
             subprocess.run(["tmux", "set-option", "-t", tmux_pane, option, value],
                            capture_output=True)
     else:
