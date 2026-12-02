@@ -5,13 +5,13 @@ claude-freeze watch, so the tmux session has no freeze window).
 
 Keys (claude does not get them):
   Ctrl-E  the launcher's menu, in place of claude's screen: r restarts claude (with the last
-          conversation), n refreshes the dynamic access (claude-access dynamic, all sandboxes;
-          only when ~/.config/claude-access/dynamic-hosts lists hosts), e starts a new instance,
-          1-4 switch to that instance, Ctrl-E again goes to the previous instance (below),
-          Ctrl-Q quits the whole tmux session (below), Esc or Enter goes back. Under it, the
-          status (STATUS): claude-freeze report, and claude-access status when hosts are listed.
-          Claude's screen comes back unchanged (the terminal's alternate screen, or a tmux
-          capture-pane copy when claude is on it).
+          conversation), n restarts it with a new conversation, d refreshes the dynamic access
+          (claude-access dynamic, all sandboxes; only when ~/.config/claude-access/dynamic-hosts
+          lists hosts), e starts a new instance, 1-4 switch to that instance, Ctrl-E again goes
+          to the previous instance (below), Ctrl-Q quits the whole tmux session (below), Esc or
+          Enter goes back. Under it, the status (STATUS): claude-freeze report, and
+          claude-access status when hosts are listed. Claude's screen comes back unchanged (the
+          terminal's alternate screen, or a tmux capture-pane copy when claude is on it).
   Ctrl-S  copy tmux's most recent paste buffer to the X clipboard and primary selection.
 While frozen, FROZEN is written over the cursor's line, from the cursor on; the rest of
 claude's screen stays as it is. Any key thaws and is passed on as usual, except Enter (it would
@@ -888,11 +888,13 @@ STATUS = [
     ("sandboxes", sandbox_status),
 ] + ([("dynamic access", lambda: access_cmd("status", timeout=20))] if dynamic_hosts() else [])
 
-# The Ctrl-E menu: key, label, action ("restart", or a function returning its output as text)
+# The Ctrl-E menu: key, label, action ("restart", "new", "autonomous", or a function returning
+# its output as text)
 MENU = [
     (b"r", "restart claude (with the last conversation)", "restart"),
+    (b"n", "new conversation: restart claude without resuming", "new"),
     (b"a", "autonomous agent: freeze after N quarter hours without input", "autonomous"),
-] + ([(b"n", "network: refresh dynamic access (all sandboxes)", lambda: access_cmd("dynamic"))]
+] + ([(b"d", "network: refresh dynamic access (all sandboxes)", lambda: access_cmd("dynamic"))]
      if dynamic_hosts() else [])
 
 
@@ -997,7 +999,7 @@ class Run:
     # --- input ----------------------------------------------------------------
 
     def on_input(self, data):
-        """Pass keys on, except the launcher's. Returns "restart", "quit" or None."""
+        """Pass keys on, except the launcher's. Returns "restart", "new", "quit" or None."""
         if keylog:
             log(f"input {data.hex(' ')} {bytes(data)!r}")
         if passive(data):
@@ -1228,7 +1230,7 @@ class Run:
         return True
 
     def menu_key(self, data):
-        """A key in the menu. Returns "restart", "quit" or None."""
+        """A key in the menu. Returns "restart", "new", "quit" or None."""
         if self.menu.pop("ask", False) and self.autonomous_key(data):
             return None
         if data in QUIT_KEYS:
@@ -1252,9 +1254,9 @@ class Run:
         for key, label, action in MENU:
             if data.lower() != key:
                 continue
-            if action == "restart":
+            if action in ("restart", "new"):
                 self.close_menu()
-                return "restart"
+                return action
             if action == "autonomous" and self.autonomous():
                 self.set_rules(QUIET, IDLE)
                 self.close_menu()
@@ -1364,7 +1366,8 @@ class Run:
     # --- loop -----------------------------------------------------------------
 
     def loop(self):
-        """Run until claude exits ("exit"), the menu restarts it ("restart") or quits ("quit")."""
+        """Run until claude exits ("exit"), the menu restarts it ("restart", "new": without
+        resuming) or quits ("quit")."""
         open_ = True
         while True:
             now = time.monotonic()
@@ -1478,8 +1481,9 @@ quit_session = False
 mark_pane(True)
 try:
     tty.setraw(in_fd)
-    term_write(f"{start_msg}\r\n[launcher] Ctrl-E: menu (restart, e: new instance, Ctrl-Q quit; "
-               f"twice: the previous instance), Ctrl-S: copy the tmux buffer to X\r\n")
+    term_write(f"{start_msg}\r\n[launcher] Ctrl-E: menu (restart, n: new conversation, e: new "
+               f"instance, Ctrl-Q quit; twice: the previous instance), Ctrl-S: copy the tmux "
+               f"buffer to X\r\n")
     args = first_args
     while True:
         run = Run(build_cmd(args))
@@ -1502,6 +1506,10 @@ try:
         if action == "restart":
             message("restarting claude with the last conversation")
             args = continue_args
+            continue
+        if action == "new":
+            message("restarting claude with a new conversation")
+            args = remaining_args
             continue
         if other_running():
             message(f"claude exited with code {code} after {fmt_secs(ran)}; "
