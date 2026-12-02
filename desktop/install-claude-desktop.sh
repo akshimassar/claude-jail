@@ -13,7 +13,7 @@
 # the installed copy, ask, back up. The profile uses non-local.net and non-local6.net, which
 # install-claude.sh installs.
 #
-# Reads desktop/version and desktop/key.asc from the committed state of this repository, like
+# Reads desktop/version and desktop/key.asc from the main branch of this repository, like
 # install-claude.sh; uncommitted changes are not used.
 #
 #   install-claude-desktop.sh          install the pinned version (no-op if already current)
@@ -39,7 +39,7 @@ FINGERPRINT="31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"
 # or attributes (hooks, fsmonitor, filters) could run commands here.
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-git clone -q "file://$REPO" "$TMP/src"
+git clone -q --branch main --single-branch "file://$REPO" "$TMP/src"
 SRC="$TMP/src/desktop"
 echo "using      $(git -C "$TMP/src" log --oneline -1)"
 

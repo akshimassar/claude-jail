@@ -27,8 +27,9 @@ instead of proposing changes.
   Edit the copies here, not the installed ones (`~/.claude/CLAUDE.md` is writable from the
   sandbox, but a direct edit gets overwritten). The user installs them on the host with
   `install-claude.sh` (shows a diff per file, asks, backs up) and restarts the session.
-  The installer installs from a fresh clone of the last commit, so changes must be committed
-  before the user installs; uncommitted edits are not picked up.
+  The installer installs from a fresh clone of the last commit on `main` (whichever branch is
+  checked out), so changes must be committed there before the user installs; uncommitted
+  edits are not picked up.
 - Commit each change right away, without asking. A later change that belongs to an earlier
   commit (a fix or follow-up to it) amends that commit instead of adding a new one, as long as
   it is not on `origin` yet nor mirrored to `public` (`public-source`); otherwise it is a new

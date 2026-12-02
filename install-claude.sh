@@ -1,6 +1,7 @@
 #!/bin/bash
 # Install the Claude firejail launcher, profile, netfilter, global CLAUDE.md, skills and agents from the committed
-# state of this directory (its current branch); uncommitted changes are not installed.
+# state of this directory's main branch, whichever branch is checked out; uncommitted changes
+# are not installed.
 # For each file: show a colored diff against the installed copy (a missing file counts
 # as empty), ask before replacing, and back up the existing file when it differs.
 # A name ending in .in is a Jinja2 template, rendered first (render-template: ip("<host>") is
@@ -19,7 +20,7 @@ REPO="$(cd "$(dirname "$0")" && pwd -P)"
 # and its .git config or attributes (hooks, fsmonitor, filters) could run commands here.
 SRC="$(mktemp -d)"
 trap 'rm -rf "$SRC"' EXIT
-git clone -q "file://$REPO" "$SRC"
+git clone -q --branch main --single-branch "file://$REPO" "$SRC"
 echo "installing $(git -C "$SRC" log --oneline -1)"
 BIN_DIR="${CLAUDE_BIN_DIR:-$HOME/local/bin}"
 FJ_DIR="${CLAUDE_FIREJAIL_DIR:-$HOME/.config/firejail}"
