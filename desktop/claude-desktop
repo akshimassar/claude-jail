@@ -13,6 +13,9 @@ started from a terminal, it also shows a status line there and reads single keys
   p paste in: copy the desktop's current clipboard into the app's clipboard and primary
     selection (paste there with Ctrl-V or the middle button); the app never reads the desktop
     clipboard itself, it only gets what p sends
+Before each freeze, the desktop's clipboard and primary selection are taken over from the app
+where it owns them (copied in it last): their text is then served from outside the frozen app,
+so reading them does not hang (xclip -o, pass -c); anything but text is dropped.
 With xpra, Ctrl-V (and Ctrl-Shift-V) in the app's window in the control window pastes in first:
 the key is taken from the app, the clipboard sent in, then the key typed into the app's display.
 The middle of the status line flashes green for each paste in, red when it failed.
@@ -934,7 +937,93 @@ def show_log(lines=20):
     output("---")
 
 
+class XResClientIdSpec(ctypes.Structure):
+    _fields_ = [("client", ctypes.c_ulong), ("mask", ctypes.c_uint)]
+
+
+class XResClientIdValue(ctypes.Structure):
+    _fields_ = [("spec", XResClientIdSpec), ("length", ctypes.c_long),
+                ("value", ctypes.c_void_p)]
+
+
+XRES_CLIENT_ID_PID_MASK = 2
+
+
+def selection_owner_pids(selections):
+    """{selection: PID of the process owning it on the desktop, or None (no owner, or the X
+    server cannot tell)}, by the owner window's client (X resource extension, libXRes)."""
+    pids = dict.fromkeys(selections)
+    x = ctypes.cdll.LoadLibrary("libX11.so.6")
+    xres = ctypes.cdll.LoadLibrary("libXRes.so.1")
+    x.XOpenDisplay.restype = ctypes.c_void_p
+    x.XInternAtom.restype = ctypes.c_ulong
+    x.XGetSelectionOwner.restype = ctypes.c_ulong
+    d = ctypes.c_void_p(x.XOpenDisplay(None))
+    if not d.value:
+        return pids
+    try:
+        unused = ctypes.c_int()
+        if not xres.XResQueryExtension(d, ctypes.byref(unused), ctypes.byref(unused)):
+            return pids
+        for selection in selections:
+            owner = x.XGetSelectionOwner(d, ctypes.c_ulong(
+                x.XInternAtom(d, selection.upper().encode(), 0)))
+            if not owner:
+                continue
+            spec = XResClientIdSpec(owner, XRES_CLIENT_ID_PID_MASK)
+            n, ids = ctypes.c_long(), ctypes.POINTER(XResClientIdValue)()
+            if xres.XResQueryClientIds(d, ctypes.c_long(1), ctypes.byref(spec), ctypes.byref(n),
+                                       ctypes.byref(ids)):
+                continue
+            for i in range(n.value):
+                pid = xres.XResGetClientPid(ctypes.byref(ids[i]))
+                if pid > 0:
+                    pids[selection] = pid
+            xres.XResClientIdsDestroy(n, ids)
+    finally:
+        x.XCloseDisplay(d)
+    return pids
+
+
+def take_over_selections():
+    """Take the desktop's clipboard and primary selection over from the app, where it owns
+    them (what was last copied in it: with xpra, its client in the scope owns them). Frozen, the
+    owner would never answer, and every program reading the selection (xclip -o, pass -c) would
+    hang. So, while the app still answers, its text is read and served by an xclip on the
+    desktop, outside the scope (it forks and runs until something else is copied); what is not
+    text is dropped, leaving the selection empty."""
+    try:
+        owners = selection_owner_pids(("clipboard", "primary"))
+    except OSError as e:
+        outcome("finding the owners of the desktop clipboard (libXRes)", str(e))
+        return
+    outcome("finding the owners of the desktop clipboard (libXRes)")
+    ours = set(scope_pids())
+    for selection, pid in owners.items():
+        if pid not in ours:
+            continue
+        try:
+            r = subprocess.run(["xclip", "-o", "-selection", selection], capture_output=True,
+                               timeout=3)
+            text = b"" if r.returncode else r.stdout
+        except (OSError, subprocess.TimeoutExpired):
+            text = b""
+        try:
+            # Output to /dev/null: the forked xclip would hold pipes open and block run().
+            w = subprocess.run(["xclip", "-i", "-selection", selection], input=text,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+            error = f"exit code {w.returncode}" if w.returncode else None
+        except (OSError, subprocess.TimeoutExpired) as e:
+            error = str(e)
+        if error:
+            event(f"taking the {selection} over from the app failed: {error}")
+        else:
+            event(f"{selection} taken over from the app before freezing: "
+                  + (f"{len(text)} bytes of text" if text else "emptied (no text)"))
+
+
 def freeze():
+    take_over_selections()
     r = systemctl("freeze", unit)
     if r.returncode:
         event(f"freeze failed: {r.stderr.strip()}")
