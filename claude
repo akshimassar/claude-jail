@@ -55,7 +55,14 @@ Auto freeze: after QUIET without input or output, or after IDLE without input ev
 many quarter hours (15m-2h15m) and QUIET becomes AUTONOMOUS_QUIET, for this instance only, until
 its first freeze or claude restarts, or a in the menu again (the menu closes after the digit,
 and after a that turns it off); meanwhile the session name in the terminal title and the status
-bar ends in "⏰". Claude starts with --continue (the last conversation in this directory) when
+bar ends in "⏰".
+
+Pending review: three Claude Code hooks (settings.json: Stop, StopFailure, PermissionRequest)
+write their JSON input, one line each, into a named pipe of this instance (TMPDIR/<jail>.events,
+passed in as CLAUDE_LAUNCHER_EVENTS). Each is logged, and the session name in the terminal title
+and the status bar gets this instance's icon (PENDING_ICONS: 💡 claude finished, ❗ the turn ended
+on an API error, ❓ it asks for permission), the last event's, until a key is passed on to claude.
+Claude starts with --continue (the last conversation in this directory) when
 there is one (a transcript in ~/.claude/projects/<dir>). When claude exits, nothing happens
 until a key: Enter restarts it with --continue, n starts a new conversation, q quits. If the
 command line already has -c/--continue or -r/--resume, it is used unchanged. Events and claude's
@@ -67,6 +74,7 @@ sandbox of their own (ai-<name>-cmd), in the foreground, without tmux, keys or r
 directory of that name in the current directory wins: claude starts there as usual.
 """
 import fcntl
+import json
 import os
 import pty
 import re
@@ -424,6 +432,10 @@ def refresh_access():
                          start_new_session=True)
 
 
+# The hooks' named pipe (Pending review); only with the proxy below, which reads it
+events_path = None
+
+
 def build_cmd(args):
     """The sandbox command line, running claude-bin with *args*."""
     if has_explicit_target:
@@ -444,6 +456,7 @@ def build_cmd(args):
         f"--whitelist={cwd}",
         f"--whitelist={jail_tmp}",
         f"--env=TMPDIR={jail_tmp}",
+        *([f"--env=CLAUDE_LAUNCHER_EVENTS={events_path}"] if events_path else []),
         # Full-screen mode always: without it, a start can fall back to the classic one
         "--env=CLAUDE_CODE_NO_FLICKER=1",
         "--",
@@ -482,6 +495,12 @@ if not sys.stdin.isatty() or not sys.stdout.isatty():
 unit = f"{jail_name}.scope"
 in_fd, out_fd = sys.stdin.fileno(), sys.stdout.fileno()
 log_path = jail_tmp / "launcher.log"
+# The hooks' named pipe, made anew at each start. Opened read-write, so it never
+# reads end-of-file and a hook's open never waits.
+events_path = jail_tmp / f"{jail_name}.events"
+events_path.unlink(missing_ok=True)
+os.mkfifo(events_path, 0o600)
+events_fd = os.open(events_path, os.O_RDWR | os.O_NONBLOCK)
 tmux_pane = os.environ.get("TMUX_PANE")
 keylog = os.environ.get("CLAUDE_KEYLOG") == "1"
 
@@ -688,6 +707,11 @@ for _n in range(2, MAX_INSTANCES + 1):
 PANE_AUTONOMOUS = "@claude-autonomous"
 # "⏰" after that while one does
 AUTONOMOUS_FLAG = "#{?#{W:#{P:#{?#{" + PANE_AUTONOMOUS + "},x,}}},⏰,}"
+# A pane's pending-review icon (pane option, the icon as value), and all of them after that
+PANE_PENDING = "@claude-pending"
+PENDING_FLAG = "#{W:#{P:#{" + PANE_PENDING + "}}}"
+# The icon for each hook event, as hook_event_name gives it
+PENDING_ICONS = {"Stop": "💡", "StopFailure": "❗", "PermissionRequest": "❓"}
 # The session name as shown in the terminal title and the status bar: "👾 " in place of its
 # "AI-" prefix (the session itself keeps the typeable name)
 SESSION_LABEL = "#{s/^AI-/👾 /:session_name}"
@@ -700,14 +724,15 @@ def mark_pane(on):
         subprocess.run(["tmux", "set-option", "-p", *([] if on else ["-u"]), "-t", tmux_pane,
                         option, *([value] if on else [])], capture_output=True)
     if on:
-        flags = INSTANCES_FLAG + AUTONOMOUS_FLAG
+        flags = INSTANCES_FLAG + AUTONOMOUS_FLAG + PENDING_FLAG
         for option, value in (("set-titles-string", SESSION_LABEL + flags),
                               ("status-left", f"[{SESSION_LABEL}{flags}] ")):
             subprocess.run(["tmux", "set-option", "-t", tmux_pane, option, value],
                            capture_output=True)
     else:
-        subprocess.run(["tmux", "set-option", "-p", "-u", "-t", tmux_pane, PANE_AUTONOMOUS],
-                       capture_output=True)
+        for option in (PANE_AUTONOMOUS, PANE_PENDING):
+            subprocess.run(["tmux", "set-option", "-p", "-u", "-t", tmux_pane, option],
+                           capture_output=True)
     refresh_clients()
 
 
@@ -717,6 +742,15 @@ def mark_autonomous(on):
         return
     subprocess.run(["tmux", "set-option", "-p", *([] if on else ["-u"]), "-t", tmux_pane,
                     PANE_AUTONOMOUS, *(["1"] if on else [])], capture_output=True)
+    refresh_clients()
+
+
+def mark_pending(icon):
+    """This instance's pending-review icon after the session name (None: none)."""
+    if not tmux_pane:
+        return
+    subprocess.run(["tmux", "set-option", "-p", *([] if icon else ["-u"]), "-t", tmux_pane,
+                    PANE_PENDING, *([icon] if icon else [])], capture_output=True)
     refresh_clients()
 
 
@@ -948,6 +982,8 @@ class Run:
         self.hidden = False         # the pane is hidden behind another instance's zoomed one
         self.resize_due = None      # after such a thaw: when claude gets the real size back
         self.next_check = 0
+        self.events = bytearray()   # the hooks' input, up to an incomplete line
+        self.pending = None         # this instance's pending-review icon
         self.set_rules(QUIET, IDLE)  # the auto freeze rules (autonomous agent: menu a)
         log(f"started pid {self.proc.pid}")
 
@@ -995,6 +1031,32 @@ class Run:
             if not data:
                 return False
             self.on_output(data)
+
+    # --- hooks ----------------------------------------------------------------
+
+    def read_events(self):
+        """The hooks' JSON lines from the named pipe: logged, the last one's icon shown."""
+        try:
+            while chunk := os.read(events_fd, 65536):
+                self.events += chunk
+        except BlockingIOError:
+            pass
+        *lines, rest = self.events.split(b"\n")
+        self.events = bytearray(rest)
+        for line in lines:
+            text = line.decode(errors="replace")
+            log(f"hook {text}")
+            try:
+                event = json.loads(text).get("hook_event_name")
+            except (ValueError, AttributeError):
+                continue
+            if event in PENDING_ICONS:
+                self.set_pending(PENDING_ICONS[event])
+
+    def set_pending(self, icon):
+        if icon != self.pending:
+            self.pending = icon
+            mark_pending(icon)
 
     # --- input ----------------------------------------------------------------
 
@@ -1044,6 +1106,8 @@ class Run:
             out.append(data[i])
             i += 1
         self.to_child += out
+        if out:
+            self.set_pending(None)  # reviewed
         if menu:
             self.menu_due = time.monotonic() + MENU_WAIT
         return None
@@ -1380,7 +1444,7 @@ class Run:
                 due = None if d is None or self.menu_due else d[0]
             due = min([t for t in (due, self.menu_due, self.resize_due) if t], default=None)
             timeout = None if due is None else max(0, due - now)
-            rlist = [in_fd, wake_r] + ([self.master] if open_ else [])
+            rlist = [in_fd, wake_r, events_fd] + ([self.master] if open_ else [])
             wlist = [self.master] if open_ and self.to_child and not self.frozen else []
             r, w, _ = select.select(rlist, wlist, [], 1 if not open_ else timeout)
             if wake_r in r:
@@ -1394,6 +1458,8 @@ class Run:
                     self.on_resize()
             if self.menu and self.menu.pop("redraw", False):
                 self.draw_menu()  # the status came in
+            if events_fd in r:
+                self.read_events()
             if self.master in r and not self.read_output():
                 open_ = False
             if in_fd in r:

@@ -17,5 +17,37 @@
   "voice": {
     "enabled": true,
     "mode": "hold"
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -p \"$CLAUDE_LAUNCHER_EVENTS\" ] || jq -c . >\"$CLAUDE_LAUNCHER_EVENTS\""
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -p \"$CLAUDE_LAUNCHER_EVENTS\" ] || jq -c . >\"$CLAUDE_LAUNCHER_EVENTS\""
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -p \"$CLAUDE_LAUNCHER_EVENTS\" ] || jq -c . >\"$CLAUDE_LAUNCHER_EVENTS\""
+          }
+        ]
+      }
+    ]
   }
 }
