@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """render-template [--hosts-cache <file>] <template> <output>
 Render a Jinja2 template for install-claude.sh. The template gets one function, ip("<host>"):
-the host's IPv4 address, looked up here (getaddrinfo, so mDNS for .local names), and the values
-of the [options] section in template-options.ini (next to this script) as variables.
+the host's IPv4 address, looked up here (getaddrinfo, so mDNS for .local names; a host that gives
+no answer within LOOKUP_TIMEOUT seconds counts as not resolving), and the values of the [options]
+section in template-options.ini (next to this script) as variables.
 With --hosts-cache, each address looked up is saved to that file (INI, a section per host with
 address and the date resolved), and a host that does not resolve gets its saved address, with a
 warning on stderr (e.g. a printer that is switched off).
@@ -18,10 +19,13 @@ import os
 import socket
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 from jinja2 import StrictUndefined
 from jinja2.sandbox import SandboxedEnvironment
+
+LOOKUP_TIMEOUT = 0.5  # seconds per host; an unanswered mDNS lookup otherwise takes about 10
 
 
 class HostsCache:
@@ -58,9 +62,29 @@ class HostsCache:
         os.replace(tmp, self.path)
 
 
+def lookup(host):
+    """host's IPv4 address; OSError if it does not resolve within LOOKUP_TIMEOUT seconds.
+    getaddrinfo has no timeout, so it runs in a daemon thread, left behind when it takes longer."""
+    result = {}
+
+    def run():
+        try:
+            result["address"] = socket.getaddrinfo(host, None, socket.AF_INET,
+                                                   socket.SOCK_STREAM)[0][4][0]
+        except OSError as e:
+            result["error"] = e
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(LOOKUP_TIMEOUT)
+    if "address" in result:
+        return result["address"]
+    raise result.get("error") or TimeoutError(f"no answer within {LOOKUP_TIMEOUT} s")
+
+
 def ip(host, cache):
     try:
-        address = socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+        address = lookup(host)
     except OSError as e:
         saved = cache.get(host) if cache else None
         if saved is None:
