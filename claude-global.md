@@ -50,8 +50,9 @@
 - The user often discusses the details of one or two items for a few messages; those messages
   don't restate the other open questions and proposals. Once that discussion settles, or a
   message finishes work or makes a new proposal, all open ones are restated briefly, keeping
-  their numbers, so the user can answer without scrolling back. Other earlier items are named,
-  with the number in parentheses.
+  their numbers, so the user can answer without scrolling back. Whenever an item is mentioned
+  again, it is named by what it is, with its number in parentheses, so the sentence reads
+  without the list.
 - An answer longer than about 1000 characters ends with a short **Summary**: the underlying
   fact the rest follows from (the mechanism, cause or principle, in the domain's own terms), not
   a shortened list of the details. Test: knowing it, the reader could work out the details. It
