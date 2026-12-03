@@ -10,7 +10,7 @@ instead of proposing changes.
   claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), claude-global.md, statusline-command.sh, grafana-dashboard-rules.md (installed to ~/.claude), install-settings (+ automode.json: auto mode
   classifier sections, permissions.json: permission rules, settings.json: other settings, all
   installed into ~/.claude/settings.json).
-- Claude desktop app in `desktop/`: install-claude-desktop.sh (separate from install-claude.sh)
+- Claude desktop app in `desktop/`: install-claude-desktop.sh (also run by the home install-claude.sh)
   unpacks the official .deb pinned in `version` into ~/.claude-desktop/install/<version>, with a
   `current` symlink; `--bump` re-pins from the signed apt index (key.asc). It also installs
   claude-desktop (controller: starts the jail; control window, with the app embedded under xpra,

@@ -13,6 +13,7 @@
 # Then install automode.json, permissions.json and settings.json (those that exist) into
 # ~/.claude/settings.json (install-settings: diff, ask, backup; asks before deleting permission
 # rules the repo does not give).
+# Then run desktop/install-claude-desktop.sh (from the same clone) for the Claude desktop app.
 #
 # Env: CLAUDE_BIN_DIR (default ~/local/bin), CLAUDE_FIREJAIL_DIR (default ~/.config/firejail)
 set -eu
@@ -149,6 +150,12 @@ if [ ${#rules[@]} -gt 0 ]; then
   echo
   "$SRC/install-settings" "${rules[@]}"
 fi
+
+# The desktop app: its installer asks per file like above; the app itself is downloaded
+# only when the pinned version is not unpacked yet. A failure does not stop the rest.
+echo
+echo "=== Claude desktop app"
+"$SRC/desktop/install-claude-desktop.sh" || echo "Warning: desktop app install failed" >&2
 
 echo
 echo "Running AI-* sessions keep the old profile until restarted."
