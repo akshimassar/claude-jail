@@ -1,6 +1,7 @@
 # Non-local filter plus Home Assistant (hass.local) and Bambu Lab printers. Used by claude.profile.
 # Template (Jinja2): install-claude.sh fills in ip("<host>") with the host's address
-# (render-template), so an address change needs a reinstall; keep them fixed with DHCP reservations.
+# (render-template; a host that does not resolve gets the address saved in hosts-cache.ini), so
+# an address change needs a reinstall; keep them fixed with DHCP reservations.
 *filter
 :INPUT DROP [0:0]
 :FORWARD DROP [0:0]

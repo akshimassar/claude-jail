@@ -1,25 +1,76 @@
 #!/usr/bin/env python3
-"""render-template <template> <output>
+"""render-template [--hosts-cache <file>] <template> <output>
 Render a Jinja2 template for install-claude.sh. The template gets one function, ip("<host>"):
 the host's IPv4 address, looked up here (getaddrinfo, so mDNS for .local names), and the values
 of the [options] section in template-options.ini (next to this script) as variables.
-A host that does not resolve, or any undefined name, fails the render (exit 1) and writes no
-output.
-Sandboxed environment: the templates come from a repo the AI sandbox can write to."""
+With --hosts-cache, each address looked up is saved to that file (INI, a section per host with
+address and the date resolved), and a host that does not resolve gets its saved address, with a
+warning on stderr (e.g. a printer that is switched off).
+A host that does not resolve and has no saved address, or any undefined name, fails the render
+(exit 1) and writes no output.
+Sandboxed environment: the templates come from a repo the AI sandbox can write to; so does the
+hosts cache, whose addresses must parse as IPv4."""
+import argparse
 import configparser
+import datetime
+import ipaddress
+import os
 import socket
 import sys
+import tempfile
 from pathlib import Path
 
 from jinja2 import StrictUndefined
 from jinja2.sandbox import SandboxedEnvironment
 
 
-def ip(host):
+class HostsCache:
+    """Addresses last resolved, by host, in an INI file: [<host>] address = ..., resolved = ..."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.parser = configparser.ConfigParser(interpolation=None)
+        try:
+            self.parser.read(self.path)
+        except configparser.Error as e:
+            sys.exit(f"render-template: {self.path}: {e}")
+
+    def get(self, host):
+        """(address, date resolved) saved for host, or None."""
+        if not self.parser.has_section(host):
+            return None
+        section = self.parser[host]
+        try:
+            address = str(ipaddress.IPv4Address(section.get("address", "")))
+        except ValueError:
+            sys.exit(f"render-template: {self.path}: [{host}] address is not an IPv4 address")
+        return address, section.get("resolved", "unknown date")
+
+    def put(self, host, address):
+        """Save address for host, dated today; written right away (replacing the file)."""
+        if not self.parser.has_section(host):
+            self.parser.add_section(host)
+        self.parser[host]["address"] = address
+        self.parser[host]["resolved"] = datetime.date.today().isoformat()
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=f".{self.path.name}.")
+        with os.fdopen(fd, "w") as f:
+            self.parser.write(f)
+        os.replace(tmp, self.path)
+
+
+def ip(host, cache):
     try:
-        return socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+        address = socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
     except OSError as e:
-        sys.exit(f"render-template: cannot resolve {host}: {e}")
+        saved = cache.get(host) if cache else None
+        if saved is None:
+            sys.exit(f"render-template: cannot resolve {host}: {e}")
+        print(f"render-template: cannot resolve {host} ({e}), using cached {saved[0]} "
+              f"(resolved {saved[1]})", file=sys.stderr)
+        return saved[0]
+    if cache:
+        cache.put(host, address)
+    return address
 
 
 def options(path):
@@ -34,14 +85,18 @@ def options(path):
     return found
 
 
-if len(sys.argv) != 3:
-    sys.exit("usage: render-template <template> <output>")
-template, output = sys.argv[1:]
+args = argparse.ArgumentParser(description="Render a Jinja2 template for install-claude.sh.")
+args.add_argument("--hosts-cache", metavar="FILE",
+                  help="save addresses looked up; use them for hosts that do not resolve")
+args.add_argument("template")
+args.add_argument("output")
+args = args.parse_args()
+cache = HostsCache(args.hosts_cache) if args.hosts_cache else None
 env = SandboxedEnvironment(undefined=StrictUndefined, keep_trailing_newline=True,
                            autoescape=False)
 env.globals.update(options(Path(__file__).resolve().parent / "template-options.ini"))
-env.globals["ip"] = ip
-with open(template) as f:
+env.globals["ip"] = lambda host: ip(host, cache)
+with open(args.template) as f:
     text = env.from_string(f.read()).render()
-with open(output, "w") as f:
+with open(args.output, "w") as f:
     f.write(text)
