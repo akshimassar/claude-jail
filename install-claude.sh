@@ -54,6 +54,7 @@ skills/be-precise/SKILL.md      $HOME/.claude/skills/be-precise     644 SKILL.md
 skills/human-readable/SKILL.md  $HOME/.claude/skills/human-readable 644 SKILL.md
 skills/change-workflow/SKILL.md $HOME/.claude/skills/change-workflow 644 SKILL.md
 skills/intermediate-self-review/SKILL.md $HOME/.claude/skills/intermediate-self-review 644 SKILL.md
+skills/independent-review/SKILL.md $HOME/.claude/skills/independent-review 644 SKILL.md
 agents/hass-reviewer.md         $HOME/.claude/agents                644 hass-reviewer.md
 agents/independent-code-review.md $HOME/.claude/agents 644 independent-code-review.md
 "
