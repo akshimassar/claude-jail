@@ -43,8 +43,10 @@ cut off claude's alternate screen are lost (no scrollback there), so a frozen cl
 only on thaw, would show up with rows missing. When claude exits while another instance's sandbox
 runs, the launcher closes its pane (tmux unzooms the window then: the panes left are side by side
 again and one is zoomed, the one Ctrl-E twice would go to, or the one shown if this was hidden);
-the last one left asks as below. The session name in the terminal title and the status bar gets a
-"🗿" for each instance beyond the first.
+the last one left asks as below. The session name in the terminal title and the status bar gets
+one icon per instance (INSTANCE_FLAGS): its pending-review icon (below), else "⏰" while it runs as
+autonomous agent, else "🗿", but no 🗿 while it is the only instance. The one shown comes last, the
+one Ctrl-E twice goes to (WINDOW_PREVIOUS) next to it, the others before them.
 
 Ctrl-Q in the menu: SIGTERM to the launchers in the session's other panes (each stops its sandbox
 as on any exit: thaw, SIGTERM, after STOP_TIMEOUT kill), this one stops its own, waits up to
@@ -57,14 +59,13 @@ time of that many quarter hours (15m-2h15m), for this instance only. Each freeze
 spends the time from the last input (or thaw) to the freeze; the mode ends at a freeze that uses
 the credit up, when claude restarts, or with a in the menu again (the menu closes after the
 digit, and after a that turns it off). Meanwhile IDLE becomes the credit left and QUIET becomes
-AUTONOMOUS_QUIET, the menu shows the credit left, and the session name in the terminal title and
-the status bar ends in "⏰".
+AUTONOMOUS_QUIET, the menu shows the credit left, and the instance's icon is "⏰".
 
 Pending review: three Claude Code hooks (settings.json: Stop, StopFailure, PermissionRequest)
 write their JSON input, one line each, into a named pipe of this instance (TMPDIR/<jail>.events,
-passed in as CLAUDE_LAUNCHER_EVENTS). Each is logged, and the session name in the terminal title
-and the status bar gets this instance's icon (PENDING_ICONS: 💡 claude finished, ❗ the turn ended
-on an API error, ❓ it asks for permission), the last event's, until a key is passed on to claude.
+passed in as CLAUDE_LAUNCHER_EVENTS). Each is logged, and the instance's icon becomes the last
+event's (PENDING_ICONS: 💡 claude finished, ❗ the turn ended on an API error, ❓ it asks for
+permission) until a key is passed on to claude.
 Stop and StopFailure also freeze HOOK_DELAY later, unless a key is passed on to claude first;
 Stop only while no background task (shell or subagent) has status running, else it cancels a
 freeze still due. This is on top of QUIET and IDLE.
@@ -706,21 +707,29 @@ PANE_MARK = "@claude-launcher"
 PANE_PID = "@claude-launcher-pid"
 # Which instance the last switch in a window came from (window option, its pane id; Ctrl-E twice)
 WINDOW_PREVIOUS = "@claude-previous"
-# A "🗿" for each pane in the session with the mark beyond the first (instances running), for the
-# session name in the terminal title and the status bar
-MARKS = "#{W:#{P:#{?#{" + PANE_MARK + "},x,}}}"
-INSTANCES_FLAG = ""
-for _n in range(2, MAX_INSTANCES + 1):
-    INSTANCES_FLAG = f"#{{?#{{m:{'*x' * _n}*,{MARKS}}},{'🗿' * (_n - 1)},{INSTANCES_FLAG}}}"
 # Marks a pane whose instance runs as autonomous agent (menu: a)
 PANE_AUTONOMOUS = "@claude-autonomous"
-# "⏰" after that while one does
-AUTONOMOUS_FLAG = "#{?#{W:#{P:#{?#{" + PANE_AUTONOMOUS + "},x,}}},⏰,}"
-# A pane's pending-review icon (pane option, the icon as value), and all of them after that
+# A pane's pending-review icon (pane option, the icon as value)
 PANE_PENDING = "@claude-pending"
-PENDING_FLAG = "#{W:#{P:#{" + PANE_PENDING + "}}}"
 # The icon for each hook event, as hook_event_name gives it
 PENDING_ICONS = {"Stop": "💡", "StopFailure": "❗", "PermissionRequest": "❓"}
+# One icon per instance, for the session name in the terminal title and the status bar: the
+# pending-review one, else "⏰" for the autonomous agent, else "🗿" when more than one runs
+MARKS = "#{W:#{P:#{?#{" + PANE_MARK + "},x,}}}"
+INSTANCE_ICON = ("#{?#{" + PANE_PENDING + "},#{" + PANE_PENDING + "},#{?#{" + PANE_AUTONOMOUS
+                 + "},⏰,#{?#{m:*x*x*," + MARKS + "},🗿,}}}")
+
+
+def instance_icons(cond):
+    """The icons of the window's instances whose pane matches the format condition *cond*."""
+    return "#{P:#{?#{&&:#{" + PANE_MARK + "}," + cond + "}," + INSTANCE_ICON + ",}}"
+
+
+# In this order: the others, the one Ctrl-E twice goes to, the one shown
+PREVIOUS = "#{==:#{pane_id},#{" + WINDOW_PREVIOUS + "}}"
+INSTANCE_FLAGS = ("#{W:" + instance_icons("#{&&:#{!:#{pane_active}},#{!:" + PREVIOUS + "}}")
+                  + instance_icons("#{&&:#{!:#{pane_active}}," + PREVIOUS + "}")
+                  + instance_icons("#{pane_active}") + "}")
 # The session name as shown in the terminal title and the status bar: "👾 " in place of its
 # "AI-" prefix (the session itself keeps the typeable name)
 SESSION_LABEL = "#{s/^AI-/👾 /:session_name}"
@@ -733,7 +742,7 @@ def mark_pane(on):
         subprocess.run(["tmux", "set-option", "-p", *([] if on else ["-u"]), "-t", tmux_pane,
                         option, *([value] if on else [])], capture_output=True)
     if on:
-        flags = INSTANCES_FLAG + AUTONOMOUS_FLAG + PENDING_FLAG
+        flags = INSTANCE_FLAGS
         for option, value in (("set-titles-string", SESSION_LABEL + flags),
                               ("status-left", f"[{SESSION_LABEL}{flags}] ")):
             subprocess.run(["tmux", "set-option", "-t", tmux_pane, option, value],
@@ -746,7 +755,7 @@ def mark_pane(on):
 
 
 def mark_autonomous(on):
-    """The autonomous agent's "⏰" after the session name."""
+    """Mark this pane as the autonomous agent's (its icon: "⏰")."""
     if not tmux_pane:
         return
     subprocess.run(["tmux", "set-option", "-p", *([] if on else ["-u"]), "-t", tmux_pane,
@@ -755,7 +764,7 @@ def mark_autonomous(on):
 
 
 def mark_pending(icon):
-    """This instance's pending-review icon after the session name (None: none)."""
+    """This pane's pending-review icon (None: none)."""
     if not tmux_pane:
         return
     subprocess.run(["tmux", "set-option", "-p", *([] if icon else ["-u"]), "-t", tmux_pane,
