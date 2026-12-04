@@ -127,8 +127,8 @@ AUTONOMOUS_QUIET = 5 * 60
 # After a Stop or StopFailure hook (Pending review): output is ignored for HOOK_DELAY, while
 # claude's screen is redrawn; then any output in the next HOOK_QUIET cancels the freeze, which
 # comes at the end of it
-HOOK_DELAY = 1
-HOOK_QUIET = 2
+HOOK_DELAY = 3
+HOOK_QUIET = 1
 # While frozen, how often to check for an external thaw (claude-freeze thaw)
 FROZEN_RECHECK = 5
 # After a thaw with a resize while frozen: how long claude sees one column less, so it redraws
