@@ -14,6 +14,7 @@
 # ~/.claude/settings.json (install-settings: diff, ask, backup; asks before deleting permission
 # rules the repo does not give).
 # Then run desktop/install-claude-desktop.sh (from the same clone) for the Claude desktop app.
+# Then set the local branch installed (never pushed) to the commit installed from.
 #
 # Env: CLAUDE_BIN_DIR (default ~/local/bin), CLAUDE_FIREJAIL_DIR (default ~/.config/firejail)
 set -eu
@@ -156,6 +157,20 @@ fi
 echo
 echo "=== Claude desktop app"
 "$SRC/desktop/install-claude-desktop.sh" || echo "Warning: desktop app install failed" >&2
+
+# The local branch installed records the commit installed from. Written as
+# its ref file, without running git in REPO (see the clone above): by rename, so a symlink planted
+# there is replaced, not followed; skipped when a directory on the way is a symlink.
+HEADS="$REPO/.git/refs/heads"
+echo
+if [ -L "$REPO/.git" ] || [ -L "$REPO/.git/refs" ] || [ -L "$HEADS" ] || [ ! -d "$HEADS" ]; then
+  echo "Warning: $HEADS is a symlink or missing; branch installed not updated" >&2
+else
+  tmp="$(mktemp "$HEADS/.installed.XXXXXX")"
+  git -C "$SRC" rev-parse HEAD > "$tmp"
+  mv -fT "$tmp" "$HEADS/installed"
+  echo "branch     installed = $(git -C "$SRC" log --oneline -1)"
+fi
 
 echo
 echo "Running AI-* sessions keep the old profile until restarted."

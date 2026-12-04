@@ -33,8 +33,10 @@ instead of proposing changes.
   `install-claude.sh` (shows a diff per file, asks, backs up) and restarts the session.
   The installer installs from a fresh clone of the last commit on `main` (whichever branch is
   checked out), so changes must be committed there before the user installs; uncommitted
-  edits are not picked up.
+  edits are not picked up. It then sets the local branch `installed` (never pushed) to the
+  commit it installed from.
 - Commit each change right away, without asking. A later change that belongs to an earlier
   commit (a fix or follow-up to it) amends that commit instead of adding a new one, as long as
-  it is not on `origin` yet nor mirrored to `public` (`public-source`); otherwise it is a new
-  commit.
+  it is not on `origin` yet, nor mirrored to `public` (`public-source`), nor installed (on
+  `installed`; check with `git branch -a --contains <commit>`); otherwise it is a new commit.
+  An amend that would rewrite later commits needs the user's go-ahead first.
