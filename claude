@@ -66,7 +66,9 @@ write their JSON input, one line each, into a named pipe of this instance (TMPDI
 passed in as CLAUDE_LAUNCHER_EVENTS). Each is logged (the reply text, last_assistant_message, as
 REDACTED), and the instance's icon becomes the last event's (PENDING_ICONS: 💡 claude finished,
 ❗ the turn ended on an API error, ❓ it asks for permission) until a key is passed on to claude.
-Stop and StopFailure also freeze HOOK_DELAY later, unless a key is passed on to claude first;
+Stop and StopFailure also freeze HOOK_DELAY + HOOK_QUIET later, unless a key is passed on to
+claude first or claude writes anything after HOOK_DELAY (e.g. a message queued during the reply,
+which Claude Code starts as a new turn right after the Stop; the event does not show it);
 Stop only while no background task (shell or subagent) has status running, else it cancels a
 freeze still due. This is on top of QUIET and IDLE.
 Claude starts with --continue (the last conversation in this directory) when
@@ -113,9 +115,11 @@ QUIET = 60
 IDLE = 15 * 60
 # Autonomous agent (menu: a): QUIET instead; IDLE becomes the autonomous credit time left
 AUTONOMOUS_QUIET = 5 * 60
-# After a Stop or StopFailure hook (Pending review): freeze this much later, so claude's screen
-# is redrawn first
+# After a Stop or StopFailure hook (Pending review): output is ignored for HOOK_DELAY, while
+# claude's screen is redrawn; then any output in the next HOOK_QUIET cancels the freeze, which
+# comes at the end of it
 HOOK_DELAY = 1
+HOOK_QUIET = 2
 # While frozen, how often to check for an external thaw (claude-freeze thaw)
 FROZEN_RECHECK = 5
 # After a thaw with a resize while frozen: how long claude sees one column less, so it redraws
@@ -1014,7 +1018,8 @@ class Run:
         self.next_check = 0
         self.events = bytearray()   # the hooks' input, up to an incomplete line
         self.pending = None         # this instance's pending-review icon
-        self.hook_freeze = None     # (when, rule) after a hook that freezes (HOOK_DELAY)
+        self.hook_freeze = None     # (when, rule) after a hook that freezes (HOOK_DELAY + HOOK_QUIET)
+        self.hook_watch = 0         # from then on, output cancels hook_freeze
         self.credit = None          # autonomous credit time left (autonomous agent: menu a)
         self.set_credit(None)
         log(f"started pid {self.proc.pid}")
@@ -1039,6 +1044,9 @@ class Run:
 
     def on_output(self, data):
         self.last_out = time.monotonic()
+        if self.hook_freeze and self.last_out >= self.hook_watch:
+            log(f"{self.hook_freeze[1]} freeze cancelled: output")
+            self.hook_freeze = None
         self.track_modes(data)
         if self.hidden:
             if self.dropped or len(self.held) + len(data) > HIDDEN_HOLD:
@@ -1085,7 +1093,8 @@ class Run:
             if event in PENDING_ICONS:
                 self.set_pending(PENDING_ICONS[event])
             if event in ("Stop", "StopFailure"):
-                self.hook_freeze = ((time.monotonic() + HOOK_DELAY, f"hook {event}")
+                self.hook_watch = time.monotonic() + HOOK_DELAY
+                self.hook_freeze = ((self.hook_watch + HOOK_QUIET, f"hook {event}")
                                     if self.hook_freezes(event, json.loads(text)) else None)
 
     @staticmethod
