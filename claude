@@ -568,13 +568,16 @@ REDACTED_FIELDS = {"last_assistant_message", "prompt"}
 
 # Escape sequences in claude's output: CSI, OSC (its text after the first ;), other ESC x
 ESC_RE = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][0-9]*;?|\x1b[^\[\]]")
-# Bytes of claude's output to log when it cancels a hook freeze
-CANCEL_LOG = 100
+# Bytes of claude's output (or of the input) to log, masked: when it cancels a hook freeze or
+# resets the QUIET timer
+LOG_BYTES = 100
+# While QUIET applies, how often at most to log what resets its timer
+RESET_LOG_EVERY = 30
 
 
-def mask_output(data):
-    """Claude's output for the log: escape sequences kept (but an OSC's text), letters, digits and
-    other non-ASCII bytes outside them as x, so the reply text is left out."""
+def mask_bytes(data):
+    """Claude's output or the input for the log: escape sequences kept (but an OSC's text),
+    letters, digits and other non-ASCII bytes outside them as x, so the text is left out."""
     out, pos = bytearray(), 0
     for m in ESC_RE.finditer(data):
         out += re.sub(rb"[A-Za-z0-9\x80-\xff]", b"x", data[pos:m.start()]) + m[0]
@@ -1053,6 +1056,8 @@ class Run:
         self.hook_freeze = None     # (when, rule) after a hook that freezes (HOOK_DELAY + HOOK_QUIET)
         self.hook_watch = 0         # from then on, output cancels hook_freeze
         self.working = False        # a prompt was submitted: no QUIET until a freeze, Esc, Ctrl-C
+        self.resets = {"input": 0, "output": 0}  # QUIET timer resets not logged yet
+        self.resets_logged = 0      # when they were last logged
         self.credit = None          # autonomous credit time left (autonomous agent: menu a)
         self.set_credit(None)
         log(f"started pid {self.proc.pid}")
@@ -1077,10 +1082,11 @@ class Run:
 
     def on_output(self, data):
         self.last_out = time.monotonic()
+        self.note_reset("output", data)
         if self.hook_freeze and self.last_out >= self.hook_watch:
             log(f"{self.hook_freeze[1]} freeze cancelled: output"
                 f" {self.last_out - self.hook_watch + HOOK_DELAY:.1f}s after it, {len(data)} bytes:"
-                f" {mask_output(data[:CANCEL_LOG])!r}")
+                f" {mask_bytes(data[:LOG_BYTES])!r}")
             self.hook_freeze = None
         self.track_modes(data)
         if self.hidden:
@@ -1143,6 +1149,21 @@ class Run:
             isinstance(t, dict) and t.get("status") == "running"
             for t in data.get("background_tasks") or [])
 
+    def note_reset(self, kind, data):
+        """Input or output reset the QUIET timer: logged at most every RESET_LOG_EVERY, with the
+        resets since the last line and this one's bytes."""
+        if not self.quiet or self.working or self.frozen:
+            return
+        self.resets[kind] += 1
+        now = time.monotonic()
+        if now - self.resets_logged < RESET_LOG_EVERY:
+            return
+        counts = ", ".join(f"{k} {n}" for k, n in self.resets.items() if n)
+        log(f"quiet timer reset by {kind} ({counts} since the last such line), {len(data)} bytes:"
+            f" {mask_bytes(bytes(data[:LOG_BYTES]))!r}")
+        self.resets = {"input": 0, "output": 0}
+        self.resets_logged = now
+
     def set_working(self, on, reason):
         if on != self.working:
             self.working = on
@@ -1165,6 +1186,7 @@ class Run:
             self.to_child += data
             return None
         self.last_in = time.monotonic()
+        self.note_reset("input", data)
         if self.menu_due:
             # Ctrl-E again before the menu showed: switch; another key: the menu, with that key
             self.menu_due = None
