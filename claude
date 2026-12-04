@@ -566,6 +566,23 @@ def log(msg):
 REDACTED_FIELDS = {"last_assistant_message", "prompt"}
 
 
+# Escape sequences in claude's output: CSI, OSC (its text after the first ;), other ESC x
+ESC_RE = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][0-9]*;?|\x1b[^\[\]]")
+# Bytes of claude's output to log when it cancels a hook freeze
+CANCEL_LOG = 100
+
+
+def mask_output(data):
+    """Claude's output for the log: escape sequences kept (but an OSC's text), letters, digits and
+    other non-ASCII bytes outside them as x, so the reply text is left out."""
+    out, pos = bytearray(), 0
+    for m in ESC_RE.finditer(data):
+        out += re.sub(rb"[A-Za-z0-9\x80-\xff]", b"x", data[pos:m.start()]) + m[0]
+        pos = m.end()
+    out += re.sub(rb"[A-Za-z0-9\x80-\xff]", b"x", data[pos:])
+    return bytes(out)
+
+
 def redact_hook(text):
     """A hook's JSON line for the log, with claude's reply text and the prompt left out."""
     try:
@@ -1061,7 +1078,9 @@ class Run:
     def on_output(self, data):
         self.last_out = time.monotonic()
         if self.hook_freeze and self.last_out >= self.hook_watch:
-            log(f"{self.hook_freeze[1]} freeze cancelled: output")
+            log(f"{self.hook_freeze[1]} freeze cancelled: output"
+                f" {self.last_out - self.hook_watch + HOOK_DELAY:.1f}s after it, {len(data)} bytes:"
+                f" {mask_output(data[:CANCEL_LOG])!r}")
             self.hook_freeze = None
         self.track_modes(data)
         if self.hidden:
