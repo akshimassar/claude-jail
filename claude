@@ -51,11 +51,13 @@ QUIT_WAIT for the others to end, then kills the tmux session (all its windows, t
 Outside tmux it only stops this claude and quits.
 
 Auto freeze: after QUIET without input or output, or after IDLE without input even with output
-(0 disables a rule). In the menu, a (autonomous agent) and then a digit 1-9: IDLE becomes that
-many quarter hours (15m-2h15m) and QUIET becomes AUTONOMOUS_QUIET, for this instance only, until
-its first freeze or claude restarts, or a in the menu again (the menu closes after the digit,
-and after a that turns it off); meanwhile the session name in the terminal title and the status
-bar ends in "⏰".
+(0 disables a rule). In the menu, a (autonomous agent) and then a digit 1-9: an autonomous credit
+time of that many quarter hours (15m-2h15m), for this instance only. Each freeze, by any rule,
+spends the time from the last input (or thaw) to the freeze; the mode ends at a freeze that uses
+the credit up, when claude restarts, or with a in the menu again (the menu closes after the
+digit, and after a that turns it off). Meanwhile IDLE becomes the credit left and QUIET becomes
+AUTONOMOUS_QUIET, the menu shows the credit left, and the session name in the terminal title and
+the status bar ends in "⏰".
 
 Pending review: three Claude Code hooks (settings.json: Stop, StopFailure, PermissionRequest)
 write their JSON input, one line each, into a named pipe of this instance (TMPDIR/<jail>.events,
@@ -107,7 +109,7 @@ MENU_WAIT = 0.4
 MAX_INSTANCES = 4
 QUIET = 60
 IDLE = 15 * 60
-# Autonomous agent (menu: a): QUIET instead; IDLE becomes the quarter hours chosen
+# Autonomous agent (menu: a): QUIET instead; IDLE becomes the autonomous credit time left
 AUTONOMOUS_QUIET = 5 * 60
 # After a Stop or StopFailure hook (Pending review): freeze this much later, so claude's screen
 # is redrawn first
@@ -933,7 +935,7 @@ STATUS = [
 MENU = [
     (b"r", "restart claude (with the last conversation)", "restart"),
     (b"n", "new conversation: restart claude without resuming", "new"),
-    (b"a", "autonomous agent: freeze after N quarter hours without input", "autonomous"),
+    (b"a", "autonomous agent: N quarter hours of autonomous credit time", "autonomous"),
 ] + ([(b"d", "network: refresh dynamic access (all sandboxes)", lambda: access_cmd("dynamic"))]
      if dynamic_hosts() else [])
 
@@ -991,7 +993,8 @@ class Run:
         self.events = bytearray()   # the hooks' input, up to an incomplete line
         self.pending = None         # this instance's pending-review icon
         self.hook_freeze = None     # (when, rule) after a hook that freezes (HOOK_DELAY)
-        self.set_rules(QUIET, IDLE)  # the auto freeze rules (autonomous agent: menu a)
+        self.credit = None          # autonomous credit time left (autonomous agent: menu a)
+        self.set_credit(None)
         log(f"started pid {self.proc.pid}")
 
     # --- output ---------------------------------------------------------------
@@ -1158,7 +1161,7 @@ class Run:
         self.frozen = (rule, time.time())
         self.hook_freeze = None
         if self.autonomous():
-            self.set_rules(QUIET, IDLE)  # the autonomous agent ends with its first freeze
+            self.spend_credit(time.monotonic() - self.last_in)
         self.next_check = time.monotonic() + FROZEN_RECHECK
         # Output written just before the freeze goes out first, so the copy of the line has it
         self.read_output()
@@ -1288,27 +1291,43 @@ class Run:
         else:
             self.uncover()  # thawed from outside while the menu was up
 
-    def set_rules(self, quiet, idle):
-        """The auto freeze rules; other than QUIET and IDLE: autonomous agent, "⏰" in the name."""
-        self.quiet, self.idle = quiet, idle
+    def set_credit(self, credit):
+        """The autonomous credit time (None: the autonomous agent is off, the rules are QUIET and
+        IDLE), "⏰" in the name while on."""
+        self.credit = credit
         mark_autonomous(self.autonomous())
-        log(f"auto freeze: quiet {quiet}s, idle {idle}s")
+        log(f"auto freeze: quiet {self.quiet}s, idle {self.idle}s"
+            + (" (autonomous credit)" if self.autonomous() else ""))
+
+    def spend_credit(self, secs):
+        """At a freeze: *secs* worked since the last input; the agent ends when none is left."""
+        left = self.credit - secs
+        log(f"autonomous credit: -{fmt_secs(secs)}, {fmt_secs(max(left, 0))} left")
+        self.set_credit(left if left > 0 else None)
+
+    @property
+    def quiet(self):
+        return AUTONOMOUS_QUIET if self.autonomous() else QUIET
+
+    @property
+    def idle(self):
+        return self.credit if self.autonomous() else IDLE
 
     def autonomous(self):
-        return (self.quiet, self.idle) != (QUIET, IDLE)
+        return self.credit is not None
 
     def autonomous_note(self):
         if not self.autonomous():
             return ""
-        return (f" (on: {fmt_secs(self.idle)} without input, {fmt_secs(self.quiet)} quiet;"
-                " a turns it off)")
+        return (f" (on: autonomous credit {fmt_secs(self.credit)} left, {fmt_secs(self.quiet)}"
+                " quiet; a turns it off)")
 
     def autonomous_key(self, data):
         """After a in the menu: the quarter hours (1-9). False for another key (it is then handled
         as usual)."""
         if not (len(data) == 1 and data in b"123456789"):
             return False
-        self.set_rules(AUTONOMOUS_QUIET, int(data) * 15 * 60)
+        self.set_credit(int(data) * 15 * 60)
         self.close_menu()
         return True
 
@@ -1341,13 +1360,13 @@ class Run:
                 self.close_menu()
                 return action
             if action == "autonomous" and self.autonomous():
-                self.set_rules(QUIET, IDLE)
+                self.set_credit(None)
                 self.close_menu()
                 return None
             if action == "autonomous":
                 self.menu["ask"] = True
                 self.menu["output"] = [
-                    " autonomous agent: type the quarter hours without input before the freeze,"
+                    " autonomous agent: type the quarter hours of autonomous credit time,"
                     " 1-9 (15m-2h15m) ",
                     f" (quiet becomes {fmt_secs(AUTONOMOUS_QUIET)}; Esc: back to claude) "]
                 self.draw_menu()
