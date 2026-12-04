@@ -78,7 +78,8 @@ Stop and StopFailure also freeze HOOK_DELAY + HOOK_QUIET later, unless a key is 
 claude first or claude writes anything after HOOK_DELAY (e.g. a message queued during the reply,
 which Claude Code starts as a new turn right after the Stop; the event does not show it);
 Stop only while no background task (shell or subagent) has status running, else it cancels a
-freeze still due. This is on top of QUIET and IDLE.
+freeze still due. This is on top of QUIET and IDLE. Output in HOOK_DELAY is claude still
+drawing, so it is skipped: the last status update and the suggested next prompt.
 Claude starts with --continue (the last conversation in this directory) when
 there is one (a transcript in ~/.claude/projects/<dir>). When claude exits, nothing happens
 until a key: Enter restarts it with --continue, n starts a new conversation, q quits. If the
@@ -125,9 +126,10 @@ QUIET = 60
 IDLE = 15 * 60
 # Autonomous agent (menu: a): QUIET instead; IDLE becomes the autonomous credit time left
 AUTONOMOUS_QUIET = 5 * 60
-# After a Stop or StopFailure hook (Pending review): output is ignored for HOOK_DELAY, while
-# claude's screen is redrawn; then any output in the next HOOK_QUIET cancels the freeze, which
-# comes at the end of it
+# After a Stop or StopFailure hook (Pending review): output is ignored for HOOK_DELAY, as claude
+# still draws then: the last update of its status (right at the Stop) and the suggested next
+# prompt in the input line (dim, 1.4-2s after it); then any output in the next HOOK_QUIET cancels
+# the freeze, which comes at the end of it
 HOOK_DELAY = 3
 HOOK_QUIET = 1
 # While frozen, how often to check for an external thaw (claude-freeze thaw)
