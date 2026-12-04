@@ -24,9 +24,10 @@ instead of proposing changes.
   a change to such a part of claude-global.md goes into this file too, without asking.
 - Skills in `skills/<name>/SKILL.md`.
   Each skill is listed by hand in the FILES table of install-claude.sh.
-- Agents in `agents/<name>.md`, installed to ~/.claude/agents by the home install-claude.sh only
+- Agents in `agents/<name>.md`, installed to ~/.claude/agents by the home install-claude.sh
   (hass-reviewer: reviews commits in the HA config clone, whose CLAUDE.md says when; the
-  Home Assistant section of claude-global.md points to that CLAUDE.md).
+  Home Assistant section of claude-global.md points to that CLAUDE.md; independent-code-review:
+  the code step of the change-workflow skill).
 - Installed copies live in `~/local/bin`, `~/.config/firejail`, `~/.claude/CLAUDE.md` and `~/.claude/skills`.
   Edit the copies here, not the installed ones (`~/.claude/CLAUDE.md` is writable from the
   sandbox, but a direct edit gets overwritten). The user installs them on the host with
