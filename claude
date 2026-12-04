@@ -71,8 +71,9 @@ PreToolUse for AskUserQuestion, and UserPromptSubmit for the QUIET rule above) w
 input, one line each, into a named pipe of this instance (TMPDIR/<jail>.events, passed in as
 CLAUDE_LAUNCHER_EVENTS). Each is logged (the reply text, last_assistant_message, and the prompt
 as REDACTED), and the instance's icon becomes the last event's (PENDING_ICONS: 💡 claude
-finished, ❗ the turn ended on an API error, ❓ it asks for permission or asks a question) until a
-key is passed on to claude.
+finished, ❗ the turn ended on an API error, ❓ it asks for permission or asks a question; not for
+a question from an agent, with agent_id, such as the hidden one that suggests the next prompt)
+until a key is passed on to claude.
 Stop and StopFailure also freeze HOOK_DELAY + HOOK_QUIET later, unless a key is passed on to
 claude first or claude writes anything after HOOK_DELAY (e.g. a message queued during the reply,
 which Claude Code starts as a new turn right after the Stop; the event does not show it);
@@ -1132,7 +1133,12 @@ class Run:
                 event = data.get("hook_event_name")
             except (ValueError, AttributeError):
                 continue
-            icon = PENDING_ICONS.get(data.get("tool_name") if event == "PreToolUse" else event)
+            # PreToolUse only from the main conversation: an agent's (agent_id, e.g. the hidden one
+            # that suggests the next prompt) is not shown
+            if event == "PreToolUse":
+                icon = None if "agent_id" in data else PENDING_ICONS.get(data.get("tool_name"))
+            else:
+                icon = PENDING_ICONS.get(event)
             if icon:
                 self.set_pending(icon)
             if event == "UserPromptSubmit":
