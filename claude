@@ -62,6 +62,9 @@ write their JSON input, one line each, into a named pipe of this instance (TMPDI
 passed in as CLAUDE_LAUNCHER_EVENTS). Each is logged, and the session name in the terminal title
 and the status bar gets this instance's icon (PENDING_ICONS: 💡 claude finished, ❗ the turn ended
 on an API error, ❓ it asks for permission), the last event's, until a key is passed on to claude.
+Stop and StopFailure also freeze HOOK_DELAY later, unless a key is passed on to claude first;
+Stop only while no background task (shell or subagent) has status running, else it cancels a
+freeze still due. This is on top of QUIET and IDLE.
 Claude starts with --continue (the last conversation in this directory) when
 there is one (a transcript in ~/.claude/projects/<dir>). When claude exits, nothing happens
 until a key: Enter restarts it with --continue, n starts a new conversation, q quits. If the
@@ -106,6 +109,9 @@ QUIET = 60
 IDLE = 15 * 60
 # Autonomous agent (menu: a): QUIET instead; IDLE becomes the quarter hours chosen
 AUTONOMOUS_QUIET = 5 * 60
+# After a Stop or StopFailure hook (Pending review): freeze this much later, so claude's screen
+# is redrawn first
+HOOK_DELAY = 1
 # While frozen, how often to check for an external thaw (claude-freeze thaw)
 FROZEN_RECHECK = 5
 # After a thaw with a resize while frozen: how long claude sees one column less, so it redraws
@@ -984,6 +990,7 @@ class Run:
         self.next_check = 0
         self.events = bytearray()   # the hooks' input, up to an incomplete line
         self.pending = None         # this instance's pending-review icon
+        self.hook_freeze = None     # (when, rule) after a hook that freezes (HOOK_DELAY)
         self.set_rules(QUIET, IDLE)  # the auto freeze rules (autonomous agent: menu a)
         log(f"started pid {self.proc.pid}")
 
@@ -1052,6 +1059,16 @@ class Run:
                 continue
             if event in PENDING_ICONS:
                 self.set_pending(PENDING_ICONS[event])
+            if event in ("Stop", "StopFailure"):
+                self.hook_freeze = ((time.monotonic() + HOOK_DELAY, f"hook {event}")
+                                    if self.hook_freezes(event, json.loads(text)) else None)
+
+    @staticmethod
+    def hook_freezes(event, data):
+        """A StopFailure, or a Stop with no background task running."""
+        return event == "StopFailure" or not any(
+            isinstance(t, dict) and t.get("status") == "running"
+            for t in data.get("background_tasks") or [])
 
     def set_pending(self, icon):
         if icon != self.pending:
@@ -1108,6 +1125,7 @@ class Run:
         self.to_child += out
         if out:
             self.set_pending(None)  # reviewed
+            self.hook_freeze = None
         if menu:
             self.menu_due = time.monotonic() + MENU_WAIT
         return None
@@ -1138,6 +1156,7 @@ class Run:
             self.last_in = time.monotonic()  # try again after the next interval
             return
         self.frozen = (rule, time.time())
+        self.hook_freeze = None
         if self.autonomous():
             self.set_rules(QUIET, IDLE)  # the autonomous agent ends with its first freeze
         self.next_check = time.monotonic() + FROZEN_RECHECK
@@ -1425,6 +1444,8 @@ class Run:
             rules.append((max(self.last_in, self.last_out) + self.quiet, "quiet"))
         if self.idle:
             rules.append((self.last_in + self.idle, "idle"))
+        if self.hook_freeze:
+            rules.append(self.hook_freeze)
         return min(rules) if rules else None
 
     # --- loop -----------------------------------------------------------------
