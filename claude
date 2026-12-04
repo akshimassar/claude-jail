@@ -61,12 +61,17 @@ spends the time from the last input (or thaw) to the freeze; the mode ends at a 
 the credit up, when claude restarts, or with a in the menu again (the menu closes after the
 digit, and after a that turns it off). Meanwhile IDLE becomes the credit left and QUIET becomes
 AUTONOMOUS_QUIET, the menu shows the credit left, and the instance's icon is "⏰".
+A submitted prompt (UserPromptSubmit hook, below) turns QUIET off until the next freeze, by any
+rule, or until Esc or Ctrl-C is passed on to claude (an interrupt runs no hook): a turn may run
+without output for long (a subagent, a long command, a permission prompt from a subagent), and a
+Stop whose freeze does not come (below) means something is still running. IDLE still applies.
 
-Pending review: three Claude Code hooks (settings.json: Stop, StopFailure, PermissionRequest)
-write their JSON input, one line each, into a named pipe of this instance (TMPDIR/<jail>.events,
-passed in as CLAUDE_LAUNCHER_EVENTS). Each is logged (the reply text, last_assistant_message, as
-REDACTED), and the instance's icon becomes the last event's (PENDING_ICONS: 💡 claude finished,
-❗ the turn ended on an API error, ❓ it asks for permission) until a key is passed on to claude.
+Pending review: Claude Code hooks (settings.json: Stop, StopFailure, PermissionRequest, and
+UserPromptSubmit for the QUIET rule above) write their JSON input, one line each, into a named
+pipe of this instance (TMPDIR/<jail>.events, passed in as CLAUDE_LAUNCHER_EVENTS). Each is logged
+(the reply text, last_assistant_message, and the prompt as REDACTED), and the instance's icon
+becomes the last event's (PENDING_ICONS: 💡 claude finished, ❗ the turn ended on an API error,
+❓ it asks for permission) until a key is passed on to claude.
 Stop and StopFailure also freeze HOOK_DELAY + HOOK_QUIET later, unless a key is passed on to
 claude first or claude writes anything after HOOK_DELAY (e.g. a message queued during the reply,
 which Claude Code starts as a new turn right after the Stop; the event does not show it);
@@ -108,6 +113,8 @@ MENU_KEYS = (b"\x05", b"\x1b[27;5;101~", b"\x1b[101;5u")
 COPY_KEYS = (b"\x13", b"\x1b[27;5;115~", b"\x1b[115;5u")
 # In the menu, Ctrl-Q: stop all instances and close the tmux session
 QUIT_KEYS = (b"\x11", b"\x1b[27;5;113~", b"\x1b[113;5u")
+# Esc and Ctrl-C, passed on: they interrupt claude, so QUIET applies again (Auto freeze)
+INTERRUPT_KEYS = (b"\x1b", b"\x1b[27u", b"\x03", b"\x1b[27;5;99~", b"\x1b[99;5u")
 # After Ctrl-E, how long to wait for a second one (switch to the previous instance) before the menu
 MENU_WAIT = 0.4
 # How many instances can run in one directory (Ctrl-E e, Ctrl-E 1-4)
@@ -554,15 +561,19 @@ def log(msg):
         pass
 
 
+# Hook input fields left out of the log: claude's reply text, the prompt
+REDACTED_FIELDS = {"last_assistant_message", "prompt"}
+
+
 def redact_hook(text):
-    """A hook's JSON line for the log, with claude's reply text left out."""
+    """A hook's JSON line for the log, with claude's reply text and the prompt left out."""
     try:
         data = json.loads(text)
     except ValueError:
         return text
-    if not isinstance(data, dict) or "last_assistant_message" not in data:
+    if not isinstance(data, dict) or not REDACTED_FIELDS & data.keys():
         return text
-    return json.dumps({**data, "last_assistant_message": "REDACTED"},
+    return json.dumps({**data, **{k: "REDACTED" for k in REDACTED_FIELDS & data.keys()}},
                       separators=(",", ":"), ensure_ascii=False)
 
 
@@ -1022,6 +1033,7 @@ class Run:
         self.pending = None         # this instance's pending-review icon
         self.hook_freeze = None     # (when, rule) after a hook that freezes (HOOK_DELAY + HOOK_QUIET)
         self.hook_watch = 0         # from then on, output cancels hook_freeze
+        self.working = False        # a prompt was submitted: no QUIET until a freeze, Esc, Ctrl-C
         self.credit = None          # autonomous credit time left (autonomous agent: menu a)
         self.set_credit(None)
         log(f"started pid {self.proc.pid}")
@@ -1094,6 +1106,8 @@ class Run:
                 continue
             if event in PENDING_ICONS:
                 self.set_pending(PENDING_ICONS[event])
+            if event == "UserPromptSubmit":
+                self.set_working(True, "prompt submitted")
             if event in ("Stop", "StopFailure"):
                 self.hook_watch = time.monotonic() + HOOK_DELAY
                 self.hook_freeze = ((self.hook_watch + HOOK_QUIET, f"hook {event}")
@@ -1105,6 +1119,11 @@ class Run:
         return event == "StopFailure" or not any(
             isinstance(t, dict) and t.get("status") == "running"
             for t in data.get("background_tasks") or [])
+
+    def set_working(self, on, reason):
+        if on != self.working:
+            self.working = on
+            log(f"quiet rule {'off' if on else 'on again'}: {reason}")
 
     def set_pending(self, icon):
         if icon != self.pending:
@@ -1165,6 +1184,8 @@ class Run:
         if out:
             self.set_pending(None)  # reviewed
             self.hook_freeze = None
+        if out in INTERRUPT_KEYS:
+            self.set_working(False, "interrupt")
         if menu:
             self.menu_due = time.monotonic() + MENU_WAIT
         return None
@@ -1196,6 +1217,7 @@ class Run:
             return
         self.frozen = (rule, time.time())
         self.hook_freeze = None
+        self.set_working(False, "freeze")
         if self.autonomous():
             self.spend_credit(time.monotonic() - self.last_in)
         self.next_check = time.monotonic() + FROZEN_RECHECK
@@ -1495,7 +1517,7 @@ class Run:
     def deadline(self):
         """(time, rule) of the next auto freeze, or None."""
         rules = []
-        if self.quiet:
+        if self.quiet and not self.working:
             rules.append((max(self.last_in, self.last_out) + self.quiet, "quiet"))
         if self.idle:
             rules.append((self.last_in + self.idle, "idle"))

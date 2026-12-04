@@ -48,6 +48,16 @@
           }
         ]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -p \"$CLAUDE_LAUNCHER_EVENTS\" ] || jq -c . >\"$CLAUDE_LAUNCHER_EVENTS\""
+          }
+        ]
+      }
     ]
   }
 }
