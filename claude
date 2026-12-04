@@ -63,9 +63,9 @@ AUTONOMOUS_QUIET, the menu shows the credit left, and the instance's icon is "�
 
 Pending review: three Claude Code hooks (settings.json: Stop, StopFailure, PermissionRequest)
 write their JSON input, one line each, into a named pipe of this instance (TMPDIR/<jail>.events,
-passed in as CLAUDE_LAUNCHER_EVENTS). Each is logged, and the instance's icon becomes the last
-event's (PENDING_ICONS: 💡 claude finished, ❗ the turn ended on an API error, ❓ it asks for
-permission) until a key is passed on to claude.
+passed in as CLAUDE_LAUNCHER_EVENTS). Each is logged (the reply text, last_assistant_message, as
+REDACTED), and the instance's icon becomes the last event's (PENDING_ICONS: 💡 claude finished,
+❗ the turn ended on an API error, ❓ it asks for permission) until a key is passed on to claude.
 Stop and StopFailure also freeze HOOK_DELAY later, unless a key is passed on to claude first;
 Stop only while no background task (shell or subagent) has status running, else it cancels a
 freeze still due. This is on top of QUIET and IDLE.
@@ -547,6 +547,18 @@ def log(msg):
             f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} [{jail_name}] {msg}\n")
     except OSError:
         pass
+
+
+def redact_hook(text):
+    """A hook's JSON line for the log, with claude's reply text left out."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return text
+    if not isinstance(data, dict) or "last_assistant_message" not in data:
+        return text
+    return json.dumps({**data, "last_assistant_message": "REDACTED"},
+                      separators=(",", ":"), ensure_ascii=False)
 
 
 def fmt_secs(secs):
@@ -1065,7 +1077,7 @@ class Run:
         self.events = bytearray(rest)
         for line in lines:
             text = line.decode(errors="replace")
-            log(f"hook {text}")
+            log(f"hook {redact_hook(text)}")
             try:
                 event = json.loads(text).get("hook_event_name")
             except (ValueError, AttributeError):
