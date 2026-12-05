@@ -20,6 +20,10 @@ whitelist-ro ${HOME}/.hass-grafana.curlrc.for.ai
 whitelist-ro ${HOME}/local/bin/curl-bambulab
 whitelist-ro ${HOME}/.bambulab-x2d.curlrc.for.ai
 whitelist-ro ${HOME}/.bambulab-x1c.curlrc.for.ai
+# Planka (on this host, reached through claude-share localhost:1337): curl wrapper and its API key
+# (curl config with the X-Api-Key header)
+whitelist-ro ${HOME}/local/bin/planka-curl
+whitelist-ro ${HOME}/.planka.curlrc.for.ai
 # Home Assistant config sync (hass-sync, host-only): bare repo deployed to HA (read-only),
 # and Claude's clone that the host fetches from
 whitelist-ro ${HOME}/.hass-config-git

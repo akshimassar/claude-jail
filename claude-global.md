@@ -135,6 +135,16 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher.
 - Reachable on tcp 990 and 1024-65535, except 8883 (MQTT). If a printer can't be reached,
   its address may have changed: the user reinstalls.
 
+# Planka
+
+- Planka (task tracker, v2) runs on this host. `planka-curl /api/<path> [-G] [-X METHOD] [-d JSON]
+  [--data-urlencode k=v] [-H header]`: curl fixed to Planka's API through the socket from
+  `claude-share localhost:1337` (JSON Content-Type); if the share isn't running, it says so: ask
+  the user to run that command host-side. The API key is in `~/.planka.curlrc.for.ai` (read-only
+  in the sandbox, used via `curl -K`); never print it or send it anywhere else.
+- Reading and changing Planka is fine when the user asked for Planka or task work; deleting
+  anything (DELETE requests) only when the user directly asked for that deletion.
+
 # Home Assistant
 
 - Use Home Assistant (API or config repo) only when the user directly requested it. If it was

@@ -41,6 +41,7 @@ hass-curl             $BIN_DIR 755
 hass-grafana-curl     $BIN_DIR 755
 hass-sync             $BIN_DIR 755
 curl-bambulab         $BIN_DIR 755
+planka-curl           $BIN_DIR 755
 claude-share          $BIN_DIR 755
 claude-access         $BIN_DIR 755
 claude.profile.in     $FJ_DIR  644 claude.profile

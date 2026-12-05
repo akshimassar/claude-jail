@@ -1,0 +1,51 @@
+#!/bin/sh
+# planka-curl /api/<path> [-G] [-X METHOD] [-d JSON] [--data-urlencode k=v] [-H header]
+# curl restricted to the Planka v2 API. Planka runs on the host (localhost:1337), which the jail
+# cannot reach over the network; the user shares it with `claude-share localhost:1337`, which puts
+# a socket relaying to it in TMPDIR. The socket is fixed and the API key comes from the curl config
+# file (header = "X-Api-Key: ..."), so the key cannot be sent anywhere else.
+set -eu
+
+PORT=1337
+CFG="$HOME/.planka.curlrc.for.ai"
+
+die() { echo "planka-curl: $*" >&2; exit 2; }
+
+[ $# -ge 1 ] || die "usage: planka-curl /api/<path> [-G] [-X METHOD] [-d JSON] [--data-urlencode k=v] [-H header]"
+path="$1"; shift
+case "$path" in
+  /api/*) ;;
+  *) die "path must start with /api/" ;;
+esac
+case "$path" in
+  *..*|*://*|*@*|*' '*) die "unsafe path" ;;
+esac
+
+sock="${TMPDIR:?}/localhost_$PORT.sock"
+[ -S "$sock" ] || die "Planka is not shared with this jail ($sock missing); ask the user to run, host-side: claude-share localhost:$PORT"
+
+# Only these curl options are accepted; everything else (extra URLs, -K, --next, -o, ...) is refused.
+# Planka expects JSON bodies, so Content-Type is always application/json.
+n=$#
+i=0
+while [ $i -lt $n ]; do
+  opt="$1"; shift; i=$((i+1))
+  case "$opt" in
+    -G) set -- "$@" -G ;;
+    -X|--request|-d|--data|--data-urlencode|-H|--header)
+      [ $i -lt $n ] || die "$opt needs a value"
+      val="$1"; shift; i=$((i+1))
+      case "$opt" in
+        -X|--request) case "$val" in GET|POST|PATCH|DELETE) ;; *) die "method refused: $val" ;; esac ;;
+        -d|--data) case "$val" in @*) die "file upload refused" ;; esac ;;
+        --data-urlencode) case "${val%%=*}" in *@*) die "file upload refused" ;; esac ;;
+        -H|--header) case "$val" in [Aa]uthorization:*|[Hh]ost:*|[Cc]ookie:*|[Xx]-[Aa]pi-[Kk]ey:*) die "header refused" ;; esac ;;
+      esac
+      set -- "$@" "$opt" "$val"
+      ;;
+    *) die "option refused: $opt" ;;
+  esac
+done
+
+exec curl -sS --fail-with-body --max-time 30 -K "$CFG" -H 'Content-Type: application/json' \
+  --unix-socket "$sock" "$@" "http://localhost:$PORT$path"
