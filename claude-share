@@ -1,5 +1,6 @@
 #!/bin/bash
-# claude-share [--ro] [--project <name>] <dir>...   share directories with a running jail
+# claude-share [--ro] [--project <name>] <dir>|localhost:<port>...
+#   share directories and local TCP ports with a running jail
 # Host-only. The jail is that of project <name> (/tmp/ai-<name>); without --project, that of
 # the current AI-<name> tmux session (e.g. its terminal window), found from AI_DIR (the
 # launcher's work dir), else from the tmux session environment.
@@ -7,8 +8,13 @@
 # without restarting the jail: the jail's /tmp/ai-<project> is a slave bind of the host's, so
 # host mounts made under it show up inside. The directories appear there, not at their real
 # paths.
-# Keeps running for 3 hours; then, or on Ctrl+C (or SIGTERM/SIGHUP), unmounts them all and
-# removes the mountpoints.
+# A localhost:<port> (or 127.0.0.1:<port>) argument shares that TCP port on the host instead: socat
+# relays a Unix socket at /tmp/ai-<project>/localhost_<port>.sock (mode 600) to it, used in the
+# jail e.g. as curl --unix-socket "$TMPDIR/localhost_<port>.sock" http://localhost/... (the jail
+# has its own network namespace, on a macvlan of eno1, which cannot reach the host's own
+# addresses). Only local ports: the relay runs outside the jail's firewall. --ro does not apply.
+# Keeps running for 3 hours; then, or on Ctrl+C (or SIGTERM/SIGHUP), unmounts them all, removes
+# the mountpoints and stops the relays.
 # Runs sudo mount/umount, printing each command first. Passwordless with the sudoers line
 #   <user> ALL=(root) NOPASSWD: /usr/bin/mount, /usr/bin/umount
 set -eu
@@ -27,7 +33,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-[ $# -ge 1 ] || die "usage: claude-share [--ro] [--project <name>] <dir>..."
+[ $# -ge 1 ] || die "usage: claude-share [--ro] [--project <name>] <dir>|localhost:<port>..."
 
 if [ -z "$project" ]; then
   ai_dir="${AI_DIR:-}"
@@ -50,10 +56,20 @@ jail_tmp="/tmp/ai-$project"
   || die "$jail_tmp is not a directory owned by you; is the jail of '$project' running?"
 
 mounted=()
+relay_pids=() relay_socks=()
 cleanup() {
   trap '' INT TERM HUP
   [ -z "${sleep_pid:-}" ] || kill "$sleep_pid" 2>/dev/null || true
-  local dst
+  local dst pid sock
+  for pid in "${relay_pids[@]}"; do
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
+  # socat removes its socket on exit; this catches one left behind (e.g. socat killed hard).
+  for sock in "${relay_socks[@]}"; do
+    if [ -S "$sock" ] && [ ! -L "$sock" ]; then rm -f -- "$sock"; fi
+    echo "unshared $sock"
+  done
   for dst in "${mounted[@]}"; do
     if [ -L "$dst" ]; then
       echo "claude-share: $dst is now a symlink; not unmounting it" >&2
@@ -72,8 +88,34 @@ trap 'exit 130' INT TERM HUP
 # by _, so ~/kicad and ~/.config/kicad become /tmp/ai-<project>/kicad and .../.config_kicad.
 # The relative path is taken as given (symlinks in it not resolved), the mount source is the
 # resolved directory.
+# localhost:<port>: socat listens on a fresh socket in the jail's TMPDIR (bind fails if anything,
+# a symlink too, is already there) and connects each connection to the port.
+share_port() {
+  local host="$1" port="$2" sock pid
+  case "$port" in ''|*[!0-9]*|0*) die "bad port: $port" ;; esac
+  [ "$port" -le 65535 ] || die "bad port: $port"
+  sock="$jail_tmp/localhost_$port.sock"
+  [ ! -e "$sock" ] && [ ! -L "$sock" ] \
+    || die "$sock already exists (left over, or the port given twice?)"
+  (umask 077; exec socat "UNIX-LISTEN:$sock,fork,mode=600" "TCP:$host:$port") &
+  pid=$!
+  # Wait for the socket, or for socat to fail (e.g. the socket path taken meanwhile).
+  for _ in $(seq 50); do
+    [ -S "$sock" ] && break
+    kill -0 "$pid" 2>/dev/null || die "socat failed for $host:$port"
+    sleep 0.1
+  done
+  [ -S "$sock" ] || { kill "$pid" 2>/dev/null; die "socat did not create $sock"; }
+  relay_pids+=("$pid")
+  relay_socks+=("$sock")
+  echo "shared $host:$port -> $sock"
+}
+
 home="$(realpath -e -- "$HOME")"
 for dir in "$@"; do
+  case "$dir" in
+    localhost:*|127.0.0.1:*) share_port "${dir%%:*}" "${dir#*:}"; continue ;;
+  esac
   given="$(realpath -s -e -- "$dir")" || die "no such directory: $dir"
   [ -d "$given" ] || die "not a directory: $given"
   case "$given" in

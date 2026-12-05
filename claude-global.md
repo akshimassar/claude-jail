@@ -113,6 +113,9 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher.
   (`~/.config/kicad` → `$TMPDIR/.config_kicad`), not at its real path, and only until the user
   stops it or 3 hours pass. When asked about a host directory that isn't visible, check TMPDIR first; if it's
   not there, suggest sharing it.
+  `claude-share localhost:<port>` shares a TCP port on the host the same way, as the Unix socket
+  `$TMPDIR/localhost_<port>.sock` (e.g. `curl --unix-socket "$TMPDIR/localhost_<port>.sock" http://localhost/...`);
+  the host's own ports are not reachable over the network from the jail.
 - No SSH keys or ssh agent here, so `git push` over SSH fails. Pushing is done by the user,
   host-side: commit locally and say what is ready to push (branch, remote, commit). Don't push
   another way, e.g. over HTTPS with the `gh` login, unless the user asks for it.
