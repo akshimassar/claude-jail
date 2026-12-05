@@ -10,8 +10,8 @@
 # firejail profile (claude-desktop.profile), ~/.config/xpra/xpra.conf and the app's global
 # CLAUDE.md (~/.claude-desktop/home/.claude/CLAUDE.md: the sections of claude-global.md before its
 # "# Environment", then desktop/claude-desktop-global.md) like install-claude.sh does: a colored diff against
-# the installed copy, ask, back up. The profile uses non-local.net and non-local6.net, which
-# install-claude.sh installs.
+# the installed copy, ask, back up (commands into $BIN_DIR/backup, removed after 14 days).
+# The profile uses non-local.net and non-local6.net, which install-claude.sh installs.
 #
 # Reads desktop/version and desktop/key.asc from the main branch of this repository, like
 # install-claude.sh; uncommitted changes are not used.
@@ -155,6 +155,29 @@ install_app() {
   fi
 }
 
+# backup_path FILE: where FILE's backup goes. Commands are backed up into $BIN_DIR/backup, not
+# next to them: launchers such as gmrun offer every file in a PATH directory as a command,
+# executable or not. Other files are backed up next to them.
+backup_path() {
+  if [ "$(dirname "$1")" = "$BIN_DIR" ]; then
+    mkdir -p "$BIN_DIR/backup"
+    echo "$BIN_DIR/backup/$(basename "$1").bak.$STAMP"
+  else
+    echo "$1.bak.$STAMP"
+  fi
+}
+
+# Remove command backups (in $BIN_DIR/backup) older than 14 days, by the stamp in their name.
+prune_backups() {
+  cutoff="$(date -d '14 days ago' +%Y%m%d-%H%M%S)"
+  for f in "$BIN_DIR"/backup/*.bak.*; do
+    s="${f##*.bak.}"
+    [ -f "$f" ] && [[ $s =~ ^[0-9]{8}-[0-9]{6}$ && $s < $cutoff ]] || continue
+    rm -f "$f"
+    echo "removed    $f (older than 14 days)"
+  done
+}
+
 # Same as install_one in install-claude.sh
 install_file() {
   name="$1"; dir="$2"; mode="$3"; dest="${4:-$1}"
@@ -173,9 +196,10 @@ install_file() {
     echo
     ask "Replace $dst?" || { echo "skipped    $dst"; return 0; }
     if [ -e "$dst" ]; then
-      cp -p "$dst" "$dst.bak.$STAMP"
-      chmod a-x "$dst.bak.$STAMP"
-      echo "backup     $dst.bak.$STAMP"
+      bak="$(backup_path "$dst")"
+      cp -p "$dst" "$bak"
+      chmod a-x "$bak"
+      echo "backup     $bak"
     fi
   fi
   mkdir -p "$dir"
@@ -201,6 +225,6 @@ install_files() {
 
 case "${1:-}" in
   --bump) bump ;;
-  "") install_app; install_files ;;
+  "") install_app; install_files; prune_backups ;;
   *) die "usage: $0 [--bump]" ;;
 esac

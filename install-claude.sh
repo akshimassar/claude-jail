@@ -4,6 +4,8 @@
 # are not installed.
 # For each file: show a colored diff against the installed copy (a missing file counts
 # as empty), ask before replacing, and back up the existing file when it differs.
+# Backups of commands go to $BIN_DIR/backup (out of PATH), others next to the file;
+# command backups older than 14 days are removed.
 # A name ending in .in is a Jinja2 template, rendered first (render-template: ip("<host>") is
 # the host's address, template-options.ini gives the variables). Addresses looked up are saved
 # in hosts-cache.ini (untracked, next to this script) and used for a host that does not
@@ -71,6 +73,29 @@ show_diff() {
   fi
 }
 
+# backup_path FILE: where FILE's backup goes. Commands are backed up into $BIN_DIR/backup, not
+# next to them: launchers such as gmrun offer every file in a PATH directory as a command,
+# executable or not. Other files are backed up next to them.
+backup_path() {
+  if [ "$(dirname "$1")" = "$BIN_DIR" ]; then
+    mkdir -p "$BIN_DIR/backup"
+    echo "$BIN_DIR/backup/$(basename "$1").bak.$STAMP"
+  else
+    echo "$1.bak.$STAMP"
+  fi
+}
+
+# Remove command backups (in $BIN_DIR/backup) older than 14 days, by the stamp in their name.
+prune_backups() {
+  cutoff="$(date -d '14 days ago' +%Y%m%d-%H%M%S)"
+  for f in "$BIN_DIR"/backup/*.bak.*; do
+    s="${f##*.bak.}"
+    [ -f "$f" ] && [[ $s =~ ^[0-9]{8}-[0-9]{6}$ && $s < $cutoff ]] || continue
+    rm -f "$f"
+    echo "removed    $f (older than 14 days)"
+  done
+}
+
 install_one() {
   name="$1"; dir="$2"; mode="$3"; dest="${4:-$1}"
   src="$SRC/$name"; dst="$dir/$dest"
@@ -101,9 +126,10 @@ install_one() {
       *) echo "skipped    $dst"; return 0 ;;
     esac
     if [ -e "$dst" ]; then
-      cp -p "$dst" "$dst.bak.$STAMP"
-      chmod a-x "$dst.bak.$STAMP"
-      echo "backup     $dst.bak.$STAMP"
+      bak="$(backup_path "$dst")"
+      cp -p "$dst" "$bak"
+      chmod a-x "$bak"
+      echo "backup     $bak"
     fi
   fi
 
@@ -134,9 +160,10 @@ remove_one() {
     y|Y) ;;
     *) echo "kept       $dst"; return 0 ;;
   esac
-  mv "$dst" "$dst.bak.$STAMP"
-  chmod a-x "$dst.bak.$STAMP"
-  echo "removed    $dst (backup $dst.bak.$STAMP)"
+  bak="$(backup_path "$dst")"
+  mv "$dst" "$bak"
+  chmod a-x "$bak"
+  echo "removed    $dst (backup $bak)"
 }
 
 while read -r name dir <&3; do
@@ -145,6 +172,7 @@ while read -r name dir <&3; do
 done 3<<EOF
 $OBSOLETE
 EOF
+prune_backups
 
 # Install the auto mode sections, permission rules and other settings into the user settings.
 rules=()
