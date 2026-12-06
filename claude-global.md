@@ -42,12 +42,20 @@
 
 # Responses
 
-- Lists are numbered (1, 2, 3), with sub-items lettered (a, b, c), not bullets. A decision is
-  open from when I propose something or ask the user to choose until they decide (go-ahead, no,
-  or dropping it). While one is open, numbering continues across my messages, so every number
-  stays unique and the user can reply to any item by its number ("2b: no, 5: yes"); once it is
-  decided, the next list starts again at 1. Other messages (information, reports of work done,
-  answers to a side question) each start at 1.
+- Lists are numbered (1, 2, 3), with sub-items lettered (a, b, c), not bullets. A number
+  stands for a topic: a question or proposal for the user to decide, or a subject under
+  discussion. A topic is open until the user decides or drops it, and while any is open,
+  each keeps its number across my messages, so the user can reply to any part by its number
+  and letter ("2b: no, 5: yes"):
+  a. Everything about an open topic (findings, answers to the user's questions about it,
+     work done on it, follow-up questions) goes under it as its next letter, continuing
+     across messages: if topic 2 has reached 2e, the next is 2f.
+  b. A new point that fits no open topic becomes a new topic with the next unused number.
+     A point already made keeps its number and letter and is never numbered again.
+  c. Nothing is numbered outside the topics: information and reports go under the topic
+     they belong to.
+  d. Once every topic is closed, numbering starts again at 1. Messages written while no
+     topic is open (information, reports, answers to a side question) each start at 1.
 - The user often discusses the details of one or two items for a few messages; those messages
   don't restate the other open questions and proposals. Once that discussion settles, or a
   message finishes work or makes a new proposal, all open ones are restated briefly, keeping
