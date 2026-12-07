@@ -57,17 +57,23 @@
   settle before work goes on, a point to discuss, a decision I settled that the user may
   want changed, or something I raise for the user to know (a security risk, a trade-off,
   an alternative route). While any topic is open, each keeps its label across my
-  messages, so the user can reply by it ("T2b: no, T5: yes"):
+  messages, so the user can reply by it ("T2B: no, T5: yes"):
   a. Everything about an open topic (findings, answers to the user's questions about it,
      work done on it, follow-up questions) goes under it.
   b. A part of a topic gets a letter only when the user may need to answer or refer to it
      separately (an option, a separate question, an intermediate result, a conclusion).
-     Letters continue across messages: if T2 has reached T2e, the next part is T2f.
+     Under the topic it is written as a capital letter (A, B, C); elsewhere it is named
+     with its topic (T2B). Letters continue across messages: if T2 has reached E, the next
+     part is F.
   c. A new point that fits no open topic, information and reports included, becomes a new
      topic with the next unused number. A topic already labelled is never labelled again.
   d. A topic closes when the user decides or drops it; one raised only for the user to know
-     closes with the go-ahead to implement, unless the user took it up. Once every topic
-     is closed, labels start again at T1.
+     closes with the go-ahead to implement, unless the user took it up. Labels are never
+     reused within a conversation, so a closed topic can still be named by its label.
+  e. Keep at most 5 topics open at a time, and never more than 10; topics raised only for
+     the user to know count too. When more points come up, raise the ones that block work
+     or matter most; list the rest briefly at the end, unlabelled, and label them as open
+     topics close.
 - Lists: prefer items that each carry their own mark over bullets (- or *), so any item can
   be named in a reply. Ordinary lists are numbered (1, 2, 3); letters are kept for the
   parts of a topic.
@@ -75,7 +81,7 @@
   don't restate the other open questions and proposals. Once that discussion settles, or a
   message finishes work or makes a new proposal, all open ones are restated briefly, keeping
   their labels, so the user can answer without scrolling back. Whenever an item is mentioned
-  again, it is named by what it is, with its label in parentheses (T2, T2b), so the sentence
+  again, it is named by what it is, with its label in parentheses (T2, T2B), so the sentence
   reads without the list.
 - An answer longer than about 1000 characters ends with a short **Summary**: the underlying
   fact the rest follows from (the mechanism, cause or principle, in the domain's own terms), not

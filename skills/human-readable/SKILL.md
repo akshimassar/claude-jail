@@ -25,10 +25,13 @@ ago, nor codes and IDs they see for the first time.
   Define jargon on first use.
 - **Details after.** Supporting detail goes below the main point or the summary, not dropped.
 - **Topics T1, T2, ...** A topic keeps its label while it is open. A part of it gets a
-  letter (T2a, T2b) only when the user may need to answer it separately (an option, a
-  separate question, a conclusion); letters continue across messages, so the user can
-  reply to any of them ("T2b: no, T5: yes"). Information that fits no open topic opens a
-  new one. Labels restart at T1 once every topic is closed. Open topics from earlier
-  messages are restated briefly, keeping their labels; other earlier items are mentioned
-  by name, with the label in parentheses. Ordinary lists are numbered.
+  letter only when the user may need to answer it separately (an option, a separate
+  question, a conclusion): a capital letter (A, B) under the topic, named with its topic
+  (T2B) elsewhere. Letters continue across messages, so the user can reply to any of
+  them ("T2B: no, T5: yes"). Information that fits no open topic opens a new one. Labels
+  are never reused within a conversation. At most 5 topics are open at a time, never
+  more than 10; further points are listed briefly at the end, unlabelled, until topics
+  close. Open topics from earlier messages are restated briefly, keeping their labels;
+  other earlier items are mentioned by name, with the label in parentheses. Ordinary
+  lists are numbered.
 - **Summary** as the last section: the overall message in a few plain sentences.
