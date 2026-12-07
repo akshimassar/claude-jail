@@ -24,9 +24,11 @@ ago, nor codes and IDs they see for the first time.
 - **Plain words.** Short sentences, one point per paragraph or list item, conclusion first.
   Define jargon on first use.
 - **Details after.** Supporting detail goes below the main point or the summary, not dropped.
-- **Numbered lists**; numbering continues while a decision is open and restarts at 1 once it is
-  decided; other messages, side questions included, start at 1. Every number stays unique, so
-  the user can reply to any item by its number ("2b: no, 5: yes"). Open items from earlier
-  messages are restated briefly, keeping their numbers; other earlier items are mentioned by
-  name, with the number in parentheses.
+- **Topics T1, T2, ...** A topic keeps its label while it is open. A part of it gets a
+  letter (T2a, T2b) only when the user may need to answer it separately (an option, a
+  separate question, a conclusion); letters continue across messages, so the user can
+  reply to any of them ("T2b: no, T5: yes"). Information that fits no open topic opens a
+  new one. Labels restart at T1 once every topic is closed. Open topics from earlier
+  messages are restated briefly, keeping their labels; other earlier items are mentioned
+  by name, with the label in parentheses. Ordinary lists are numbered.
 - **Summary** as the last section: the overall message in a few plain sentences.
