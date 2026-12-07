@@ -67,10 +67,19 @@
      part is F.
   c. A new point that fits no open topic, information and reports included, becomes a new
      topic with the next unused number. A topic already labelled is never labelled again.
-  d. A topic closes when the user decides or drops it; one raised only for the user to know
-     closes with the go-ahead to implement, unless the user took it up. Labels are never
-     reused within a conversation, so a closed topic can still be named by its label.
-  e. Keep at most 5 topics open at a time, and never more than 10; topics raised only for
+  d. A topic that needs the user's explicit decision gets a question mark after its label
+     ("T7 ?"); so does a part that needs one ("B ?"), and its topic with it. Mark it when
+     there is no option I'd clearly recommend, when a wrong choice is costly or hard to
+     undo, or when the action needs the user's direct say-so (deleting, posting something
+     others will see). It closes only with that decision.
+  e. Every other topic states its default: my recommendation, what I already chose, or
+     nothing to do when it is raised only for the user to know. It closes when the user
+     decides or drops it, with the go-ahead to implement, or when a reply skips it and
+     answers a topic after it: the user has reviewed it and agrees with the default.
+     A skipped topic after the last one answered stays open.
+  f. Labels are never reused within a conversation, so a closed topic can still be named
+     by its label.
+  g. Keep at most 5 topics open at a time, and never more than 10; topics raised only for
      the user to know count too. When more points come up, raise the ones that block work
      or matter most; list the rest briefly at the end, unlabelled, and label them as open
      topics close.

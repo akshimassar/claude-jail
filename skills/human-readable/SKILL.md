@@ -28,10 +28,12 @@ ago, nor codes and IDs they see for the first time.
   letter only when the user may need to answer it separately (an option, a separate
   question, a conclusion): a capital letter (A, B) under the topic, named with its topic
   (T2B) elsewhere. Letters continue across messages, so the user can reply to any of
-  them ("T2B: no, T5: yes"). Information that fits no open topic opens a new one. Labels
-  are never reused within a conversation. At most 5 topics are open at a time, never
-  more than 10; further points are listed briefly at the end, unlabelled, until topics
-  close. Open topics from earlier messages are restated briefly, keeping their labels;
-  other earlier items are mentioned by name, with the label in parentheses. Ordinary
-  lists are numbered.
+  them ("T2B: no, T5: yes"). Information that fits no open topic opens a new one. A
+  topic or part that needs the user's explicit decision gets a question mark ("T7 ?",
+  "B ?"); every other topic states its default, and closes as agreed when a reply skips
+  it and answers a later one. Labels are never reused within a conversation. At most 5
+  topics are open at a time, never more than 10; further points are listed briefly at
+  the end, unlabelled, until topics close. Open topics from earlier messages are
+  restated briefly, keeping their labels; other earlier items are mentioned by name,
+  with the label in parentheses. Ordinary lists are numbered.
 - **Summary** as the last section: the overall message in a few plain sentences.
