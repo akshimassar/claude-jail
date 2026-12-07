@@ -25,7 +25,7 @@
   interfaces. Avoiding a new dependency, a smaller diff or less effort doesn't justify a
   worse design; if such a trade-off seems worth it, it is the user's call.
 - When a first fix didn't work or the cause is disputed, suggest `/debug-in-steps`; don't start it.
-- For a big change, or a change in a complex project, suggest `/change-workflow`; don't start it.
+- For a big change, or a change in a complex project, suggest `/structured-change`; don't start it.
 - Before posting anything others will see (a comment, pull request, issue, message, review or
   page edit, on GitHub or elsewhere), show the user the full draft and where it will go, and
   post only after they confirm. Confirm again for each later change.

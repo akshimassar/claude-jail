@@ -55,7 +55,7 @@ grafana-dashboard-rules.md $HOME/.claude 644
 skills/debug-in-steps/SKILL.md  $HOME/.claude/skills/debug-in-steps 644 SKILL.md
 skills/be-precise/SKILL.md      $HOME/.claude/skills/be-precise     644 SKILL.md
 skills/human-readable/SKILL.md  $HOME/.claude/skills/human-readable 644 SKILL.md
-skills/change-workflow/SKILL.md $HOME/.claude/skills/change-workflow 644 SKILL.md
+skills/structured-change/SKILL.md $HOME/.claude/skills/structured-change 644 SKILL.md
 skills/intermediate-self-review/SKILL.md $HOME/.claude/skills/intermediate-self-review 644 SKILL.md
 skills/independent-review/SKILL.md $HOME/.claude/skills/independent-review 644 SKILL.md
 agents/hass-reviewer.md         $HOME/.claude/agents                644 hass-reviewer.md
@@ -149,6 +149,7 @@ EOF
 # name  directory: files an earlier version installed, no longer used
 OBSOLETE="
 claude-new            $BIN_DIR
+SKILL.md              $HOME/.claude/skills/change-workflow
 "
 
 remove_one() {

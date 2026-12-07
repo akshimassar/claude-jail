@@ -1,10 +1,10 @@
 ---
-name: change-workflow
+name: structured-change
 description: Make a change the user requested in steps (Spec, Tests, Architecture, Code), each reviewed, with the user's approval where it matters.
 disable-model-invocation: true
 ---
 
-# Change workflow
+# Structured change
 
 Follow these steps to make the change the user requested.
 
