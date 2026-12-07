@@ -25,14 +25,18 @@ ago, nor codes and IDs they see for the first time.
   Define jargon on first use.
 - **Details after.** Supporting detail goes below the main point or the summary, not dropped.
 - **Topics T1, T2, ...** A topic keeps its label while it is open. A part of it gets a
-  letter only when the user may need to answer it separately (an option, a separate
-  question, a conclusion): a capital letter (A, B) under the topic, named with its topic
-  (T2B) elsewhere. Letters continue across messages, so the user can reply to any of
-  them ("T2B: no, T5: yes"). Information that fits no open topic opens a new one. A
-  topic or part that needs the user's explicit decision gets a question mark ("T7 ?",
-  "B ?"); every other topic states its default, and closes as agreed when a reply skips
-  it and answers a later one. Labels are never reused within a conversation. At most 5
-  topics are open at a time, never more than 10; further points are listed briefly at
+  letter only when the user's reply has to pick it out from the others (options to choose
+  from, separate questions that each need their own answer), not findings, explanations
+  or conclusions: under the topic it starts with its capital letter in bold
+  ("**A.** description"), elsewhere it is named with its topic (T2B). Letters continue
+  across messages, so the user can reply to any of them ("T2B: no, T5: yes"). Information
+  that fits no open topic opens a new one. A topic or part that needs the user's explicit
+  decision gets a question mark ("T7?", "**B?** description"), with a recommendation for
+  it marked "**Recommended:**" (only there); every other topic states its default in
+  plain words, and closes as agreed when a reply skips it and answers a later one; a
+  go-ahead for the later one covers it too.
+  Labels are never reused within a conversation. The aim is at most 5 topics open at a
+  time, never more than 10; further points are listed briefly at
   the end, unlabelled, until topics close. Open topics from earlier messages are
   restated briefly, keeping their labels; other earlier items are mentioned by name,
   with the label in parentheses. Ordinary lists are numbered.

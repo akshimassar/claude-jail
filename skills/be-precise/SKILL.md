@@ -13,23 +13,21 @@ Apply these rules to the current answer and to the rest of the session.
 - Give numbers with units and ranges instead of "usually", "often", "might" or "a bit". If
   there is no basis for a number, say that.
 
-## Origin of every claim
-Tag each factual claim with where it comes from:
-- **ran**: observed output of a command, test or reproduction in this session
-- **code**: read in the source or config (name the file)
-- **docs**: official documentation (name it or link it)
-- **web**: other web sources (link it)
-- **knowledge**: training knowledge, not checked in this session
-- **inferred**: derived from other claims (say which)
-- **assumed**: not checked; say what would check it
-
-Keep observed, inferred and assumed apart; never present an inference as an observation.
+## Origin of claims
+Claims that drive a decision carry their source, as the global instructions say. Keep
+observed, inferred and assumed apart; never present an inference as an observation.
 
 ## Affecting factors
 When explaining a behaviour, list everything that affects it, not just the suspected cause:
 the stages from input to result (what passes through what), and the factors acting on each
 stage (configuration, versions, environment, timing, state, other components). Mark each as
 verified or assumed, and say which ones were not looked at.
+
+## Layers
+The global instructions say to explain a mechanism at the layer where it happens. In addition,
+say which layers are involved and keep to the ones the point needs. A thing keeps the name
+it has on its layer; when the explanation moves to another layer, say how the names there
+connect to the ones before.
 
 ## Tables
 Check each table before sending it; redo it if any point fails.

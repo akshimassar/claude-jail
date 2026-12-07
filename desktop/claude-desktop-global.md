@@ -1,6 +1,6 @@
 # Environment
 
-Claude runs in the Claude desktop app inside a firejail sandbox, started on the host by the
+I run in the Claude desktop app inside a firejail sandbox, started on the host by the
 `claude-desktop` controller.
 - The sandbox setup (controller, firejail profile, firewall) and Claude's own
   configuration (this file, the installed skills and settings) are managed centrally by the
