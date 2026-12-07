@@ -1,7 +1,7 @@
 ---
 name: independent-review
-description: Review changes with the independent code review agent; the argument describes in words which changes; default the staged changes, else the current work.
-argument-hint: "[which changes, in words, e.g. the last two commits, my uncommitted changes in skills/; default: the current work]"
+description: Review changes with the independent code review agent; the argument describes in words which changes, optionally with focus questions asked after the generic review; default the staged changes, else the current work.
+argument-hint: "[which changes, in words, e.g. the last two commits, my uncommitted changes in skills/; default: the current work] [focus: questions to ask after the generic review]"
 disable-model-invocation: true
 ---
 
@@ -11,6 +11,12 @@ Start the independent code review agent (`independent-code-review`), which revie
 with a fresh context, and pass it nothing beyond the prompt below.
 
 Which changes: `$ARGUMENTS`
+
+The description may include focus questions, things the reviewer should check in particular
+(e.g. "focus: the client-facing behaviour stays intact"). Separate them from the part that says
+which changes; if the description has nothing else, the default below applies. Keep them out of
+the first prompt: the agent reviews the changes without them first, so its generic review is not
+steered by them.
 
 1. With no description, take the first of these that applies:
    1. Something is staged: the staged changes (`--cached`).
@@ -32,6 +38,12 @@ Which changes: `$ARGUMENTS`
 
 The prompt is exactly: Review `git diff <arguments>`.
 
+If there are focus questions, once the agent has given its verdict send them to the same agent
+with SendMessage, as a numbered list headed "Focus questions:", worded as the user gave them, and
+nothing else.
+
 When it finishes, show the user the `git diff` arguments used, with the commits they cover (short
-hash and subject), and the agent's findings and verdict in full, then stop. Apart from the staging
-above, don't change anything or propose fixes; the user decides what to do next.
+hash and subject), and the agent's findings and verdict in full. With focus questions, then show
+its answers to them and its updated verdict in full, apart from the first review, so the user sees
+what the generic review missed. Then stop. Apart from the staging above, don't change anything or
+propose fixes; the user decides what to do next.
