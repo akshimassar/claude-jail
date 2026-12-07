@@ -9,7 +9,8 @@
 # Then installs the launcher (claude-desktop), the in-jail script (claude-desktop-session), the
 # firejail profile (claude-desktop.profile), ~/.config/xpra/xpra.conf and the app's global
 # CLAUDE.md (~/.claude-desktop/home/.claude/CLAUDE.md: the sections of claude-global.md before its
-# "# Environment", then desktop/claude-desktop-global.md) like install-claude.sh does: a colored diff against
+# "# Environment", then desktop/claude-desktop-global.md), the shared skills and the
+# independent-code-review agent (into the app's own ~/.claude) like install-claude.sh does: a colored diff against
 # the installed copy, ask, back up (commands into $BIN_DIR/backup, removed after 14 days).
 # The profile uses non-local.net and non-local6.net, which install-claude.sh installs.
 #
@@ -218,6 +219,13 @@ install_files() {
   install_file claude-desktop.profile  "$FJ_DIR"  644
   install_file xpra.conf               "$HOME/.config/xpra" 644
   install_file CLAUDE.md               "$HOME/.claude-desktop/home/.claude" 644
+  # The shared skills (CLAUDE.md names two of them) and the review agent two of them start.
+  for s in debug-in-steps be-precise human-readable structured-change intermediate-self-review \
+           independent-review; do
+    install_file "../skills/$s/SKILL.md" "$HOME/.claude-desktop/home/.claude/skills/$s" 644 SKILL.md
+  done
+  install_file ../agents/independent-code-review.md "$HOME/.claude-desktop/home/.claude/agents" 644 \
+    independent-code-review.md
   for f in non-local.net non-local6.net; do
     [ -f "$FJ_DIR/$f" ] || echo "Warning: $FJ_DIR/$f is missing; run install-claude.sh" >&2
   done

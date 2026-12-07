@@ -23,7 +23,7 @@ instead of proposing changes.
   them. They restate the parts of claude-global.md that apply to chats, in the user's voice;
   a change to such a part of claude-global.md goes into this file too, without asking.
 - Skills in `skills/<name>/SKILL.md`.
-  Each skill is listed by hand in the FILES table of both install-claude.sh.
+  Each skill is listed by hand in the FILES table of both install-claude.sh and in install_files of desktop/install-claude-desktop.sh (the app gets them and the independent-code-review agent in its own ~/.claude).
 - Skills of the home setup only in `home-skills/<name>/SKILL.md`, listed in the FILES table of the
   home install-claude.sh: bambulab-printers, planka, home-assistant. Each holds the helper usage
   and details of one system; claude-global.md keeps only the limits on using it (its
