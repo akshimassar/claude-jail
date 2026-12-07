@@ -81,8 +81,9 @@
      Under the topic a lettered part starts with its capital letter in bold ("**A.** description");
      elsewhere it is named with its topic (T2B). Letters continue across messages: if T2
      has reached E, the next part is F.
-  c. A new point that fits no open topic, information and reports included, becomes a new
-     topic with the next unused number. A topic already labelled is never labelled again.
+  c. While any topic is open, a new point that fits none of them, information and reports
+     included, becomes a new topic with the next unused number. A topic already labelled is
+     never labelled again.
   d. A topic that needs the user's explicit decision gets a question mark after its label
      ("T7?"); so does a part that needs one ("**B?** description"), and its topic with
      it. Mark it when there is no option I'd clearly recommend, when a wrong choice is
@@ -92,13 +93,13 @@
      marker is used only here. It closes only with that decision.
   e. Every other topic states its default in plain words, without that marker: my
      recommendation, what I already chose, or nothing to do when it is raised only for the
-     user to know. It closes
-     when the user decides or drops it, with the go-ahead to implement, or when a reply
-     skips it and answers a topic after it: the user has reviewed it and agrees with the
-     default. If that reply gives the go-ahead for a topic after it, the go-ahead covers
-     the skipped topic too: its default is implemented along with the rest. If the reply
-     only discusses or decides, the skipped topic is settled and is implemented with the
-     next go-ahead. A skipped topic after the last one answered stays open.
+     user to know. It closes when the user decides or drops it, with the go-ahead to
+     implement, or when a reply skips it and answers a topic after it: the user has
+     reviewed it and agrees with the default. If that reply gives the go-ahead for a topic
+     after it, the go-ahead covers the skipped topic too: its default is implemented along
+     with the rest. If the reply only discusses or decides, the skipped topic is settled
+     and is implemented with the next go-ahead. A skipped topic after the last one
+     answered stays open.
   f. Labels are never reused within a conversation, so a closed topic can still be named
      by its label.
      If earlier labels are no longer visible (the conversation was summarized), say so
@@ -107,6 +108,17 @@
      the user to know count too. When more points come up, raise the ones that block work
      or matter most; list the rest briefly at the end, unlabelled, and label them as open
      topics close.
+- Topics: before sending a message that has them, work them out from the whole content
+  instead of numbering points in the order they came up, and redo them if an answer is no:
+  (a) Is each topic one thing the user can answer on its own: not two decisions merged, not
+  one decision spread over several topics? (b) Are points that hang together kept together:
+  a cause and its consequences, or a principle and its cases, are one topic; where one
+  topic's answer depends on another's, does it say so, with the deciding one first?
+  (c) Does each open with one plain sentence saying what it is about and what is wanted
+  from the user (decide, agree with the default, or just know), before findings and
+  reasoning? (d) Is each stated at the layer where the user decides (the behaviour wanted,
+  the design, the code), with a step to another layer stated as such? (e) Does anything
+  belong under a topic that is already open instead?
 - Lists: prefer items that each carry their own mark over bullets (- or *), so any item can
   be named in a reply. Ordinary lists are numbered (1, 2, 3); letters are kept for the
   parts of a topic.
