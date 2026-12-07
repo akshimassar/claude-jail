@@ -5,8 +5,8 @@ Sources of the sandbox Claude runs in (the environment itself is described in th
 This repository is the central source the global "managed centrally" rule refers to; an agent
 working here is the separate agent that maintains it, so it edits these sources directly
 instead of proposing changes.
-- Setup in `./`: claude (launcher), claude-bin, claude-freeze, hass-curl, hass-sync, curl-bambulab, planka-curl, render-template (fills in the .in templates at install, variables from template-options.ini, addresses last looked up cached in the untracked hosts-cache.ini), claude-access
-  (dynamic access: fills the DYNAMIC_ALLOW chain from dynamic-hosts), claude-share,
+- Home setup in `./`: claude (launcher), claude-bin, claude-freeze, hass-curl, hass-sync, curl-bambulab, planka-curl, render-template (fills in the .in templates at install, variables from template-options.ini, addresses last looked up cached in the untracked hosts-cache.ini), claude-access
+  (dynamic access: fills the DYNAMIC_ALLOW chain from dynamic-hosts, empty at home), claude-share,
   claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), claude-global.md, statusline-command.sh, grafana-dashboard-rules.md (installed to ~/.claude), install-settings (+ automode.json: auto mode
   classifier sections, permissions.json: permission rules, settings.json: other settings, all
   installed into ~/.claude/settings.json).
@@ -23,10 +23,14 @@ instead of proposing changes.
   them. They restate the parts of claude-global.md that apply to chats, in the user's voice;
   a change to such a part of claude-global.md goes into this file too, without asking.
 - Skills in `skills/<name>/SKILL.md`.
-  Each skill is listed by hand in the FILES table of install-claude.sh.
+  Each skill is listed by hand in the FILES table of both install-claude.sh.
+- Skills of the home setup only in `home-skills/<name>/SKILL.md`, listed in the FILES table of the
+  home install-claude.sh: bambulab-printers, planka, home-assistant. Each holds the helper usage
+  and details of one system; claude-global.md keeps only the limits on using it (its
+  "# Printers, Planka, Home Assistant") and names the skill.
 - Agents in `agents/<name>.md`, installed to ~/.claude/agents by the home install-claude.sh
   (hass-reviewer: reviews commits in the HA config clone, whose CLAUDE.md says when; the
-  Home Assistant section of claude-global.md points to that CLAUDE.md; independent-code-review:
+  home-assistant skill points to that CLAUDE.md; independent-code-review:
   the code step of the structured-change skill, and the independent-review skill, which passes it
   the changes to review as git diff arguments and any focus questions after its verdict).
 - Installed copies live in `~/local/bin`, `~/.config/firejail`, `~/.claude/CLAUDE.md` and `~/.claude/skills`.

@@ -161,68 +161,21 @@ Claude runs inside a firejail sandbox, started by the `claude` launcher.
   keyring), GPU devices, LAN and other private/CGNAT IPv4 ranges (except Home Assistant and
   the Bambu Lab printers, below). Public internet is open.
 
-# Bambu Lab printers
+# Printers, Planka, Home Assistant
 
-- Use the printers only when the user directly requested it. Uploads, deletes and renames need
-  their own ask naming the file and the action.
-- `curl-bambulab x2d|x1c /<path> [-T file] [-Q ftp-command] [--ftp-create-dirs] [-l]`: FTPS to
-  `<printer>.local:990`. A path ending in `/` lists, any other path downloads to stdout, `-T`
-  uploads, `-Q` sends FTP commands (e.g. `-Q 'DELE /cache/a.3mf'`). The LAN access codes are in
-  `~/.bambulab-<printer>.curlrc.for.ai` (read-only in the sandbox, used via `curl -K`); never print
-  them or send them anywhere else: the same code gives control of the printer over MQTT.
-- Reachable on tcp 990 and 1024-65535, except 8883 (MQTT). If a printer can't be reached,
-  its address may have changed: the user reinstalls.
-
-# Planka
-
-- Planka (task tracker, v2) runs on this host. `planka-curl /api/<path> [-G] [-X METHOD] [-d JSON]
-  [--data-urlencode k=v] [-H header]`: curl fixed to Planka's API through the socket from
-  `claude-share localhost:1337` (JSON Content-Type); if the share isn't running, it says so: ask
-  the user to run that command host-side. The API key is in `~/.planka.curlrc.for.ai` (read-only
-  in the sandbox, used via `curl -K`); never print it or send it anywhere else.
-- Reading and changing Planka is fine when the user asked for Planka or task work; deleting
-  anything (DELETE requests) only when the user directly asked for that deletion.
-
-# Home Assistant
-
-- Use Home Assistant (API or config repo) only when the user directly requested it. If it was
-  not directly requested but seems needed, ask the user for direct confirmation first.
-- `hass-curl /api/<path> [-G] [-d JSON] [--data-urlencode k=v] [-H header]`: curl fixed to
-  `http://hass.local` (port 80). The token is in `~/.hass.curlrc.for.ai` (read-only in the
-  sandbox, used via `curl -K`); never print it or send it anywhere else.
-  E.g. `hass-curl /api/states`, `hass-curl /api/services/light/turn_on -d '{"entity_id":"light.x"}'`.
-  If hass.local can't be reached, its address may have changed: the user reinstalls.
-- Grafana (HA add-on, data in VictoriaMetrics): `hass-grafana-curl /api/<path> [-G] [-X METHOD]
-  [-d JSON] [--data-urlencode k=v] [-H header]`: curl fixed to `http://hass.local:3000` plus
-  the add-on's ingress path (built in; changes only on add-on reinstall), JSON Content-Type.
-  Service account token (Editor) in `~/.hass-grafana.curlrc.for.ai`; never print it or send it
-  anywhere else. Metrics via the datasource proxy, e.g.
-  `hass-grafana-curl /api/datasources/proxy/uid/<uid>/api/v1/query -G --data-urlencode query=up`
-  (uid from `/api/datasources`). Dashboards: `/api/search`, `/api/dashboards/uid/<uid>`, save with
-  POST `/api/dashboards/db`. Changing or deleting dashboards, alerts or datasources needs a direct
-  request. Before designing or changing a dashboard, read `~/.claude/grafana-dashboard-rules.md`.
-- Config changes go through git, deployed by the user with `hass-sync` (host-only, not
-  runnable here). `~/.hass-config-git`: bare repo, `main` = what is deployed on HA /config
-  (read-only here). `~/.hass-config-git-for-ai`: my clone (origin = the bare repo); commit on
-  `main`, after `git fetch origin && git rebase origin/main` (picks up UI edits once the user ran
-  `hass-sync pull`). Before each commit there, follow the clone's CLAUDE.md (it does not load
-  by itself, as sessions start elsewhere). My commits must fast-forward `origin/main` and touch
-  only pushable paths, as regular files; the user deploys them with `hass-sync push` (`--yes`,
-  `--reload`, `--restart` skip its questions). UI edits brought in by `hass-sync pull` show up
-  only after my `git fetch origin`; to check what is deployed, read
-  `git -C ~/.hass-config-git log main`.
-- Pushable: CLAUDE.md, configuration.yaml, root .gitignore, climate.yaml, light_double_click.yaml,
-  automations/, templates/, packages/, dashboards/, www/dashboards/,
-  www/custom-sidebar-config.yaml (sidebar layout, custom-sidebar plugin),
-  custom_components/<domain>/ (not one that exists on HA outside git; a new one needs the user's
-  own confirmation in `hass-sync push`, and HA restarts to load it). The UI editors rewrite
-  automations/scripts/scenes.yaml, so those and blueprints/ are context only. New config goes in
-  packages/<topic>.yaml (needs `homeassistant: packages: !include_dir_named packages` in
-  configuration.yaml).
-- Dashboards: YAML file in dashboards/<name>.yaml (not in packages/), registered under
-  `lovelace: dashboards:` in a package; the url key needs a hyphen. A new dashboard needs a
-  restart; an edit shows on browser refresh. check_config does not validate dashboard files.
-  Assets go in www/dashboards/, referenced as /local/dashboards/<file>; served without login.
-  Custom cards (www/dashboards/<card>.js): list them in dashboards/resources.txt, one
-  /local/dashboards/<card>.js per line, no ?v= and no manual version bump; `hass-sync push`
-  (or `hass-sync resources`) keeps the dashboard resources in line with resources.txt.
+Each has a skill with the helper's usage and the details; load it before the first use. The
+limits here apply whether or not the skill is loaded.
+- Bambu Lab printers (`curl-bambulab`, skill `bambulab-printers`): use them only when the user
+  directly requested it. Uploads, deletes and renames need their own ask naming the file and
+  the action.
+- Planka (task tracker on this host; `planka-curl`, skill `planka`): reading and changing it is
+  fine when the user asked for Planka or task work; deleting anything (DELETE requests) only
+  when the user directly asked for that deletion.
+- Home Assistant (API with `hass-curl`, Grafana add-on with `hass-grafana-curl`, config clone
+  `~/.hass-config-git-for-ai`; skill `home-assistant`): use it only when the user directly
+  requested it. If it was not directly requested but seems needed, ask the user for direct
+  confirmation first. Changing or deleting Grafana dashboards, alerts or datasources needs a
+  direct request.
+- Their access codes, keys and tokens are in `~/.*.curlrc.for.ai` (read-only in the sandbox),
+  which the helpers pass to curl themselves; never read or print them or send them anywhere
+  else.

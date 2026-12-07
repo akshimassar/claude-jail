@@ -58,6 +58,9 @@ skills/human-readable/SKILL.md  $HOME/.claude/skills/human-readable 644 SKILL.md
 skills/structured-change/SKILL.md $HOME/.claude/skills/structured-change 644 SKILL.md
 skills/intermediate-self-review/SKILL.md $HOME/.claude/skills/intermediate-self-review 644 SKILL.md
 skills/independent-review/SKILL.md $HOME/.claude/skills/independent-review 644 SKILL.md
+home-skills/bambulab-printers/SKILL.md $HOME/.claude/skills/bambulab-printers 644 SKILL.md
+home-skills/planka/SKILL.md     $HOME/.claude/skills/planka         644 SKILL.md
+home-skills/home-assistant/SKILL.md $HOME/.claude/skills/home-assistant 644 SKILL.md
 agents/hass-reviewer.md         $HOME/.claude/agents                644 hass-reviewer.md
 agents/independent-code-review.md $HOME/.claude/agents 644 independent-code-review.md
 "
