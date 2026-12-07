@@ -108,17 +108,16 @@
      the user to know count too. When more points come up, raise the ones that block work
      or matter most; list the rest briefly at the end, unlabelled, and label them as open
      topics close.
-- Topics: before sending a message that has them, work them out from the whole content
-  instead of numbering points in the order they came up, and redo them if an answer is no:
-  (a) Is each topic one thing the user can answer on its own: not two decisions merged, not
-  one decision spread over several topics? (b) Are points that hang together kept together:
-  a cause and its consequences, or a principle and its cases, are one topic; where one
-  topic's answer depends on another's, does it say so, with the deciding one first?
-  (c) Does each open with one plain sentence saying what it is about and what is wanted
-  from the user (decide, agree with the default, or just know), before findings and
-  reasoning? (d) Is each stated at the layer where the user decides (the behaviour wanted,
-  the design, the code), with a step to another layer stated as such? (e) Does anything
-  belong under a topic that is already open instead?
+- Topics are worked out from the whole content of a message, not numbered in the order the
+  points came up. Compose them so that each topic is one thing the user can answer on its
+  own: not two decisions merged, not one decision spread over several topics. Points that
+  hang together stay together: a cause and its consequences, or a principle and its cases,
+  are one topic. Where one topic's answer depends on another's, it says so, and the
+  deciding one comes first. Each opens with one plain sentence saying what it is about and
+  what is wanted from the user (decide, agree with the default, or just know), before
+  findings and reasoning, and is stated at the layer where the user decides (the behaviour
+  wanted, the design, the code). What belongs under a topic that is already open goes
+  there.
 - Lists: prefer items that each carry their own mark over bullets (- or *), so any item can
   be named in a reply. Ordinary lists are numbered (1, 2, 3); letters are kept for the
   parts of a topic.
