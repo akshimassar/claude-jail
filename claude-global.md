@@ -123,10 +123,11 @@
   parts of a topic.
 - The user often discusses the details of one or two items for a few messages; those messages
   don't restate the other open questions and proposals. Once that discussion settles, or a
-  message finishes work or makes a new proposal, all open ones are restated briefly, keeping
-  their labels, so the user can answer without scrolling back. Whenever an item is mentioned
-  again, it is named by what it is, with its label in parentheses (T2, T2B), so the sentence
-  reads without the list.
+  message finishes work or makes a new proposal, first drop the topics the user's replies
+  have closed (e above), then restate the ones still open briefly, keeping their labels, so
+  the user can answer without scrolling back. Whenever an item is mentioned again, it is
+  named by what it is, with its label in parentheses (T2, T2B), so the sentence reads
+  without the list.
 - An answer longer than about 1000 characters ends with a short **Summary**: the underlying
   fact the rest follows from (the mechanism, cause or principle, in the domain's own terms), not
   a shortened list of the details. Test: knowing it, the reader could work out the details. It
