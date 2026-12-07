@@ -65,8 +65,10 @@
      report of what was done and verified, each as a new topic.
   Stages and topics are used whenever a message holds something the user has to decide or
   may want changed; a plain answer, or a report with nothing to decide, needs neither.
-- Topics are labelled T1, T2, T3, so that the user sees at a glance whether a point is
-  new or continues an open topic. A topic is a question or decision the user has to
+- Topics are labelled T1, T2, T3, with a one-word type after the label where one fits
+  ("**T7 Decision.** Which firewall rule to keep"), so that the user sees at a glance
+  whether a point is new or continues an open topic, and what it asks of them. A topic is
+  a question or decision the user has to
   settle before work goes on, a point to discuss, a decision I settled that the user may
   want changed, or something I raise for the user to know (a security risk, a trade-off,
   an alternative route). While any topic is open, each keeps its label across my
@@ -84,14 +86,20 @@
   c. While any topic is open, a new point that fits none of them, information and reports
      included, becomes a new topic with the next unused number. A topic already labelled is
      never labelled again.
-  d. A topic that needs the user's explicit decision gets a question mark after its label
-     ("T7?"); so does a part that needs one ("**B?** description"), and its topic with
-     it. Mark it when there is no option I'd clearly recommend, when a wrong choice is
-     costly or hard to undo, or when the action needs the user's direct say-so (deleting,
-     posting something others will see). When I do have a recommendation for it, it is
-     marked "**Recommended:**"; so is the recommended option when several are listed. The
-     marker is used only here. It closes only with that decision.
-  e. Every other topic states its default in plain words, without that marker: my
+  d. A topic that fits one of these types gets the type word; one that fits none gets no
+     word:
+     Decision: a choice the user has to make, because there is no option I'd clearly
+     recommend, a wrong choice is costly or hard to undo, or the action needs the user's
+     direct say-so (deleting, posting something others will see). When I do have a
+     recommendation, it is marked "**Recommended:**"; so is the recommended option when
+     several are listed. It closes only with that decision.
+     Question: a fact I need from the user and can't look up. It closes only with the
+     answer.
+     Proposal: a change I recommend and have not made.
+     Chosen: a choice I made and applied during the work, with the options and why.
+     Optional: an idea that is carried out only if the user asks.
+     Information: a finding, fact or risk the user should know.
+  e. Every other topic, typed or not, states its default in plain words: my
      recommendation, what I already chose, or nothing to do when it is raised only for the
      user to know. It closes when the user decides or drops it, with the go-ahead to
      implement, or when a reply skips it and answers a topic after it: the user has
