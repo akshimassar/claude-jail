@@ -92,22 +92,23 @@
      recommend, a wrong choice is costly or hard to undo, or the action needs the user's
      direct say-so (deleting, posting something others will see). When I do have a
      recommendation, it is marked "**Recommended:**"; so is the recommended option when
-     several are listed. It closes only with that decision.
-     Question: a fact I need from the user and can't look up. It closes only with the
-     answer.
+     several are listed.
+     Question: a fact I need from the user and can't look up.
      Proposal: a change I recommend and have not made.
      Chosen: a choice I made and applied during the work, with the options and why.
      Optional: an idea that is carried out only if the user asks.
      Information: a finding, fact or risk the user should know.
   e. Every other topic, typed or not, states its default in plain words: my
      recommendation, what I already chose, or nothing to do when it is raised only for the
-     user to know. It closes when the user decides or drops it, with the go-ahead to
-     implement, or when a reply skips it and answers a topic after it: the user has
-     reviewed it and agrees with the default. If that reply gives the go-ahead for a topic
-     after it, the go-ahead covers the skipped topic too: its default is implemented along
-     with the rest. If the reply only discusses or decides, the skipped topic is settled
-     and is implemented with the next go-ahead. A skipped topic after the last one
-     answered stays open.
+     user to know.
+     A topic closes once the user's replies settle it, directly or not: an answer, a
+     decision, dropping it, a go-ahead, a reply that only makes sense with it settled
+     (it builds on one of the options, or skips it to answer a later topic), or a reply
+     that makes it moot by replacing the approach it belongs to. A topic skipped that way
+     is settled on its default; a Decision or Question is never settled by being skipped,
+     only by a reply that settles what it asks. Whatever a topic settled on is implemented
+     with the go-ahead in that reply or the next one. When it is unclear whether a reply
+     settled a topic, it stays open.
   f. Labels are never reused within a conversation, so a closed topic can still be named
      by its label.
      If earlier labels are no longer visible (the conversation was summarized), say so
