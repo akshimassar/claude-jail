@@ -39,7 +39,7 @@ Either way the jail sees only its own X server, not the host's. With xpra, the x
 its X server run inside the jail too, and only xpra's protocol reaches the desktop.
 
 The app sees nothing of the real home except the DIRs given here (read-write; inside home, not
-home itself) and its read-only install. HOME inside the jail is ~/.claude-desktop/home: app data
+home itself) and its read-only install. HOME inside the jail is ~/claude-desktop/home: app data
 (~/.config/Claude), its own ~/.claude (not shared with the CLI sandboxes), the Claude Code it
 downloads, and the keyring holding the sign-in. One instance at a time: Electron allows one per
 data directory.
@@ -67,7 +67,7 @@ from tkinter import messagebox
 home = Path.home().resolve()
 jail_name = "ai-desktop"
 unit = f"{jail_name}.scope"
-base = home / ".claude-desktop"
+base = home / "claude-desktop"
 jail_home = base / "home"
 app = base / "install" / "current" / "claude-desktop"
 session = home / "local" / "bin" / "claude-desktop-session"

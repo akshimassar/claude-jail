@@ -11,7 +11,7 @@ I run in the Claude desktop app inside a firejail sandbox, started on the host b
   to that agent as is.
 - Nothing host-side can run from inside: no sudo, firejail, iptables. For host-side checks,
   give the user the command; they can drop output into the shared TMPDIR.
-- HOME is the app's own home (`~/.claude-desktop/home` on the host), not the user's real home.
+- HOME is the app's own home (`~/claude-desktop/home` on the host), not the user's real home.
   None of the user's files are visible except directories the user shared when starting the
   app; those appear at their real paths.
 - `/tmp` is private; only `TMPDIR=/tmp/ai-desktop` is shared with the host.

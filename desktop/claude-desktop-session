@@ -2,10 +2,10 @@
 # Runs inside the claude-desktop jail, started there by the claude-desktop launcher: a private
 # D-Bus session with gnome-keyring for the app's sign-in, a minimal awesome window manager when
 # the display is Xephyr (CLAUDE_DESKTOP_WM=awesome; xpra needs none), or the xpra server and its X
-# server (CLAUDE_DESKTOP_XPRA), then the app. State lands in the jail's HOME (~/.claude-desktop/home).
+# server (CLAUDE_DESKTOP_XPRA), then the app. State lands in the jail's HOME (~/claude-desktop/home).
 set -eu
 
-# The app (~/.claude-desktop/install/current/claude-desktop, read-only in the jail), passed by
+# The app (~/claude-desktop/install/current/claude-desktop, read-only in the jail), passed by
 # the launcher: HOME points to the jail home, not the real one.
 APP="${CLAUDE_DESKTOP_APP:?not set; start the app with the claude-desktop launcher}"
 

@@ -11,13 +11,13 @@ instead of proposing changes.
   classifier sections, permissions.json: permission rules, settings.json: other settings, all
   installed into ~/.claude/settings.json).
 - Claude desktop app in `desktop/`: install-claude-desktop.sh (also run by the home install-claude.sh)
-  unpacks the official .deb pinned in `version` into ~/.claude-desktop/install/<version>, with a
+  unpacks the official .deb pinned in `version` into ~/claude-desktop/install/<version>, with a
   `current` symlink; `--bump` re-pins from the signed apt index (key.asc). It also installs
   claude-desktop (controller: starts the jail; control window, with the app embedded under xpra,
   and terminal keys for freeze/thaw, paste in, quit), claude-desktop-session (runs inside the
   jail), claude-desktop.profile, ~/.config/xpra/xpra.conf and the app's global CLAUDE.md
   (claude-global.md up to its "# Environment", then desktop/claude-desktop-global.md); the app
-  gets its own HOME, ~/.claude-desktop/home.
+  gets its own HOME, ~/claude-desktop/home.
 - claude.ai chat instructions in `claude-ai-instructions.md`: the user pastes them into
   claude.ai (Settings → Your Claude → Instructions), not installed; Claude Code doesn't load
   them. They restate the parts of claude-global.md that apply to chats, in the user's voice;

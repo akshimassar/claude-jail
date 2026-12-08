@@ -6,10 +6,10 @@
 # can prompt-inject the agent), and Chromium's own renderer sandbox stays on.
 
 # App install (read-only: nothing in the jail can change the app's code) and the in-jail script
-whitelist-ro ${HOME}/.claude-desktop/install
+whitelist-ro ${HOME}/claude-desktop/install
 whitelist-ro ${HOME}/local/bin/claude-desktop-session
 # HOME inside the jail: app data, its own ~/.claude, downloaded Claude Code, keyring
-whitelist ${HOME}/.claude-desktop/home
+whitelist ${HOME}/claude-desktop/home
 # A host XDG_* pointing into the real home would send app data to the jail's empty, discarded home
 rmenv XDG_CONFIG_HOME
 rmenv XDG_DATA_HOME

@@ -8,7 +8,7 @@
 # The previous version is kept for rollback; older ones are removed after asking.
 # Then installs the launcher (claude-desktop), the in-jail script (claude-desktop-session), the
 # firejail profile (claude-desktop.profile), ~/.config/xpra/xpra.conf and the app's global
-# CLAUDE.md (~/.claude-desktop/home/.claude/CLAUDE.md: the sections of claude-global.md before its
+# CLAUDE.md (~/claude-desktop/home/.claude/CLAUDE.md: the sections of claude-global.md before its
 # "# Environment", then desktop/claude-desktop-global.md), the shared skills and the
 # independent-code-review agent (into the app's own ~/.claude) like install-claude.sh does: a colored diff against
 # the installed copy, ask, back up (commands into $BIN_DIR/backup, removed after 14 days).
@@ -22,12 +22,12 @@
 #                                      rewrite desktop/version (working tree) to its newest
 #                                      version; commit, then install
 #
-# Env: CLAUDE_DESKTOP_DIR (default ~/.claude-desktop/install), CLAUDE_BIN_DIR (default
+# Env: CLAUDE_DESKTOP_DIR (default ~/claude-desktop/install), CLAUDE_BIN_DIR (default
 #      ~/local/bin), CLAUDE_FIREJAIL_DIR (default ~/.config/firejail)
 set -eu
 
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
-DEST="${CLAUDE_DESKTOP_DIR:-$HOME/.claude-desktop/install}"
+DEST="${CLAUDE_DESKTOP_DIR:-$HOME/claude-desktop/install}"
 BIN_DIR="${CLAUDE_BIN_DIR:-$HOME/local/bin}"
 FJ_DIR="${CLAUDE_FIREJAIL_DIR:-$HOME/.config/firejail}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -218,13 +218,13 @@ install_files() {
   install_file claude-desktop-session  "$BIN_DIR" 755
   install_file claude-desktop.profile  "$FJ_DIR"  644
   install_file xpra.conf               "$HOME/.config/xpra" 644
-  install_file CLAUDE.md               "$HOME/.claude-desktop/home/.claude" 644
+  install_file CLAUDE.md               "$HOME/claude-desktop/home/.claude" 644
   # The shared skills (CLAUDE.md names two of them) and the review agent two of them start.
   for s in debug-in-steps be-precise human-readable structured-change intermediate-self-review \
            independent-review; do
-    install_file "../skills/$s/SKILL.md" "$HOME/.claude-desktop/home/.claude/skills/$s" 644 SKILL.md
+    install_file "../skills/$s/SKILL.md" "$HOME/claude-desktop/home/.claude/skills/$s" 644 SKILL.md
   done
-  install_file ../agents/independent-code-review.md "$HOME/.claude-desktop/home/.claude/agents" 644 \
+  install_file ../agents/independent-code-review.md "$HOME/claude-desktop/home/.claude/agents" 644 \
     independent-code-review.md
   for f in non-local.net non-local6.net; do
     [ -f "$FJ_DIR/$f" ] || echo "Warning: $FJ_DIR/$f is missing; run install-claude.sh" >&2
