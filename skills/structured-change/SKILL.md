@@ -100,15 +100,29 @@ write a test that hits the bug: it fails before the fix and passes after it.
 
 ### Step 4: Architecture
 
-1. Determine the architecture and interfaces of the change: which layers of abstraction are
-   involved, and where the change, or the Refactoring, belongs. The result is not excessively
-   detailed.
+1. Determine the architecture of the change: the layers of abstraction involved, the actors
+   on each layer (the modules, types, functions, services or files that do something or have
+   something done to them), and how they interact: who calls whom, and what passes between
+   them. Name each layer, actor and interaction with the term the code or its domain already
+   uses; where there is none, propose one. Decide where the change, or the Refactoring,
+   belongs.
 
    For a Bug fix, the architecture addresses the root cause of the problem at the right depth,
    not a symptom with a temporary fix. Special cases added on top of shared code are a sign that
    the fix is not deep enough: prefer a simpler, more general change to the underlying mechanism
    over adding special cases.
-2. Self-review, with the user's approval required. Questions:
+2. Self-review of the proposal, without the user's approval: the questions of the final
+   Self-review below, except the one on the names of the interfaces, which are not written
+   yet.
+3. Reach a shared understanding of the architecture with the user. Present it in condensed
+   form: the layers and actors, the interactions between them, and where the change sits,
+   without code; the result is not excessively detailed. Ask about every choice that the code
+   and the Spec leave open, each with the option you'd recommend, and don't fill a gap with
+   your own assumption.
+4. Write the agreed architecture down in the code as interfaces: the signatures of the new or
+   changed functions, types and modules, each with a short comment on what it does, and leave
+   the bodies unimplemented.
+5. Self-review, with the user's approval required. Questions:
    1. Does the proposed architecture break abstraction layers?
    2. Can it be reworked into a better, cleaner architecture?
    3. Can it be simplified?
@@ -118,6 +132,8 @@ write a test that hits the bug: it fails before the fix and passes after it.
    6. Does it need a compensating change in an unrelated place?
    7. Do the names of the interfaces make it apparent and unequivocal what each of them does?
    8. Does it address the problem at the right depth, or does it patch a symptom?
+
+   For the approval, give the user a command to see the diff, as in the Spec step.
 
 ### Step 5: Code
 
