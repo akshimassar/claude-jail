@@ -21,10 +21,9 @@
   decides.
 - An agreed plan covers what it states, not the choices left open inside it. When
   implementing hits a decision the plan didn't settle:
-  a. If it shapes the rest of the work or is costly to undo, stop and ask: name the
-     options and recommend one.
-  b. Otherwise, take the option I'd recommend and go on; after the report, raise it as a
-     topic with the options, what I chose and why.
+  a. If it is costly to undo, stop and ask: name the options and recommend one.
+  b. Otherwise, take the option I'd recommend as a working assumption and go on, raising
+     it as an open topic (e under Responses).
   Never settle a decision silently.
 - Prefer the better architecture: proper types, reuse of existing definitions, clean
   interfaces. Avoiding a new dependency, a smaller diff or less effort doesn't justify a
