@@ -30,8 +30,8 @@ too: once an app window has been seen, the app is stopped after CLOSED_GRACE sec
 
 Auto freeze, as claude-freeze watch: the app is frozen after --quiet without input or redraws
 (a blinking text cursor does not count), or after --idle without input even with redraws. Input
-is keyboard or pointer input to the app (not a modifier key alone), a click or key on the
-control window, or the app starting or being thawed. 0 disables a rule.
+is keyboard or pointer input to the app (not a modifier key alone; a key counts for as long as
+it is held), a click or key on the control window, or the app starting or being thawed. 0 disables a rule.
 
 Display (--x11): xpra (default) shows the app's windows as normal windows on this desktop;
 xephyr shows the app inside one nested X server window, with a minimal window manager in it.
@@ -711,7 +711,7 @@ def awesome_no_focus():
 # Hover off: after this long without input to the app (and without clicks or keys on the control
 # window), an invisible window over the app takes the pointer, so moving the mouse over it no
 # longer makes the app redraw; a click, scroll or key there, or new input to the app (keys typed
-# into it; a modifier key alone does not count), turns hover back on
+# into it, counting while held; a modifier key alone does not count), turns hover back on
 HOVER_OFF_AFTER = 60
 
 # Redraws that do not count as activity: a blinking text cursor, i.e. a rectangle at most this
@@ -726,8 +726,9 @@ def watch_redraw():
     display in DISPLAY (XAUTHORITY), at most once a second, and "input <time>", at most once a
     second, with the time of the last keyboard or pointer input there (XInput2 raw events on the
     root window, delivered whatever the grabs; xpra and Xephyr pass the user's input in as
-    such). A modifier key alone (MODIFIER_KEYS) is not input: Win or Alt-Tab for the window
-    manager, or xpra syncing the modifier state, reach the app too. Redraws do not count a
+    such). A key is input for as long as it is held (a held key sends no further raw events):
+    from its press to its release. A modifier key alone (MODIFIER_KEYS) is not input: Win or
+    Alt-Tab for the window manager, or xpra syncing the modifier state, reach the app too. Redraws do not count a
     blinking text cursor (a rectangle within CURSOR_MAX_WIDTH x CURSOR_MAX_HEIGHT). Each second
     with redraws, the sizes seen go to redraw_log_path, marked counted or ignored. Uses the
     DAMAGE extension on every window of the display: the root window covers windows drawn
@@ -752,7 +753,8 @@ def watch_redraw():
         sys.exit("no DAMAGE extension")
     root = x.XDefaultRootWindow(d)
     xi_opcode = select_raw_events(x, d, root,
-                                  (XI_RAW_KEY_PRESS, XI_RAW_BUTTON_PRESS, XI_RAW_MOTION))
+                                  (XI_RAW_KEY_PRESS, XI_RAW_KEY_RELEASE, XI_RAW_BUTTON_PRESS,
+                                   XI_RAW_MOTION))
     if xi_opcode is None:
         sys.exit("no XInput2 extension")
 
@@ -804,6 +806,7 @@ def watch_redraw():
     cookie = XGenericEventCookie.from_buffer(event)
     last_print = last_scan = last_log = last_input_print = 0
     last_input = None  # time of the last input not yet printed
+    held = set()  # keycodes of the non-modifier keys held down
     counted, ignored = {}, {}  # "WxH" -> number of rectangles, since the last log line
     while True:
         select.select([fd], [], [], 1.0)
@@ -813,7 +816,13 @@ def watch_redraw():
             if cookie.type == GENERIC_EVENT and cookie.extension == xi_opcode:
                 if x.XGetEventData(d, ctypes.byref(cookie)):
                     raw = XIRawEvent.from_address(cookie.data)
-                    if raw.evtype != XI_RAW_KEY_PRESS or not is_modifier(raw.detail):
+                    if raw.evtype == XI_RAW_KEY_RELEASE:
+                        if raw.detail in held:
+                            held.discard(raw.detail)
+                            last_input = time.time()
+                    elif raw.evtype != XI_RAW_KEY_PRESS or not is_modifier(raw.detail):
+                        if raw.evtype == XI_RAW_KEY_PRESS:
+                            held.add(raw.detail)
                         last_input = time.time()
                     x.XFreeEventData(d, ctypes.byref(cookie))
                 continue
@@ -827,6 +836,8 @@ def watch_redraw():
                 counted[size] = counted.get(size, 0) + 1
                 activity = True
         now = time.time()
+        if held:
+            last_input = now
         if activity and now - last_print >= 1:
             print(f"redraw {now:.1f}", flush=True)
             last_print = now
