@@ -1,6 +1,6 @@
 ---
 name: structured-change
-description: Make a change the user requested in steps (Spec, Tests, Architecture, Code), each reviewed, with the user's approval where it matters.
+description: Make a change the user requested in steps (Brief, Spec, Tests, Architecture, Code), each reviewed, with the user's approval where it matters.
 disable-model-invocation: true
 ---
 
@@ -10,31 +10,31 @@ Follow these steps to make the change the user requested.
 
 ## Specification
 
-A specification (spec) describes an interface: what it takes as input, what it outputs, and the
-semantics of each action. Every program we maintain has someone who uses it — our clients: other
-code using our library, another service making requests to our service, a user running our CLI
-program, and so on. The spec is the contract with them (the users). It does not include details
+A Specification (Spec) describes an interface: what it takes as input, what it outputs, and the
+semantics of each action. Every program we maintain has someone who uses it — its Clients: other
+code using our library, another service making requests to our service, a person running our CLI
+program, and so on. The Spec is the contract with the Clients. It does not include details
 that are not visible to them or that do not affect the results they see in any way.
 
-For example, if an error is returned and it is important for a client to distinguish between
-types of errors, the spec describes those types and guarantees that the appropriate one is
+For example, if an error is returned and it is important for a Client to distinguish between
+types of errors, the Spec describes those types and guarantees that the appropriate one is
 returned. It can still include fields that are informational only, like an error message: the
-spec does not specify what the message looks like, and clients should not rely on it, e.g. by
-parsing or matching it. Responses can also have extra fields that the spec does not describe or
+Spec does not specify what the message looks like, and Clients should not rely on it, e.g. by
+parsing or matching it. Responses can also have extra fields that the Spec does not describe or
 even name.
 
 ## Types of changes
 
 There are three main types of changes:
 
-1. **Feature**: changes the spec.
-2. **Bug fix**: makes the real behaviour comply with the spec.
-3. **Refactoring**: changes the code without changing the spec.
+1. **Feature**: changes the Spec.
+2. **Bug fix**: makes the real behaviour comply with the Spec.
+3. **Refactoring**: changes the code without changing the Spec.
 
-A change is not always of one type only. A feature or a bug fix can also improve the architecture
+A change is not always of one type only. A Feature or a Bug fix can also improve the architecture
 of the code it touches. This is fine and even encouraged: the user rarely finds time for a pure
-refactoring, so improving the overall structure and quality of the code is best done along with
-other changes. A refactoring can also fix a bug as a side effect of the refactoring itself.
+Refactoring, so improving the overall structure and quality of the code is best done along with
+other changes. A Refactoring can also fix a bug as a side effect of the Refactoring itself.
 
 If the change request can be cleanly separated into two smaller independent ones, or its scope
 is big and it can be separated into consecutive (dependent) steps, prefer to do that: propose
@@ -44,47 +44,67 @@ the separation to the user and wait for an answer.
 
 ### Self-review
 
-The spec, tests and architecture steps end with a self-review, done with the intermediate
+The Spec, Tests and Architecture steps end with a Self-review, done with the intermediate
 self-review skill (`intermediate-self-review`). Pass it the step's questions, and whether the
 user's approval is required.
 
-### Step 1: Spec
+### Step 1: Brief
 
-Update the spec according to the behaviour in question. Describe only the affected area, not
-the full spec. If there is no spec for that area yet, add it at this step. If the change is a
-bug fix in a grey area of the existing spec, clarify the spec.
+The Brief says in plain words what the change does for the Clients of the program: what it
+does, the guarantees they rely on, and who it is for. It can name inputs and outputs in plain
+words ("takes a list of blob ids"), but not the technical details: exact formats, limits,
+codes. This step is where we reach a shared understanding of the change with the user; the
+Spec step adds the details on top of it.
 
-1. Update the spec, if needed.
+Skip this step when the change does not touch the Spec (a Refactoring, or a Bug fix within
+the existing Spec).
+
+1. Reach a shared understanding of the change with the user. If the user described the change,
+   start from it and keep close to their wording, with only small corrections. Ask only about
+   what the Brief itself has to settle; leave the detailed questions to the Spec step.
+2. Write the Brief and get the user's approval. Once agreed, it stays in that shape: the
+   Spec adds the details in sections below it, not in the Brief.
+
+### Step 2: Spec
+
+Update the Spec according to the behaviour in question. Describe only the affected area, not
+the full Spec. If there is no Spec for that area yet, add it at this step. If the change is a
+Bug fix in a grey area of the existing Spec, clarify the Spec.
+
+1. Update the Spec, if needed, adding the details below the Brief and leaving the Brief as
+   is. For that, interview the user about every point the Brief leaves open or that can be
+   read more than one way (inputs, outputs, edge cases, errors, what stays out of scope),
+   each with the answer you'd recommend, and don't fill a gap with your own assumption.
 2. Self-review, with the user's approval required. Questions:
-   1. Does the spec fully reflect the behaviour the user expects?
+   1. Does the Spec fully reflect the behaviour the user expects?
    2. Does it have any unnecessary details?
-   3. Can the spec be improved or simplified?
+   3. Can the Spec be improved or simplified?
 
    For the approval, give the user a command to see the diff, e.g. `git diff`, rather than
    showing the diff itself. If the change is large, also provide a summary: a condensed,
    semantic version of the change.
 
-### Step 2: Tests
+### Step 3: Tests
 
-The tests check the contract described in the spec, not implementation details. For a bug fix,
+The tests check the contract described in the Spec, not implementation details. For a Bug fix,
 write a test that hits the bug: it fails before the fix and passes after it.
 
 1. Write the tests.
 2. Self-review, with the user's approval required only when something is questionable.
    Questions:
-   1. Do the tests cover the entire spec in the affected area? For a bug fix, the affected area
+   1. Do the tests cover the entire Spec in the affected area? For a Bug fix, the affected area
       is the bug itself.
    2. Do the tests also check unspecified or excessive details?
 
 > TODO: exceptions, e.g. the user specified that no tests are involved.
 
-### Step 3: Architecture
+### Step 4: Architecture
 
 1. Determine the architecture and interfaces of the change: which layers of abstraction are
-   involved, and where the change, or the refactoring, belongs. The result is not excessively
+   involved, and where the change, or the Refactoring, belongs. The result is not excessively
    detailed.
 
-   For a bug fix, the architecture addresses the root cause of the problem at the right depth,
+   For a Bug fix, the architecture addresses the root cause of the problem at the right depth,
    not a symptom with a temporary fix. Special cases added on top of shared code are a sign that
    the fix is not deep enough: prefer a simpler, more general change to the underlying mechanism
    over adding special cases.
@@ -99,7 +119,7 @@ write a test that hits the bug: it fails before the fix and passes after it.
    7. Do the names of the interfaces make it apparent and unequivocal what each of them does?
    8. Does it address the problem at the right depth, or does it patch a symptom?
 
-### Step 4: Code
+### Step 5: Code
 
 1. Change the code according to the established architecture.
 2. Review by an independent agent: stage the changes and start the independent code review
