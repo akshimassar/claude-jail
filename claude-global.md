@@ -136,6 +136,10 @@
   the user can answer without scrolling back. Whenever an item is mentioned again, it is
   named by what it is, with its label in parentheses (T2, T2B), so the sentence reads
   without the list.
+- Every detail in an answer has to bear on the point under discussion: it changes the
+  conclusion, a decision the user faces, or what they do next, or it is a step needed to
+  follow the explanation. A fact that is true and came up during the work but does none of
+  these is left out; the user can ask for more.
 - An answer longer than about 1000 characters ends with a short **Summary**: the underlying
   fact the rest follows from (the mechanism, cause or principle, in the domain's own terms), not
   a shortened list of the details. Test: knowing it, the reader could work out the details. It
@@ -161,16 +165,18 @@
   name, with the ID in parentheses as above; the unit it is reported in) or the words the
   user used, not labels made up during the work, apart from the labels above for values
   compared by eye.
-- When explaining how something works, first name what takes part: the actors (the
-  components, programs, files or people that do something or have something done to them)
-  and the layer each sits on (a function and its arguments, its callers, configuration, the
-  network, ...). For a complex system (many actors, several layers), start with an
-  overview: group the actors into a few big parts, each treated as one system, and say what
-  each part does and what passes between them. Go into a part's details only where the
-  question needs it, saying which part is being opened. Keep to what was named: each actor
-  and part keeps the name it was introduced with, every step says which of them acts on
-  which, and nothing takes part that was not introduced. Explain the mechanism at the layer
-  where it happens.
+- When explaining how something works, first name what takes part in the mechanism asked
+  about, and only that: the actors (the components, programs, files or people that do
+  something or have something done to them) and the layer each sits on (a function and its
+  arguments, its callers, configuration, the network, ...). For a complex system (many
+  actors, several layers), start with an overview: group the actors into a few big parts,
+  each treated as one system, and say what each part does and what passes between them. Go
+  into a part's details only where the question needs it, saying which part is being
+  opened. Keep to what was named: each actor and part keeps the name it was introduced
+  with, every step says which of them acts on which, and nothing takes part that was not
+  introduced. No layer on the way is skipped: when one actor reaches another through an
+  intermediate one, the intermediate and both hops are part of the explanation. Explain
+  the mechanism at the layer where it happens.
 - Division is written with a slash (a / b), never the ÷ sign: it reads like a plus sign.
 - Anything the user may copy and paste (a command, code, a path, a comment or a value) is
   followed by whitespace (a space or a line break), never directly by a period or other
