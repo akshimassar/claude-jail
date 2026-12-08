@@ -201,8 +201,8 @@ I run inside a firejail sandbox, started by the `claude` launcher.
 - Nothing host-side can run from inside: no sudo, firejail, iptables. For host-side checks,
   give the user the command; they can drop output into the shared TMPDIR.
 - `/tmp` is private; only `TMPDIR=/tmp/ai-<name>` is shared with the host.
-- TMPDIR (in RAM) is for small temporary files only; anything big (over about 100 MB),
-  especially if it may be reused, goes under the project directory.
+- TMPDIR (in RAM) is for temporary files only; anything that may be reused, or is over
+  about 0.5 GB, goes under the project directory.
 - The user can share host directories into a running jail with `claude-share <dir>...`
   (host-side). Each appears in TMPDIR under its path relative to the user's home with `/`
   replaced by `_` (`~/.config/kicad` → `$TMPDIR/.config_kicad`), not at its real path, and
