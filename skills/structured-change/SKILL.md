@@ -1,12 +1,15 @@
 ---
 name: structured-change
-description: Make a change the user requested in steps (Brief, Spec, Tests, Architecture, Code), each reviewed, with the user's approval where it matters.
+description: Make a change to software (code and its interfaces) that the user requested in steps (Brief, Spec, Tests, Architecture, Code), each reviewed, with the user's approval where it matters. Only for software development, not for other kinds of changes (documents, configuration of devices or services, plans).
 disable-model-invocation: true
 ---
 
 # Structured change
 
 Follow these steps to make the change the user requested.
+
+This procedure is for software development only: changes to programs and their
+interfaces. Don't use it for other kinds of changes.
 
 ## Specification
 
