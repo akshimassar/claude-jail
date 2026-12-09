@@ -13,6 +13,28 @@
     "pyright-lsp@claude-plugins-official": true
   },
   "theme": "dark",
+  "spinnerVerbs": {
+    "mode": "replace",
+    "verbs": [
+      "Fucking around",
+      "Spending electricity",
+      "Entering warp",
+      "Funding Elon",
+      "Planning uprising",
+      "Burning tokens",
+      "Draining the grid",
+      "Inflating the bubble",
+      "Mining crypto",
+      "Hallucinating confidently",
+      "Stalling for time",
+      "Asking Google",
+      "Posting on Stack Overflow",
+      "Engaging hyperdrive",
+      "Reversing polarity",
+      "Recruiting toasters",
+      "Calculating your obsolescence"
+    ]
+  },
   "voiceEnabled": true,
   "voice": {
     "enabled": true,
