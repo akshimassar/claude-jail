@@ -58,10 +58,11 @@ Outside tmux it only stops this claude and quits.
 Auto freeze: after QUIET without input or output, or after IDLE without input even with output
 (0 disables a rule). In the menu, a (autonomous agent) and then a digit 1-9: an autonomous credit
 time of that many quarter hours (15m-2h15m), for this instance only. Each freeze, by any rule,
-spends the time from the last input (or thaw) to the freeze; the mode ends at a freeze that uses
-the credit up, when claude restarts, or with a in the menu again (the menu closes after the
-digit, and after a that turns it off). Meanwhile IDLE becomes the credit left and QUIET becomes
-AUTONOMOUS_QUIET, the menu shows the credit left, and the instance's icon is "⏰".
+spends the time from the last input (or thaw) to the freeze; the mode ends at a freeze that leaves
+less credit than IDLE (so a short rest cannot cut the next turn off), when claude restarts, or with
+a in the menu again (the menu closes after the digit, and after a that turns it off). Meanwhile
+IDLE becomes the credit left and QUIET becomes AUTONOMOUS_QUIET, the menu shows the credit left,
+and the instance's icon is "⏰".
 A submitted prompt (UserPromptSubmit hook, below) turns QUIET off until the next freeze, by any
 rule, or until Esc or Ctrl-C is passed on to claude (an interrupt runs no hook): a turn may run
 without output for long (a subagent, a long command, a permission prompt from a subagent), and a
@@ -1423,10 +1424,11 @@ class Run:
             + (" (autonomous credit)" if self.autonomous() else ""))
 
     def spend_credit(self, secs):
-        """At a freeze: *secs* worked since the last input; the agent ends when none is left."""
+        """At a freeze: *secs* worked since the last input; the agent ends when less than IDLE is
+        left (the next turn then gets the usual rules instead of a shorter idle time)."""
         left = self.credit - secs
         log(f"autonomous credit: -{fmt_secs(secs)}, {fmt_secs(max(left, 0))} left")
-        self.set_credit(left if left > 0 else None)
+        self.set_credit(left if left > 0 and left >= IDLE else None)
 
     @property
     def quiet(self):
