@@ -54,6 +54,7 @@ statusline-command.sh $HOME/.claude 644
 grafana-dashboard-rules.md $HOME/.claude 644
 skills/debug-in-steps/SKILL.md  $HOME/.claude/skills/debug-in-steps 644 SKILL.md
 skills/be-precise/SKILL.md      $HOME/.claude/skills/be-precise     644 SKILL.md
+skills/write-report/SKILL.md    $HOME/.claude/skills/write-report   644 SKILL.md
 skills/human-readable/SKILL.md  $HOME/.claude/skills/human-readable 644 SKILL.md
 skills/structured-change/SKILL.md $HOME/.claude/skills/structured-change 644 SKILL.md
 skills/intermediate-self-review/SKILL.md $HOME/.claude/skills/intermediate-self-review 644 SKILL.md
