@@ -1,9 +1,16 @@
 ---
-name: write-report
-description: Write a report or summary of work for others to read - a ticket or pull request comment, a status update, an incident report - overview first, only what the reader needs, identifiers and exact times only where they carry meaning, short. Use when writing such a text.
+name: brief-report
+description: Write a short report on work for people who were not part of it and will only skim it - a status update, an incident report, a ticket or pull request comment meant for others - overview first, only what the reader needs, short. Use only when the text is for such readers. Not for notes kept to pick up the work later (the user's own thoughts, handoff, findings), even when they go into a ticket comment: those keep every detail.
 ---
 
-# Write a report
+# Brief report
+
+**Report or note.** The place doesn't decide it: a ticket comment can be either. When the
+text is kept so that the user, another agent or a later session can pick up the work
+(the user's thoughts, open ideas, where things stand, details to look up), it is a note:
+keep every fact, identifier, value, idea and open question, in the user's terms, and
+don't use this skill. When the request doesn't make clear which one is wanted, write a
+note and say so.
 
 A report is read by people who were not in the work and give it a minute. It tells them
 what changed for them, not what was done step by step.

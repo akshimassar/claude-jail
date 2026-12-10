@@ -12,6 +12,7 @@
 # "# Environment", then desktop/claude-desktop-global.md), the shared skills and the
 # independent-code-review agent (into the app's own ~/.claude) like install-claude.sh does: a colored diff against
 # the installed copy, ask, back up (commands into $BIN_DIR/backup, removed after 14 days).
+# Files no longer installed (OBSOLETE) are removed after asking, kept as a backup.
 # The profile uses non-local.net and non-local6.net, which install-claude.sh installs.
 #
 # Reads desktop/version and desktop/key.asc from the main branch of this repository, like
@@ -208,6 +209,23 @@ install_file() {
   echo "installed  $dst"
 }
 
+# name  directory: files an earlier version installed, no longer used
+OBSOLETE="
+SKILL.md              $HOME/claude-desktop/home/.claude/skills/write-report
+"
+
+# Same as remove_one in install-claude.sh
+remove_file() {
+  dst="$2/$1"
+  [ -e "$dst" ] || return 0
+  echo
+  ask "Remove $dst (no longer installed)?" || { echo "kept       $dst"; return 0; }
+  bak="$(backup_path "$dst")"
+  mv "$dst" "$bak"
+  chmod a-x "$bak"
+  echo "removed    $dst (backup $bak)"
+}
+
 install_files() {
   # The working agreements and response rules are shared with the CLI sandboxes; the
   # environment part is the desktop's own.
@@ -220,12 +238,18 @@ install_files() {
   install_file xpra.conf               "$HOME/.config/xpra" 644
   install_file CLAUDE.md               "$HOME/claude-desktop/home/.claude" 644
   # The shared skills (CLAUDE.md names two of them) and the review agent two of them start.
-  for s in debug-in-steps be-precise write-report human-readable structured-change \
+  for s in debug-in-steps be-precise brief-report human-readable structured-change \
            intermediate-self-review independent-review; do
     install_file "../skills/$s/SKILL.md" "$HOME/claude-desktop/home/.claude/skills/$s" 644 SKILL.md
   done
   install_file ../agents/independent-code-review.md "$HOME/claude-desktop/home/.claude/agents" 644 \
     independent-code-review.md
+  while read -r name dir <&3; do
+    [ -n "$name" ] || continue
+    remove_file "$name" "$dir"
+  done 3<<EOF
+$OBSOLETE
+EOF
   for f in non-local.net non-local6.net; do
     [ -f "$FJ_DIR/$f" ] || echo "Warning: $FJ_DIR/$f is missing; run install-claude.sh" >&2
   done
