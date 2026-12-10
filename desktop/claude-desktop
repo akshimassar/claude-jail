@@ -12,7 +12,8 @@ started from a terminal, it also shows a status line there and reads single keys
   f freeze   t thaw   space toggle   l show the end of the app log   q quit   h help
   p paste in: copy the desktop's current clipboard into the app's clipboard and primary
     selection (paste there with Ctrl-V or the middle button); the app never reads the desktop
-    clipboard itself, it only gets what p sends
+    clipboard itself, it only gets what p sends. Text if the clipboard offers it, else a PNG
+    image, sent to the app's clipboard only
 Before each freeze, the desktop's clipboard and primary selection are taken over from the app
 where it owns them (copied in it last): their text is then served from outside the frozen app,
 so reading them does not hang (xclip -o, pass -c); anything but text is dropped.
@@ -1047,11 +1048,17 @@ def thaw():
         event(f"thaw failed: {r.stderr.strip()}")
 
 
+# Clipboard targets that mean the desktop clipboard holds text (xclip -o reads it as UTF8_STRING)
+TEXT_TARGETS = {"UTF8_STRING", "STRING", "TEXT", "text/plain", "text/plain;charset=utf-8"}
+
+
 def paste_in(state):
     """Copy the desktop clipboard into the app's X display, as its clipboard and primary
-    selection; True if it was sent. xclip -i forks and keeps serving the selection from the host
-    (outside the scope) until something in the app's display takes the selection over or the
-    display closes."""
+    selection; True if it was sent. Text if the clipboard offers it, else a PNG image (image/png),
+    which goes to the clipboard only: an image copied in a browser also offers text/html, a text
+    selection in some programs also an image. xclip -i forks and keeps serving the selection
+    from the host (outside the scope) until something in the app's display takes the selection
+    over or the display closes."""
     if state == "frozen":
         thaw()  # the app's X server is in the scope: frozen, it would not answer xclip
     target = app_display()
@@ -1059,18 +1066,29 @@ def paste_in(state):
         event("paste in: no X server of the app found in the scope")
         return False
     try:
-        r = subprocess.run(["xclip", "-o", "-selection", "clipboard"], capture_output=True,
+        t = subprocess.run(["xclip", "-o", "-selection", "clipboard", "-t", "TARGETS"],
+                           capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        event(f"paste in: cannot read the desktop clipboard: {e}")
+        return False
+    offered = set(t.stdout.split()) if not t.returncode else set()
+    image = "image/png" in offered and not offered & TEXT_TARGETS
+    kind, selections = ("image", ["clipboard"]) if image else ("text", ["clipboard", "primary"])
+    try:
+        r = subprocess.run(["xclip", "-o", "-selection", "clipboard"]
+                           + (["-t", "image/png"] if image else []), capture_output=True,
                            timeout=5)
     except (OSError, subprocess.TimeoutExpired) as e:
         event(f"paste in: cannot read the desktop clipboard: {e}")
         return False
     if r.returncode or not r.stdout:
-        event("paste in: the desktop clipboard is empty or not text")
+        event("paste in: the desktop clipboard is empty or neither text nor a PNG image")
         return False
-    for selection in ("clipboard", "primary"):
+    for selection in selections:
         try:
             # Output to /dev/null: the forked xclip would hold pipes open and block run().
-            w = subprocess.run(["xclip", "-i", "-selection", selection],
+            w = subprocess.run(["xclip", "-i", "-selection", selection]
+                               + (["-t", "image/png"] if image else []),
                                env=x_env(target), input=r.stdout, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, timeout=5)
         except (OSError, subprocess.TimeoutExpired) as e:
@@ -1080,7 +1098,8 @@ def paste_in(state):
             event(f"paste in: xclip could not open the app's display {target[0]} "
                   f"(exit code {w.returncode})")
             return False
-    event(f"paste in: sent {len(r.stdout)} bytes to the app (Ctrl-V or middle button)")
+    event(f"paste in: sent {len(r.stdout)} bytes of {kind} to the app "
+          + ("(Ctrl-V)" if image else "(Ctrl-V or middle button)"))
     return True
 
 
