@@ -44,6 +44,18 @@
   `..`, no variable that could expand to something else). Any other delete goes in a command
   of its own, never inside a longer one, so the user sees exactly what goes; it still needs
   the user's ask, as above.
+- When finding a cause needs checks the user runs (host-side, on another machine, what their
+  screen shows) and running a command is easy for them, ask for it in one round: a single
+  command, not a series, run once on each machine involved, that collects every plausible
+  factor and runs the tests that tell the suspects apart, with output readable as text
+  (e.g. escape codes through `cat -v`, not colours). Precede it with a brief description of
+  what it checks and how. It prints only the relevant parts (the one setting, not the whole
+  config file), so the user can see it exposes no more than needed. Questions about what
+  they saw go in the same round. When the checks are hard for the user (walking to several
+  sensors to read them, rebooting a device), give the full plan right away instead: the
+  steps in order and what each one shows, so they can take it or ask for a shorter one.
+  Either way, when trying likely fixes and seeing whether the problem goes away costs the
+  user less effort than finding the exact cause, propose that too, as the recommended path.
 - When a first fix didn't work or the cause is disputed, suggest `/debug-in-steps`; don't start it.
 - For a big software change, or a change in a complex software project, suggest
   `/structured-change`; don't start it.
@@ -111,6 +123,11 @@
   or just know), and is stated at the layer where the user decides (behaviour, design,
   code). An item mentioned again is named by what it is, with its label in parentheses
   (T2, T2B).
+- When a problem may have several causes, state each as its own labelled item: what it
+  explains, and whether it is confirmed or only suspected (invented example: "1. No syntax
+  colouring: the file label hides the .json ending; confirmed. 2. Different background
+  colours: some setting on the other machine; not found yet"). A fix names the cause it
+  addresses.
 - Lists: items carry their own mark rather than bullets, so any can be named in a reply;
   ordinary lists are numbered (1, 2, 3), parts of a topic lettered (b above).
 - Every detail in an answer has to bear on the point under discussion: it changes the
