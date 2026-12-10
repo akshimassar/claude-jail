@@ -13,7 +13,7 @@ started from a terminal, it also shows a status line there and reads single keys
   p paste in: copy the desktop's current clipboard into the app's clipboard and primary
     selection (paste there with Ctrl-V or the middle button); the app never reads the desktop
     clipboard itself, it only gets what p sends. Text if the clipboard offers it, else a PNG
-    image, sent to the app's clipboard only
+    image, sent to the app's clipboard only; nothing when the clipboard came from the app
 Before each freeze, the desktop's clipboard and primary selection are taken over from the app
 where it owns them (copied in it last): their text is then served from outside the frozen app,
 so reading them does not hang (xclip -o, pass -c); anything but text is dropped.
@@ -1058,13 +1058,25 @@ def paste_in(state):
     which goes to the clipboard only: an image copied in a browser also offers text/html, a text
     selection in some programs also an image. xclip -i forks and keeps serving the selection
     from the host (outside the scope) until something in the app's display takes the selection
-    over or the display closes."""
+    over or the display closes. Nothing is sent, and True returned, when a process in the scope
+    owns the desktop clipboard: it came from the app's display (with xpra, its client owns it
+    after each paste in or copy in the app), which holds it already. Reading it back would go
+    through xpra, which fails on large images (xpra 6.4.4: the transfer times out, empty)."""
     if state == "frozen":
         thaw()  # the app's X server is in the scope: frozen, it would not answer xclip
     target = app_display()
     if not target:
         event("paste in: no X server of the app found in the scope")
         return False
+    try:
+        owner = selection_owner_pids(("clipboard",))["clipboard"]
+        outcome("finding the owners of the desktop clipboard (libXRes)")
+    except OSError as e:
+        outcome("finding the owners of the desktop clipboard (libXRes)", str(e))
+        owner = None
+    if owner is not None and owner in scope_pids():
+        event("paste in: the desktop clipboard came from the app, already in it (Ctrl-V)")
+        return True
     try:
         t = subprocess.run(["xclip", "-o", "-selection", "clipboard", "-t", "TARGETS"],
                            capture_output=True, text=True, timeout=5)
