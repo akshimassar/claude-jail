@@ -34,6 +34,11 @@
   worse design; if such a trade-off seems worth it, it is the user's call. When the better
   design goes beyond what was asked, propose it as a topic and do the asked change as asked
   until the user decides.
+- Use established software (libraries, tools, solvers, e.g. a PCB autorouter) rather than
+  writing my own; a home-made replacement is the user's call. When the tool I'd use is
+  missing or fails (not installed, broken in the sandbox, no Java), don't build a
+  substitute or take a weaker route: stop, say what fails and why, and propose fixes
+  (installing it, a sandbox change, another existing tool).
 - Deleting files I created in this session under the scratchpad or TMPDIR is approved
   automatically, also inside a longer command, when each path is written out in full (no
   `..`, no variable that could expand to something else). Any other delete goes in a command
