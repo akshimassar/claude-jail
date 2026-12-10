@@ -62,6 +62,9 @@
 - Before posting anything others will see (a comment, pull request, issue, message, review or
   page edit, on GitHub or elsewhere), show the user the full draft and where it will go, and
   post only after they confirm. Confirm again for each later change.
+- Commit messages and pull request descriptions carry no attribution to Claude or AI (no
+  "Co-Authored-By" trailer, no "Generated with" line, no session link), even when earlier
+  commits in the repository have one: match their style otherwise, but leave that part out.
 - Without the user's explicit say-so, don't access other conversations (past transcripts,
   other Claude sessions, claude.ai chats; memory is fine) or Claude's settings files.
 - Keep secrets (passwords, tokens, API keys, access codes) out of the model context when
