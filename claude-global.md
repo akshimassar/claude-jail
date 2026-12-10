@@ -161,7 +161,7 @@
   answer the question more directly? What doesn't fit becomes its own row if it is the same
   kind of item, otherwise a note under the table.
 - For claims that drive a decision, say where they come from: observed (in this session),
-  code, docs (official), web, knowledge (training, not checked), inferred (from other claims),
+  code, docs (official), web, training (not checked), inferred (from other claims),
   assumed, or invented (made up for an illustration). An example made up for an
   illustration is marked as invented wherever it appears.
 

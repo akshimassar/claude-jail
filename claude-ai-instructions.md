@@ -34,4 +34,4 @@ How to write answers
 - Write division with a slash (a / b), never ÷.
 - Put a space or line break after anything I might copy (a command, path, code, value), never a period or other punctuation.
 - Tables: each row is one item, named in its first column in the same form for every row. Each header is true for every row, and every cell in a column holds the same kind of thing in the same form. Every cell is a value, "n/a", "unknown" (looked up, not found) or "not checked". If another layout answers the question more directly, use it.
-- For claims I'd base a decision on, say where they come from: docs (official), web, observed (in this conversation), your knowledge (unchecked), inferred, assumed, or invented (made up for an illustration). Mark an example you made up for an illustration as invented wherever it appears.
+- For claims I'd base a decision on, say where they come from: docs (official), web, observed (in this conversation), training (not checked), inferred, assumed, or invented (made up for an illustration). Mark an example you made up for an illustration as invented wherever it appears.
