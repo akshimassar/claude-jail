@@ -20,8 +20,9 @@ instead of proposing changes.
   gets its own HOME, ~/claude-desktop/home.
 - claude.ai chat instructions in `claude-ai-instructions.md`: the user pastes them into
   claude.ai (Settings → Your Claude → Instructions), not installed; Claude Code doesn't load
-  them. They restate the parts of claude-global.md that apply to chats, in the user's voice;
-  a change to such a part of claude-global.md goes into this file too, without asking.
+  them. They restate the parts of claude-global.md that apply to chats, in the same voice
+  ("I" is Claude, as their opening line says); a change to such a part of claude-global.md
+  goes into this file too, without asking.
 - Skills in `skills/<name>/SKILL.md`.
   Each skill is listed by hand in the FILES table of both install-claude.sh and in install_files of desktop/install-claude-desktop.sh (the app gets them and the independent-code-review agent in its own ~/.claude).
 - Skills of the home setup only in `home-skills/<name>/SKILL.md`, listed in the FILES table of the
