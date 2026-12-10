@@ -36,6 +36,7 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 FILES="
 claude                $BIN_DIR 755
 claude-bin            $BIN_DIR 755
+jail-bin/xclip        $HOME/.claude-code/bin 755 xclip
 claude-freeze         $BIN_DIR 755
 hass-curl             $BIN_DIR 755
 hass-grafana-curl     $BIN_DIR 755

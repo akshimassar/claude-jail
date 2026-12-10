@@ -1,0 +1,24 @@
+#!/bin/sh
+# xclip stand-in, first in PATH inside the sandbox only (claude-bin puts its directory there):
+# the jail has no X display, so the real xclip cannot read the clipboard. On Ctrl-V the launcher
+# (claude) saves the image in the host's X clipboard to $CLAUDE_LAUNCHER_CLIPBOARD.png (or .bmp)
+# before it passes the key on; this serves it to the two reads Claude Code's Ctrl-V makes:
+#   xclip -selection clipboard -t TARGETS -o        the image's type, if there is an image
+#   xclip -selection clipboard -t image/<type> -o   the image
+# Anything else fails with a message.
+fail() { echo "xclip stand-in (sandbox): $*" >&2; exit 1; }
+[ "$#" -eq 5 ] && [ "$1" = -selection ] && [ "$2" = clipboard ] && [ "$3" = -t ] &&
+  [ "$5" = -o ] || fail "only clipboard image reads are served, not: xclip $*"
+[ -n "${CLAUDE_LAUNCHER_CLIPBOARD:-}" ] || fail "not started by the launcher"
+case "$4" in
+  TARGETS)
+    found=1
+    for type in png bmp; do
+      if [ -f "$CLAUDE_LAUNCHER_CLIPBOARD.$type" ]; then echo "image/$type"; found=0; fi
+    done
+    exit "$found" ;;
+  image/png|image/bmp)
+    [ -f "$CLAUDE_LAUNCHER_CLIPBOARD.${4#image/}" ] || exit 1
+    exec cat -- "$CLAUDE_LAUNCHER_CLIPBOARD.${4#image/}" ;;
+  *) fail "only image/png and image/bmp are served, not $4" ;;
+esac
