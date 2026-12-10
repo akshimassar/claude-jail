@@ -85,7 +85,7 @@ if [ "$old" = "$new" ]; then
   echo "unchanged  $settings"
   exit 0
 fi
-show_diff "$settings" "$settings (new)" <(printf '%s\n' "$old") <(printf '%s\n' "$new")
+show_diff "$settings" "${settings%.json}.new.json" <(printf '%s\n' "$old") <(printf '%s\n' "$new")
 printf 'Write %s? [y/N] ' "$settings"
 read -r answer || answer=n
 case "$answer" in y|Y) ;; *) echo "skipped    $settings"; exit 0 ;; esac
