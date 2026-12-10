@@ -1,6 +1,6 @@
 ---
 name: structured-change
-description: Make a change to software (code and its interfaces) that the user requested in steps (Brief, Spec, Tests, Architecture, Code, Report), each reviewed: the user agrees the Brief, the rest runs on the recommended choices and is reported at the end. Only for software development, not for other kinds of changes (documents, configuration of devices or services, plans).
+description: Make a change to software (code and its interfaces) that the user requested in steps (Brief, Spec, Tests, Architecture, Code, Report, Commit), each reviewed: the user agrees the Brief, the rest runs on the recommended choices and is reported at the end. Only for software development, not for other kinds of changes (documents, configuration of devices or services, plans).
 disable-model-invocation: true
 ---
 
@@ -48,7 +48,8 @@ the separation to the user and wait for an answer.
 ### The user's part
 
 The user agrees the Brief. After that the change runs to the end without the user's approval
-of the single steps, and the user gets a Report (step 6).
+of the single steps; the user gets a Report (step 6) and approves it, and the change is
+committed (step 7).
 
 1. Where a step leaves a point open (a detail of the Spec, how to test something, a choice
    in the architecture), take the option you'd recommend and note it for the Report: the
@@ -65,8 +66,8 @@ of the single steps, and the user gets a Report (step 6).
 Decide by yourself which steps the change needs, and tell the user in one line which ones
 you skip and why:
 
-1. Brief: skipped when the change does not touch the Spec (a Refactoring, or a Bug fix within
-   the existing Spec). For a small change it is a sentence or two.
+1. Brief: never skipped. For a small change, or one that does not touch the Spec, it is a
+   sentence or two.
 2. Spec and Tests: skipped when there is nothing to change in them.
 3. Architecture: skipped when the change is small: it adds no new actors or interfaces and
    leaves no design choice open, so the architecture is plain from the diff. Go straight to
@@ -86,13 +87,25 @@ words ("takes a list of blob ids"), but not the technical details: exact formats
 codes. This step is where we reach a shared understanding of the change with the user; the
 Spec step adds the details on top of it.
 
+When the change does not touch the Spec (a Refactoring, or a Bug fix within the existing
+Spec), the Brief is about the work itself: what is being changed.
+
+The Brief also gives the Rationale: why we are making the change, i.e. what caused it. It is
+formulated here, before the change is made, and the commit message takes it from here. State
+it whenever it is not obvious: a plain Bug fix needs none, but a change in an algorithm or in
+semantics that some Client needs does, naming the Client and the need. If the Rationale is
+not obvious and you don't know it, ask the user; don't make one up. Note the reference of
+the task (a ticket or issue) too, if there is one.
+
 1. Reach a shared understanding of the change with the user. If the user described the change,
    start from it and keep close to their wording, with only small corrections. Ask only about
    what the Brief itself has to settle; leave the detailed questions to the Spec step.
 2. While preparing the Brief, look how the program is tested: an established way (a test
    suite, CI, a documented command) or none. The Tests step needs it.
 3. Write the Brief and get the user's approval. Once agreed, it stays in that shape: the
-   Spec adds the details in sections below it, not in the Brief.
+   Spec adds the details in sections below it, not in the Brief. A Brief about the work
+   itself (the Spec is not touched) is only shown to the user; go on without waiting, unless
+   you had to ask for the Rationale.
 4. Ask the round of questions described in "The user's part".
 
 ### Step 2: Spec
@@ -175,7 +188,7 @@ Then:
 
 ### Step 6: Report
 
-Present the result to the user:
+Present the result to the user and get their approval:
 
 1. What was done, and a command to see the diff, e.g. `git diff`, rather than the diff
    itself. If the change is large, also a summary: a condensed, semantic version of the
@@ -184,3 +197,15 @@ Present the result to the user:
 3. The steps skipped, and why.
 4. What the tests don't cover.
 5. The verdict of the independent review and the suggestions you did not apply.
+
+### Step 7: Commit
+
+Commit the change once the user approves the Report. The message has these parts, in the
+form the project's own conventions give them:
+
+1. Title: what is done.
+2. Description: a very brief account of the change, usually the first sentence of
+   the Brief.
+3. Rationale: why the change is made, taken from the Brief. Left out when it is obvious.
+4. The reference of the task, if there is one.
+
