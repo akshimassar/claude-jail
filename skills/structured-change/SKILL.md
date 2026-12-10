@@ -14,7 +14,7 @@ interfaces. Don't use it for other kinds of changes.
 ## Specification
 
 A Specification (Spec) describes an interface: what it takes as input, what it outputs, and the
-semantics of each action. Every program we maintain has someone who uses it — its Clients: other
+semantics of each action. Every program we maintain has someone who uses it, its Clients: other
 code using our library, another service making requests to our service, a person running our CLI
 program, and so on. The Spec is the contract with the Clients. It does not include details
 that are not visible to them or that do not affect the results they see in any way.
