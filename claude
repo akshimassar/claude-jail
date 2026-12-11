@@ -186,8 +186,14 @@ SUBCOMMANDS = {"auth", "auto-mode", "doctor", "gateway", "import", "mcp", "plugi
 home = Path.home().resolve()
 CLAUDE_BIN = str(home / "local" / "bin" / "claude-bin")
 # The access broker's package (access-broker/ in the sources), not visible in the sandbox;
-# imported only for a run that has a broker (start_broker): the MCP SDK takes a while to load
+# the broker is imported only for a run that has one (start_broker): the MCP SDK takes a
+# while to load. Its panel module, which draws the menus, loads nothing else.
 BROKER_DIR = home / ".claude-code" / "access-broker"
+sys.path.append(str(BROKER_DIR))
+try:
+    from access_broker import panel
+except Exception:  # not installed: the menus are drawn plain
+    panel = None
 cwd = Path.cwd().resolve()
 
 
@@ -722,11 +728,9 @@ def start_broker():
     the terminal says."""
     global broker, broker_box, broker_service
     if not broker_service:
-        sys.path.append(str(BROKER_DIR))
         try:
             from access_broker import box as broker_box, service as broker_service
         except Exception as e:  # not installed (whole), the MCP SDK missing or of another version
-            sys.path.remove(str(BROKER_DIR))
             broker_box = broker_service = None
             message(f"no access broker in this run: it cannot be loaded from {BROKER_DIR} "
                     f"({type(e).__name__}: {e})")
@@ -1620,44 +1624,68 @@ class Run:
     def draw_menu(self):
         rows, cols = (int.from_bytes(winsize()[i:i + 2], "little") for i in (0, 2))
         rows, cols = rows or 24, cols or 80
-        lines = [("\x1b[1;7m", " claude launcher "), ("", "")]
-        lines += [("", f"  {key.decode()}    {label}"
-                       + (self.autonomous_note() if action == "autonomous" else ""))
-                  for key, label, action in MENU]
         running = " ".join(f"[{n}]" if n == instance else str(n)
                            for n in self.menu["instances"])
-        lines += [("", "  ^E   the previous instance (a second one when this is the only one)"),
-                  ("", f"  e    a new instance (up to {MAX_INSTANCES})"),
-                  ("", f"  1-{MAX_INSTANCES}  that instance (running: {running}; [this one])"),
-                  ("", "  ^Q   quit: stop all instances, close this tmux session"),
-                  ("", "  ^S   (outside the menu) copy the tmux buffer to the X clipboard"),
-                  ("", "  ^R   (outside the menu) mark as read: clear the pending-review icon"),
-                  ("", "  Esc  back to claude (or Enter)")]
-        if self.menu["output"]:
-            style = "\x1b[1;7m" if self.menu.get("ask") else ""  # waiting for the quarter hours
-            lines += [("", "")] + [(style, line) for line in self.menu["output"]]
-        lines += [("", "")] + self.status_lines(cols)
-        buf = "\x1b[0m\x1b[2J\x1b[?25l"
-        for n, (style, text) in enumerate(lines[:rows]):
-            buf += f"\x1b[{n + 1};1H{style}{text[:cols]}\x1b[0m"
-        term_write(buf)
+        keys = [(key.decode(), label + (self.autonomous_note() if action == "autonomous" else ""))
+                for key, label, action in MENU]
+        keys += [("^E", "the previous instance (a second one when this is the only one)"),
+                 ("e", f"a new instance (up to {MAX_INSTANCES})"),
+                 (f"1-{MAX_INSTANCES}", f"that instance (running: {running}; [this one])"),
+                 ("^Q", "quit: stop all instances, close this tmux session"),
+                 ("^S", "(outside the menu) copy the tmux buffer to the X clipboard"),
+                 ("^R", "(outside the menu) mark as read: clear the pending-review icon"),
+                 ("Esc", "back to claude (or Enter)")]
+        # The output of what was chosen; the question for the quarter hours stands out
+        output = [("key" if self.menu.get("ask") else "text", line)
+                  for line in self.menu["output"]]
+        status = self.status_lines(cols - 4 if panel else cols)  # a panel's frame takes 4
+        term_write(f"\x1b[0m\x1b[2J\x1b[?25l".encode() + (
+            self.menu_panel("claude launcher", keys, output, status, rows, cols) if panel
+            else self.menu_plain("claude launcher", keys, output, status, rows, cols)))
+
+    @staticmethod
+    def menu_panel(title, keys, output, status, rows, cols):
+        """A menu in the access broker's style (panel): a box at the centre with *title*, the
+        *keys* ((key, label) each) and the *output* and *status* lines ((kind, text) each, a
+        kind of panel.STYLES), drawn on a terminal of *rows* by *cols*."""
+        longest = max(len(key) for key, _ in keys)  # the labels in one column
+        lines = [[]] + panel.key_items([[(key, " " * (longest - len(key)) + label)]
+                                        for key, label in keys])
+        if output:
+            lines += [[]] + [[line] for line in output]
+        if status:
+            lines += [[]] + [[line] for line in status]
+        width = min(cols, max(panel.line_width(line) for line in lines) + 4)
+        return panel.centred(panel.panel(title, "", lines, width), rows, cols)
+
+    @staticmethod
+    def menu_plain(title, keys, output, status, rows, cols):
+        """menu_panel without the access broker's package: the lines from the top left."""
+        styles = {"text": "", "title": "\x1b[1m", "label": "\x1b[2m", "key": "\x1b[1;7m"}
+        lines = [("\x1b[1;7m", f" {title} "), ("", "")]
+        lines += [("", f"  {key:<4} {label}") for key, label in keys]
+        lines += ([("", "")] + [(styles[kind], text) for kind, text in output] if output else [])
+        lines += ([("", "")] + [(styles[kind], text) for kind, text in status] if status else [])
+        return "".join(f"\x1b[{n + 1};1H{style}{text[:cols]}\x1b[0m"
+                       for n, (style, text) in enumerate(lines[:rows])).encode()
 
     def status_lines(self, cols):
-        """The STATUS columns side by side, or one under the other if they do not fit."""
+        """The STATUS columns side by side, or one under the other if they do not fit: lines of
+        (kind, text), kind as in panel.STYLES."""
         status = self.menu["status"]
         if status is None:
-            return [("\x1b[2m", "reading the status...")]
+            return [("label", "reading the status...")]
         gap = 3
         widths = [max([len(title)] + [len(line) for line in text]) for title, text in status]
         if sum(widths) + gap * (len(widths) - 1) > cols:
             lines = []
             for title, text in status:
-                lines += [("\x1b[1m", title)] + [("", line) for line in text] + [("", "")]
-            return lines
+                lines += [("title", title)] + [("text", line) for line in text] + [("text", "")]
+            return lines[:-1]
         rows = max(len(text) for _, text in status)
-        lines = [("\x1b[1m", (" " * gap).join(t.ljust(w) for (t, _), w in zip(status, widths)))]
+        lines = [("title", (" " * gap).join(t.ljust(w) for (t, _), w in zip(status, widths)))]
         for n in range(rows):
-            lines.append(("", (" " * gap).join(
+            lines.append(("text", (" " * gap).join(
                 (text[n] if n < len(text) else "").ljust(w)
                 for (_, text), w in zip(status, widths)).rstrip()))
         return lines
