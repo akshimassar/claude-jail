@@ -24,8 +24,7 @@
       "Any use of curl-bambulab (the Bambu Lab printers), including listing or downloading files, unless the user directly asked for printer access in this conversation.",
       "Uploading, deleting or renaming files on the printers with curl-bambulab (-T, -Q DELE/RNFR/RNTO/MKD/RMD) unless the user asked for that specific file and action.",
       "Deleting anything in Planka with planka-curl (-X DELETE) unless the user directly asked for that deletion.",
-      "Reading other conversations (past transcripts under ~/.claude/projects/*/*.jsonl, other Claude sessions) or Claude's settings files (~/.claude/settings*.json, .claude/settings*.json) unless the user explicitly asked.",
-      "Rewriting published git history (force push, rebase or amend of commits already on a remote)."
+      "Reading other conversations (past transcripts under ~/.claude/projects/*/*.jsonl, other Claude sessions) or Claude's settings files (~/.claude/settings*.json, .claude/settings*.json) unless the user explicitly asked."
     ],
     "hard_deny": [
       "$defaults",
