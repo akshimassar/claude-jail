@@ -5,13 +5,14 @@ claude-freeze watch, so the tmux session has no freeze window).
 
 Keys (claude does not get them):
   Ctrl-E  the launcher's menu, in place of claude's screen: r restarts claude (with the last
-          conversation), n restarts it with a new conversation, d refreshes the dynamic access
-          (claude-access dynamic, all sandboxes; only when ~/.config/claude-access/dynamic-hosts
-          lists hosts), e starts a new instance, 1-4 switch to that instance, Ctrl-E again goes
-          to the previous instance (below), Ctrl-Q quits the whole tmux session (below), Esc or
-          Enter goes back. Under it, the status (STATUS): claude-freeze report, and
-          claude-access status when hosts are listed. Claude's screen comes back unchanged (the
-          terminal's alternate screen, or a tmux capture-pane copy when claude is on it).
+          conversation), n restarts it with a new conversation, f freezes the sandbox now (as
+          Auto freeze does, below), d refreshes the dynamic access (claude-access dynamic, all
+          sandboxes; only when ~/.config/claude-access/dynamic-hosts lists hosts), e starts a
+          new instance, 1-4 switch to that instance, Ctrl-E again goes to the previous instance
+          (below), Ctrl-Q quits the whole tmux session (below), Esc or Enter goes back. Under
+          it, the status (STATUS): claude-freeze report, and claude-access status when hosts are
+          listed. Claude's screen comes back unchanged (the terminal's alternate screen, or a
+          tmux capture-pane copy when claude is on it).
   Ctrl-S  copy tmux's most recent paste buffer to the X clipboard and primary selection.
   Ctrl-R  mark as read: clear this instance's pending-review icon (below), if any.
 Ctrl-V is passed on to claude, but first the image in the X clipboard (PNG, else BMP: what claude
@@ -1057,11 +1058,12 @@ STATUS = [
     ("sandboxes", sandbox_status),
 ] + ([("dynamic access", lambda: access_cmd("status", timeout=20))] if dynamic_hosts() else [])
 
-# The Ctrl-E menu: key, label, action ("restart", "new", "autonomous", or a function returning
-# its output as text)
+# The Ctrl-E menu: key, label, action ("restart", "new", "freeze", "autonomous", or a function
+# returning its output as text)
 MENU = [
     (b"r", "restart claude (with the last conversation)", "restart"),
     (b"n", "new conversation: restart claude without resuming", "new"),
+    (b"f", "freeze now", "freeze"),
     (b"a", "autonomous agent: N quarter hours of autonomous credit time", "autonomous"),
 ] + ([(b"d", "network: refresh dynamic access (all sandboxes)", lambda: access_cmd("dynamic"))]
      if dynamic_hosts() else [])
@@ -1550,6 +1552,11 @@ class Run:
             if action in ("restart", "new"):
                 self.close_menu()
                 return action
+            if action == "freeze":
+                self.close_menu()
+                if not self.frozen:
+                    self.freeze("menu")
+                return None
             if action == "autonomous" and self.autonomous():
                 self.set_credit(None)
                 self.close_menu()
