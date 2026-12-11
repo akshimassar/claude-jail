@@ -16,10 +16,11 @@ instead of proposing changes.
   the package access_broker/ is installed to ~/.claude-code/access-broker (each file listed
   in the FILES table of install-claude.sh).
   The settings are ~/.claude-code/access.json (global; access.json here is its first content,
-  installed by the SEEDS table only where there is none; the user adds the tokens) and
-  ~/.claude-code/projects/<project path, / as _>.json, each with the resources (with their
-  tokens) and the rules; no sandbox sees them, and the broker writes the rules the user
-  approves into them. The launcher (`claude`) imports the installed package and runs the
+  installed by the SEEDS table only where there is none) and
+  ~/.claude-code/projects/<project path, / as _>.json, each with the resources (each with
+  its secret and its rules; a project's file may hold its own rule set for a global
+  resource); no sandbox sees them, and the broker writes what the user approves (in the
+  dialog box, which also takes the secrets) into them. The launcher (`claude`) imports the installed package and runs the
   broker in a thread of its own (service.py), one per launcher, its socket /tmp/<jail
   name>.sock seen only by that launcher's sandbox; box.py draws the dialog box, and panel.py
   (loaded at the launcher's start) the frames of it and of the Ctrl-E menu, whose b opens the

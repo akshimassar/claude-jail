@@ -1,5 +1,6 @@
 """Calls, patterns and rules: which calls a pattern covers."""
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
@@ -94,6 +95,11 @@ class Pattern:
         return "/" + "/".join(self.segments)
 
     @property
+    def method_list(self) -> list[str]:
+        """The methods as a rule gives them: ["*"] for all, else in the order of METHODS."""
+        return self.method_text.split(",")
+
+    @property
     def method_text(self) -> str:
         """The methods as written: "*" for all, else by commas in the order of METHODS."""
         if self.methods == frozenset(METHODS):
@@ -114,22 +120,22 @@ class Pattern:
 
 @dataclass(frozen=True)
 class Rule:
-    """A rule of the settings: its pattern, its kind (KINDS) and its scope (SCOPES), the
-    file it is in."""
+    """A rule of a resource: its pattern, its kind (KINDS) and why it is there."""
     pattern: Pattern
     kind: str
-    scope: str
+    description: str
 
     def as_dict(self) -> dict:
-        """{"pattern", "kind", "scope"}, as the tools and the prompt give a rule."""
-        return {"pattern": str(self.pattern), "kind": self.kind, "scope": self.scope}
+        """The rule as the settings files, the tools and the requests give it."""
+        return {"methods": self.pattern.method_list, "path": self.pattern.path,
+                "kind": self.kind, "description": self.description}
 
 
 # How cautious a kind of rule is: of rules equally specific, the most cautious decides
 CAUTION = {"allow": 0, "ask": 1, "deny": 2}
 
 
-def deciding(rules: list[Rule], call: Call) -> Rule | None:
+def deciding(rules: Iterable[Rule], call: Call) -> Rule | None:
     """The rule of *rules* that decides on *call*: the most specific one that covers it
     (Pattern.specificity), of equally specific ones the most cautious (deny, then ask, then
     allow). None when none covers it."""

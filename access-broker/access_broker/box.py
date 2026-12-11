@@ -5,9 +5,11 @@ The box is drawn again at the end of each frame the program draws (synchronized 
 2026), so frame and box reach the screen as one update; output outside a frame is wrapped into
 an update of its own, with the box at its end."""
 import time
+import unicodedata
 from collections.abc import Callable
 
-from .broker import question
+from .broker import ENTER, ESC, question
+from .settings import SECRET_MAX
 from .panel import GAP, Line, fit, key_items, line_width, panel, plain, styled, width_of, wrap
 
 # Synchronized update: what is drawn between them reaches the screen at once
@@ -15,12 +17,20 @@ SYNC_ON, SYNC_OFF = b"\x1b[?2026h", b"\x1b[?2026l"
 # The cursor hidden, shown
 CURSOR_OFF, CURSOR_ON = b"\x1b[?25l", b"\x1b[?25h"
 # The box's width, where the terminal has it
-WIDTH = 76
+WIDTH = 100
 # An answer counts only after this long without a key since the box appeared, seconds: what
 # the user is typing to the program as the box comes up is no answer
 QUIET = 0.5
-# How many rows a field gets that need not be shown whole
+# How many rows a field gets that need not be shown whole, unless it says
 CUT_ROWS = 2
+# How many rows of the text typed the box shows: it starts the same in any pane
+TYPED_ROWS = 6
+# The keys on a prompt that takes a text: save it, decline, erase the last character; plain,
+# or as CSI u. A paste comes between PASTE_START and PASTE_END.
+ENTER_KEYS = (b"\r", b"\n", b"\x1b[13u", b"\x1b[13;1u")
+ESC_KEYS = (b"\x1b", b"\x1b[27u", b"\x1b[27;1u")
+ERASE_KEYS = (b"\x7f", b"\x08", b"\x1b[127u", b"\x1b[127;1u")
+PASTE_START, PASTE_END = b"\x1b[200~", b"\x1b[201~"
 # An unfinished sequence longer than this is passed on as it is
 SEQUENCE_MAX = 65536
 
@@ -140,7 +150,7 @@ def prompt_lines(prompt: dict, inner: int | None) -> list[Line]:
             texts = [[("text", field["text"])]]
         else:
             texts = [[("text", text.rstrip())] for text in wrap(
-                field["text"], room, None if field["whole"] else CUT_ROWS)]
+                field["text"], room, None if field["whole"] else field.get("rows", CUT_ROWS))]
         lines += [[("label", field["label"].ljust(labels) if n == 0 else " " * labels)] + text
                   for n, text in enumerate(texts)]
     return lines + [[]] + key_items([[(answer["key"], answer["label"]) for answer in row]
@@ -202,6 +212,8 @@ class Overlay:
         self.size = size         # the terminal's (rows, columns) now
         self.clock = clock       # the time now, seconds
         self._prompt = None
+        self.typed = ""          # the text typed, on a prompt that takes one
+        self.typing = False      # a key typed into it has counted: the next ones count at once
         self.quiet_from = 0.0    # when the box of the prompt appeared, or the last key since
         # The part of the program's screen boxes were drawn over: (top, left, bottom, right)
         # rows and columns from 1, inclusive; None: none
@@ -215,9 +227,19 @@ class Overlay:
 
     @prompt.setter
     def prompt(self, prompt: dict | None) -> None:
-        if prompt and question(prompt) != question(self._prompt):
-            self.quiet_from = self.clock()  # another question: the keys under way are not for it
+        if question(prompt) != question(self._prompt):
+            self.typed, self.typing = "", False
+            if prompt:  # another question: the keys under way are not for it
+                self.quiet_from = self.clock()
         self._prompt = prompt
+
+    def shown(self) -> dict | None:
+        """The prompt as the box shows it: with the text typed, on one that takes a text."""
+        if not self.prompt or not self.prompt.get("entry"):
+            return self.prompt
+        return {**self.prompt, "fields": [*self.prompt["fields"], {
+            "label": self.prompt["entry"], "text": self.typed, "whole": False,
+            "rows": TYPED_ROWS}]}
 
     def forget_stream(self) -> None:
         """Forget where the program's output stands (after output was dropped)."""
@@ -228,7 +250,7 @@ class Overlay:
     def _place(self) -> tuple[list[Line], tuple[int, int, int, int] | None]:
         """The box's lines, and where they go: the centre of the terminal."""
         rows, cols = self.size()
-        lines, _ = box_lines(self.prompt, rows, cols) if self.prompt else ([], False)
+        lines, _ = box_lines(self.shown(), rows, cols) if self.prompt else ([], False)
         if not lines:
             return lines, None
         top = (rows - len(lines)) // 2 + 1
@@ -295,16 +317,38 @@ class Overlay:
         """The box appears again (after it was not shown): keys count only after QUIET."""
         self.quiet_from = self.clock()
 
-    def answer_key(self, data: bytes) -> str | None:
+    def answer_key(self, data: bytes) -> tuple[str, str | None] | None:
         """The user's key *data* while the box is up: the answer to the prompt it is the key
-        of, if any. None while the box does not show the prompt whole (the terminal is too
-        small), and for a key that comes less than QUIET after the box appeared or after the
-        key before it."""
+        of, if any, with the text typed (on a prompt that takes one, else None). None while
+        the box does not show the prompt whole (the terminal is too small), and for a key
+        that comes less than QUIET after the box appeared or after the key before it (once a
+        key typed into a text has counted, the next ones count at once). On a prompt that
+        takes a text, the other keys type into it: what is printable of a key or a paste is
+        added, ERASE_KEYS take the last character away."""
         since, self.quiet_from = self.quiet_from, self.clock()
-        if not self.prompt or self.quiet_from - since < QUIET \
-                or not box_rows(self.prompt, *self.size())[1]:
+        if not self.prompt or self.quiet_from - since < QUIET and not self.typing \
+                or not box_rows(self.shown(), *self.size())[1]:
             return None
-        return answer_key(self.prompt, data)
+        if not self.prompt.get("entry"):
+            key = answer_key(self.prompt, data)
+            return (key, None) if key else None
+        self.typing = True
+        if data in ENTER_KEYS:
+            return (ENTER, self.typed) if self.typed.strip() else None
+        if data in ESC_KEYS:
+            return ESC, None
+        if data in ERASE_KEYS:
+            self.typed = self.typed[:-1]
+            return None
+        data = data.replace(PASTE_START, b"").replace(PASTE_END, b"")
+        if data.startswith(b"\x1b"):  # another key's sequence
+            return None
+        for c in data.decode(errors="ignore"):  # keys typed fast can come together
+            if c in "\x7f\x08":
+                self.typed = self.typed[:-1]
+            elif unicodedata.category(c)[0] != "C":
+                self.typed = (self.typed + c)[:SECRET_MAX]
+        return None
 
     def take_remains(self) -> bool:
         """Whether the program's screen has parts of a box that the box of the prompt now does

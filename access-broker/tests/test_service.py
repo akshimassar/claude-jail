@@ -10,7 +10,7 @@ from mcp.client.client import Client
 from mcp.client.stdio import StdioServerParameters
 
 from access_broker.service import Service, StartError
-from conftest import RULE_KEYS, field, keys, rule_args
+from conftest import RULE_KEYS, SECRET, field, keys, set_rules
 
 pytestmark = pytest.mark.anyio
 
@@ -39,8 +39,8 @@ class Launcher:
             await asyncio.sleep(0.01)
         raise AssertionError("no prompt")
 
-    def answer(self, prompt, key):
-        self.service.answer(prompt["id"], key)
+    def answer(self, prompt, key, text=None):
+        self.service.answer(prompt["id"], key, text)
 
     def client(self):
         return Client(StdioServerParameters(
@@ -59,19 +59,14 @@ async def call(client, path):
     return (await client.call_tool("access_resource", args)).structured_content
 
 
-async def rule(client, pattern):
-    args = {"resource": "planka", **rule_args(pattern), "reason": "testing"}
-    return (await client.call_tool("add_resource_rule", args)).structured_content
-
-
 async def test_request_prompt_answer(setup, service, launcher):
     async with launcher.client() as client:
-        task = asyncio.ensure_future(rule(client, "GET /api/cards/*"))
+        task = asyncio.ensure_future(set_rules(client, {"GET /api/cards/*": "allow"}))
         prompt = await launcher.prompt()
-        assert (field(prompt, "Methods"), field(prompt, "Path")) == ("GET", "/api/cards/*") and keys(prompt) == RULE_KEYS
+        assert field(prompt, "Add") == "allow  GET /api/cards/*" and keys(prompt) == RULE_KEYS
         assert not task.done()
         launcher.answer(prompt, "p")
-        assert (await task)["outcome"] == "added"
+        assert (await task)["outcome"] == "changed"
         assert await launcher.prompt() is None
         assert (await call(client, "/api/cards/2"))["outcome"] == "done"
         filed = (await client.call_tool("access_resource", {
@@ -79,7 +74,19 @@ async def test_request_prompt_answer(setup, service, launcher):
             "to_file": True})).structured_content
         assert json.loads(Path(filed["body_file"]).read_text())["path"] == "/api/cards/3"
     assert service.calls() == ["GET /api/cards/2", "GET /api/cards/3"]
-    assert setup.stored("project")["rules"] == {"planka": {"GET /api/cards/*": "allow"}}
+    assert [r["path"] for r in setup.stored("project")["resources"]["planka"]["rules"]] == [
+        "/api/cards/*"]
+
+
+async def test_a_secret_typed_reaches_the_broker(setup, service, launcher):
+    async with launcher.client() as client:
+        task = asyncio.ensure_future(client.call_tool("request_resource_secret",
+                                                      {"resource": "planka"}))
+        prompt = await launcher.prompt()
+        assert prompt["entry"] == "Secret"
+        launcher.answer(prompt, "Enter", "typed-secret")
+        assert (await task).structured_content["outcome"] == "changed"
+    assert setup.stored("global")["resources"]["planka"]["secret"] == "typed-secret" != SECRET
 
 
 async def test_a_waiting_call_follows_the_settings_files(setup, service, launcher):
@@ -94,8 +101,8 @@ async def test_a_waiting_call_follows_the_settings_files(setup, service, launche
 
 async def test_a_disconnected_client_s_request_is_dropped(setup, service, launcher):
     async with launcher.client() as client:
-        task = asyncio.ensure_future(rule(client, "GET /api/cards/*"))
-        assert field(await launcher.prompt(), "Path") == "/api/cards/*"
+        task = asyncio.ensure_future(set_rules(client, {"GET /api/cards/*": "allow"}))
+        assert field(await launcher.prompt(), "Add") == "allow  GET /api/cards/*"
     task.cancel()
     assert await launcher.prompt() is None
     # and the broker serves the next client: the next run of claude
@@ -110,7 +117,7 @@ async def test_stop_ends_the_requests_and_removes_socket_and_files(setup, servic
             "resource": "planka", "method": "GET", "path": "/api/cards/3", "reason": "testing",
             "to_file": True})).structured_content
         assert Path(filed["body_file"]).exists()
-        task = asyncio.ensure_future(rule(client, "GET /api/cards/*"))
+        task = asyncio.ensure_future(set_rules(client, {"GET /api/cards/*": "allow"}))
         await launcher.prompt()
         launcher.service.stop()
         assert not launcher.service.thread.is_alive()

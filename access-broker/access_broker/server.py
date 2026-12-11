@@ -6,7 +6,7 @@ from mcp import types
 from mcp.server.lowlevel import Server
 
 from .broker import Broker
-from .rules import METHODS
+from .rules import KINDS, METHODS
 
 NAME = "access-broker"
 
@@ -41,34 +41,75 @@ ACCESS_RESOURCE = types.Tool(
         "additionalProperties": False,
     })
 
-ADD_RESOURCE_RULE = types.Tool(
-    name="add_resource_rule",
-    description="Ask the user to add a rule for a resource; the call waits for the answer. "
-                "Returns {outcome: added | user_denied | correction_needed | "
-                "resource_not_found | bad_request | broker_fail, ...}.",
+# A resource's settings, as the agent proposes them and sees them (list_resources)
+SETTINGS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "type": {"const": "http", "description": "The kind of access: \"http\" only so far"},
+        "description": {"type": "string",
+                        "description": "What it is and what it is there for, as plain text on "
+                                       "one line (at most 2000 characters)"},
+        "url": {"type": "string",
+                "description": "Its address: http(s)://host[:port], nothing more"},
+        "auth": {"type": "object",
+                 "description": "The header that carries its secret, if it takes one",
+                 "properties": {
+                     "header": {"type": "string", "description": "e.g. X-Api-Key"},
+                     "value": {"type": "string",
+                               "description": "The header's text, with {secret} where the "
+                                              "secret goes, e.g. \"Bearer {secret}\""}},
+                 "required": ["header", "value"], "additionalProperties": False},
+        "secret_instructions": {"type": "string",
+                                "description": "How the user gets the secret (needed with "
+                                               "auth), as plain text on one line"},
+    },
+    "required": ["type", "description", "url"],
+    "additionalProperties": False,
+}
+
+RULE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "methods": {"type": "array", "minItems": 1, "uniqueItems": True,
+                    "items": {"type": "string", "enum": [*METHODS, "*"]},
+                    "description": "The methods it covers, e.g. [\"GET\", \"POST\"]; [\"*\"] "
+                                   "for any"},
+        "path": {"type": "string",
+                 "description": "The path pattern: * is one segment and a final ** any rest, "
+                                "e.g. /api/cards/*"},
+        "kind": {"type": "string", "enum": list(KINDS),
+                 "description": "allow (made without asking), ask (the user is asked about "
+                                "each call) or deny"},
+        "description": {"type": "string",
+                        "description": "What the rule is there for, as plain text on one line"},
+    },
+    "required": ["methods", "path", "kind", "description"],
+    "additionalProperties": False,
+}
+
+SET_RESOURCE_RULES = types.Tool(
+    name="set_resource_rules",
+    description="Ask the user to make this the resource's whole rule set, in place of the one "
+                "in effect (list_resources gives it): the user sees what changes, and sets it "
+                "for this project or globally. The call waits for the answer. Returns "
+                "{outcome: changed | user_denied | correction_needed | resource_not_found | "
+                "bad_request | broker_fail, ...}.",
     input_schema={
         "type": "object",
         "properties": {
             "resource": {"type": "string", "description": "The resource's name, e.g. planka"},
-            "methods": {"type": "array", "minItems": 1, "uniqueItems": True,
-                        "items": {"type": "string", "enum": [*METHODS, "*"]},
-                        "description": "The methods the rule covers, e.g. [\"GET\", \"POST\"]; "
-                                       "[\"*\"] for any"},
-            "path": {"type": "string",
-                     "description": "The path pattern: * is one segment and a final ** any "
-                                    "rest, e.g. /api/cards/*"},
-            "reason": {"type": "string",
-                       "description": "One sentence on what the rule is for; the user sees it"},
+            "rules": {"type": "array", "items": RULE_SCHEMA},
         },
-        "required": ["resource", "methods", "path", "reason"],
+        "required": ["resource", "rules"],
         "additionalProperties": False,
     })
 
 LIST_RESOURCES = types.Tool(
     name="list_resources",
-    description="The resources and, for each, the rules in effect: pattern, kind (allow, ask "
-                "or deny) and scope (project or global). Returns {outcome: done | "
-                "resource_not_found | bad_request | broker_fail, ...}.",
+    description="The resources: each one's settings (as add_resource takes them), whether its "
+                "secret is set, and its rule set in effect, the global one or this project's "
+                "own (rules_from). Returns {outcome: done | resource_not_found | bad_request | "
+                "broker_fail, ...}.",
     input_schema={
         "type": "object",
         "properties": {"resource": {"type": "string",
@@ -78,8 +119,8 @@ LIST_RESOURCES = types.Tool(
 
 ADD_RESOURCE = types.Tool(
     name="add_resource",
-    description="Ask the user to add a resource (an HTTP service); the call waits for the "
-                "answer. Its token, if it needs one, the user puts in themselves. Returns "
+    description="Ask the user to add a resource (an HTTP service), with no rules; with auth, the "
+                "user then types its secret in. The call waits for the answer. Returns "
                 "{outcome: added | user_denied | correction_needed | bad_request | broker_fail, "
                 "...}.",
     input_schema={
@@ -88,29 +129,50 @@ ADD_RESOURCE = types.Tool(
             "name": {"type": "string",
                      "description": "Its name: a small letter, then up to 39 small letters, "
                                     "digits, - and _, e.g. grafana"},
-            "description": {"type": "string",
-                            "description": "What it is, in a sentence (at most 200 "
-                                           "characters)"},
-            "url": {"type": "string",
-                    "description": "Its address: http(s)://host[:port], nothing more"},
-            "path_prefix": {"type": "string",
-                            "description": "The paths of its calls lie under this, e.g. /api/ "
-                                           "(starts and ends with /)"},
-            "auth_header": {"type": "string",
-                            "description": "The header that carries its token, e.g. "
-                                           "Authorization; left out when it needs none"},
-            "reason": {"type": "string",
-                       "description": "One sentence on what it is needed for; the user sees it"},
+            "resource": SETTINGS_SCHEMA,
         },
-        "required": ["name", "description", "url", "path_prefix", "reason"],
+        "required": ["name", "resource"],
+        "additionalProperties": False,
+    })
+
+UPDATE_RESOURCE = types.Tool(
+    name="update_resource",
+    description="Ask the user to change a resource's settings: the new ones whole, as "
+                "add_resource takes them; its secret and rules stay. The call waits for the "
+                "answer. Returns {outcome: changed | user_denied | correction_needed | "
+                "resource_not_found | bad_request | broker_fail, ...}.",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "The resource's name, e.g. planka"},
+            "resource": SETTINGS_SCHEMA,
+        },
+        "required": ["name", "resource"],
+        "additionalProperties": False,
+    })
+
+REQUEST_RESOURCE_SECRET = types.Tool(
+    name="request_resource_secret",
+    description="Ask the user to type in a new secret for a resource (one with auth), as its "
+                "secret_instructions say. The call waits for the answer. Returns {outcome: "
+                "changed | user_denied | resource_not_found | bad_request | broker_fail, ...}.",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "resource": {"type": "string", "description": "The resource's name, e.g. planka"},
+        },
+        "required": ["resource"],
         "additionalProperties": False,
     })
 
 # The tools by name, with what runs them
-TOOLS = {ACCESS_RESOURCE.name: (ACCESS_RESOURCE, Broker.access_resource),
-         ADD_RESOURCE_RULE.name: (ADD_RESOURCE_RULE, Broker.add_resource_rule),
-         ADD_RESOURCE.name: (ADD_RESOURCE, Broker.add_resource),
-         LIST_RESOURCES.name: (LIST_RESOURCES, Broker.list_resources)}
+TOOLS = {tool.name: (tool, run) for tool, run in (
+    (ACCESS_RESOURCE, Broker.access_resource),
+    (LIST_RESOURCES, Broker.list_resources),
+    (ADD_RESOURCE, Broker.add_resource),
+    (UPDATE_RESOURCE, Broker.update_resource),
+    (SET_RESOURCE_RULES, Broker.set_resource_rules),
+    (REQUEST_RESOURCE_SECRET, Broker.request_resource_secret))}
 
 
 def _result(data: dict) -> types.CallToolResult:

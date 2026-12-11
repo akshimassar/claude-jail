@@ -145,7 +145,7 @@ def test_an_enlarged_terminal_takes_the_answer():
     assert out.answer_key(b"p") is None
     needed = "".join(box_rows(RULE, *size)[0])
     size[0] = 40
-    assert out.answer_key(b"p") == "p" and out.answer_key(b"q") is None
+    assert out.answer_key(b"p") == ("p", None) and out.answer_key(b"q") is None
     assert f"{len(box_rows(RULE, *size)[0])} rows" in needed
 
 
@@ -200,15 +200,15 @@ def test_a_key_counts_only_after_a_while_without_keys():
     assert key(b"q", QUIET * 1.1) is None      # no answer, but a key
     assert key(b"p", QUIET / 2) is None
     out.prompt = {**RULE, "waiting": 2}        # the same box, changed: no new wait
-    assert key(b"p", QUIET * 1.1) == "p"
+    assert key(b"p", QUIET * 1.1) == ("p", None)
     now[0] += 10 * QUIET
     out.prompt = CALL                            # another box
     assert key(b"x", QUIET / 2) is None
-    assert key(b"x", QUIET * 1.1) == "x"
+    assert key(b"x", QUIET * 1.1) == ("x", None)
     now[0] += 10 * QUIET
     out.restart_quiet()                         # the box appears again
     assert key(b"x", QUIET / 2) is None
-    assert key(b"x", QUIET * 1.1) == "x"
+    assert key(b"x", QUIET * 1.1) == ("x", None)
 
 
 # --- the program's output ---------------------------------------------------------
@@ -333,7 +333,57 @@ def test_a_changed_question_waits_again_and_a_changed_count_does_not():
     out.prompt = {**RULE, "waiting": 2,                     # the count and a cut text
                   "fields": RULE["fields"][:2] + [{**RULE["fields"][2], "text": "other"}]
                   + RULE["fields"][3:]}
-    assert out.answer_key(b"p") == "p"
+    assert out.answer_key(b"p") == ("p", None)
     now[0] += 10 * QUIET
     out.prompt = with_field("Path", "/api/cards/7")  # what is asked
     assert out.answer_key(b"p") is None
+
+
+# --- a prompt that takes a text ------------------------------------------------------
+
+SECRET_PROMPT = {
+    "id": 5, "title": "Secret for planka", "waiting": 1, "entry": "Secret",
+    "fields": [{"label": "Auth", "text": "X-Api-Key: {secret}", "whole": True}],
+    "answers": [[{"key": "Enter", "label": "save"}, {"key": "Esc", "label": "decline"}]]}
+
+
+def test_keys_type_the_text_which_the_box_shows():
+    out = overlay(SECRET_PROMPT)
+    for data in (b"ab", b"\x1b[200~c d\r\n\x1b[201~", b"\x7f", b"\x1b[A", "é".encode(),
+                 b"z!\x7f\x7f"):  # keys typed fast, in one read
+        assert out.answer_key(data) is None
+    assert out.typed == "abc é"  # the paste's line break dropped, an arrow key types nothing
+    assert shown(box_rows(out.shown(), 40, 120)[0], "Secret") == "abc é"
+    assert out.answer_key(b"\r") == ("Enter", "abc é")
+
+
+def test_enter_with_nothing_typed_is_no_answer_and_esc_declines():
+    out = overlay(SECRET_PROMPT)
+    assert out.answer_key(b"\r") is None and out.answer_key(b" ") is None
+    assert out.answer_key(b"\r") is None  # only a space
+    assert out.answer_key(b"\x1b") == ("Esc", None)
+
+
+def test_typing_counts_at_once_after_the_first_key_and_starts_anew_with_another_prompt():
+    now = [100.0]
+    out = Overlay(lambda: (40, 120), lambda: now[0])
+    out.prompt = SECRET_PROMPT
+    assert out.answer_key(b"x") is None and out.typed == ""  # typed as the box came up
+    now[0] += QUIET * 1.1
+    out.answer_key(b"a")
+    out.answer_key(b"b")  # at once after the one before
+    assert out.typed == "ab"
+    out.prompt = {**SECRET_PROMPT, "waiting": 2}  # the same question: the text stays
+    assert out.typed == "ab"
+    out.prompt = {**SECRET_PROMPT, "id": 6}
+    assert out.typed == "" and out.answer_key(b"c") is None and out.typed == ""
+
+
+def test_a_long_secret_typed_is_cut_and_the_keys_still_work():
+    out = overlay(SECRET_PROMPT, (24, 80))
+    out.answer_key(b"s" * 2000)
+    assert box_rows(out.shown(), 24, 80)[1]  # the box still shows the prompt
+    out.answer_key(b"\x7f")
+    assert len(out.typed) == 1999
+    assert out.answer_key(b"\r") == ("Enter", "s" * 1999)
+    assert out.answer_key(b"\x1b") == ("Esc", None)

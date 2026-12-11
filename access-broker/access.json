@@ -2,14 +2,14 @@
   "resources": {
     "planka": {
       "type": "http",
-      "description": "Planka, the task tracker on this host. Its REST API (v2) is under /api/",
+      "description": "Planka, the task tracker on this host. Its REST API (v2) is under /api/.",
       "url": "http://localhost:1337",
-      "path_prefix": "/api/",
       "auth": {
         "header": "X-Api-Key",
-        "value": ""
-      }
+        "value": "{secret}"
+      },
+      "secret_instructions": "An API key of the Planka user the agent acts as.",
+      "secret": ""
     }
-  },
-  "rules": {}
+  }
 }

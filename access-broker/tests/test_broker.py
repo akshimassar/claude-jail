@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import CALL_KEYS, RULE_KEYS, SECRET, ask_rule, field, keys, request
+from conftest import CALL_KEYS, RULE_KEYS, SECRET, field, keys, request, rule, set_rules
 from conftest import Service as Service_
 
 pytestmark = pytest.mark.anyio
@@ -14,10 +14,20 @@ pytestmark = pytest.mark.anyio
 ALL = {"planka": {"* /api/**": "allow"}}
 
 
+def listed(result, resource="planka"):
+    """The entry of *resource* in a list_resources result."""
+    return next(r for r in result.structured_content["resources"] if r["name"] == resource)
+
+
 def rules_of(result, resource="planka"):
-    """{(pattern, kind, scope)} from an access_rules result."""
-    entry = next(r for r in result.structured_content["resources"] if r["name"] == resource)
-    return {(r["pattern"], r["kind"], r["scope"]) for r in entry["rules"]}
+    """{(pattern, kind)} of *resource* in a list_resources result."""
+    return {(" ".join([",".join(r["methods"]), r["path"]]), r["kind"])
+            for r in listed(result, resource)["rules"]}
+
+
+def labels(prompt):
+    """The prompt's fields as (label, text) pairs, in order."""
+    return [(f["label"], f.get("text")) for f in prompt["fields"]]
 
 
 async def wait_for(condition, timeout=5):
@@ -37,7 +47,7 @@ async def test_no_rule_needs_a_rule(setup, service):
     async with client:
         result = await request(client, "GET", "/api/cards/1")
     assert result["outcome"] == "rule_not_found"
-    assert result["rules"] == [{"pattern": "GET /api/boards/*", "kind": "allow", "scope": "global"}]
+    assert result["rules"] == [rule("GET /api/boards/*", "allow")]
     assert user.prompts == [] and service.requests == []
 
 
@@ -83,10 +93,10 @@ async def test_ask_rule_asks_about_the_call(setup, service):
     assert field(prompt, "Call") == "DELETE /api/cards/1"
     assert field(prompt, "Rule") == "DELETE /api/cards/*: ask each time"
     assert field(prompt, "Reason") == "remove the duplicate"
-    assert "GET /api/boards/* | allow, global" in field(prompt, "Rules").split("\n")
+    assert "GET /api/boards/* | allow" in field(prompt, "Rules").split("\n")
     assert prompt["waiting"] == 1
-    assert setup.stored("global")["rules"] == {
-        "planka": {"GET /api/boards/*": "allow", "DELETE /api/cards/*": "ask"}}
+    assert setup.stored("global")["resources"]["planka"]["rules"] == [
+        rule("GET /api/boards/*", "allow"), rule("DELETE /api/cards/*", "ask")]
 
 
 @pytest.mark.parametrize("rules, method, path, decides", [
@@ -120,19 +130,23 @@ async def test_the_most_specific_rule_decides(setup, service, rules, method, pat
     assert result["outcome"] == {"allow": "done", "deny": "rule_denied"}[decides]
 
 
-async def test_a_project_rule_replaces_the_global_one_with_its_pattern(setup, service):
+async def test_a_project_s_own_rule_set_replaces_the_global_one(setup, service):
     setup.rules({"planka": {"GET /api/**": "allow", "DELETE /api/**": "ask"}})
-    setup.rules({"planka": {"DELETE /api/**": "allow", "PATCH /api/**": "allow"}}, "project")
+    setup.rules({"planka": {"DELETE /api/**": "allow"}}, "project")
     client, user = setup.session()
     async with client:
         deleted = await request(client, "DELETE", "/api/cards/1")
-        rules = rules_of(await client.call_tool("list_resources", {"resource": "planka"}))
+        got = await request(client, "GET", "/api/cards/1")  # the global allow does not apply
+        here = await client.call_tool("list_resources", {"resource": "planka"})
     assert deleted["outcome"] == "done" and user.prompts == []
-    assert rules == {("GET /api/**", "allow", "global"), ("DELETE /api/**", "allow", "project"),
-                     ("PATCH /api/**", "allow", "project")}
+    assert got["outcome"] == "rule_not_found"
+    assert rules_of(here) == {("DELETE /api/**", "allow")}
+    assert listed(here)["rules_from"] == "project" and listed(here)["defined"] == "global"
     client, user = setup.session(project=setup.other_project)
     async with client:
-        assert (await request(client, "PATCH", "/api/cards/1"))["outcome"] == "rule_not_found"
+        assert (await request(client, "GET", "/api/cards/1"))["outcome"] == "done"
+        there = await client.call_tool("list_resources", {"resource": "planka"})
+    assert listed(there)["rules_from"] == "global"
 
 
 async def test_edited_rules_take_effect_at_once(setup, service):
@@ -141,7 +155,7 @@ async def test_edited_rules_take_effect_at_once(setup, service):
         assert (await request(client, "GET", "/api/cards/1"))["outcome"] == "rule_not_found"
         setup.rules(ALL)
         assert (await request(client, "GET", "/api/cards/1"))["outcome"] == "done"
-        setup.rules({})
+        setup.rules({"planka": {}})
         assert (await request(client, "GET", "/api/cards/1"))["outcome"] == "rule_not_found"
 
 
@@ -149,17 +163,18 @@ async def test_edited_rules_take_effect_at_once(setup, service):
 
 
 async def test_a_project_can_define_its_own_resource(setup, service):
-    setup.write("project", {"resources": {"tracker": setup.resource(description="Local")},
-                              "rules": {"tracker": {"GET /api/**": "allow"}}})
+    setup.write("project", {"resources": {"tracker": setup.resource(
+        description="Local", rules={"GET /api/**": "allow"})}})
     client, user = setup.session()
     async with client:
         result = (await client.call_tool("access_resource", {
             "resource": "tracker", "method": "GET", "path": "/api/cards/1",
             "reason": "testing"})).structured_content
-        listed = (await client.call_tool("list_resources", {})).structured_content
+        everything = await client.call_tool("list_resources", {})
     assert result["outcome"] == "done"
-    assert {(r["name"], r["defined"]) for r in listed["resources"]} == {
-        ("planka", "global"), ("tracker", "project")}
+    assert {(r["name"], r["defined"], r["rules_from"])
+            for r in everything.structured_content["resources"]} == {
+        ("planka", "global", "global"), ("tracker", "project", "project")}
     client, user = setup.session(project=setup.other_project)
     async with client:
         other = (await client.call_tool("list_resources", {"resource": "tracker"}))
@@ -172,71 +187,102 @@ async def test_a_resource_defined_in_both_files_is_failed(setup, service):
     client, user = setup.session()
     async with client:
         result = await request(client, "GET", "/api/cards/1")
-        rule = await ask_rule(client, "GET /api/**")
-    for outcome in result, rule:
+        rules = await set_rules(client, {"GET /api/**": "allow"})
+    for outcome in result, rules:
         assert outcome["outcome"] == "broker_fail" and "planka" in outcome["message"]
     assert service.requests == [] and user.prompts == []
 
 
-async def test_rules_of_an_undefined_resource_have_no_effect(setup, service):
-    setup.rules({"grafana": {"* /api/**": "allow"}, **ALL})
+async def test_a_project_s_rule_set_for_an_undefined_resource_has_no_effect(setup, service):
+    setup.rules(ALL)
+    setup.rules({"grafana": {"* /api/**": "allow"}}, "project")
     client, user = setup.session()
     async with client:
         assert (await request(client, "GET", "/api/cards/1"))["outcome"] == "done"
+        everything = await client.call_tool("list_resources", {})
+    assert [r["name"] for r in everything.structured_content["resources"]] == ["planka"]
 
 
-# --- a new rule -------------------------------------------------------------------
+# --- a rule set ---------------------------------------------------------------------
 
 
-async def test_rule_prompt_shows_the_request(setup, service):
-    setup.rules({"planka": {"GET /api/boards/*": "allow"}})
+async def test_rules_prompt_shows_what_changes(setup, service):
+    setup.rules({"planka": {"GET /api/boards/*": "allow", "DELETE /api/**": "ask",
+                            "PUT /api/x": "allow"}})
     client, user = setup.session("x")
     async with client:
-        await ask_rule(client, "PATCH /api/cards/*", reason="move cards between lists")
+        result = await client.call_tool("set_resource_rules", {"resource": "planka", "rules": [
+            rule("GET /api/boards/*", "allow"),
+            rule("DELETE /api/**", "deny", "no deletes"),
+            rule("PATCH /api/cards/*", "allow", "move cards between lists")]})
+    assert result.structured_content["outcome"] == "user_denied"
     (prompt,) = user.prompts
-    assert keys(prompt) == RULE_KEYS and prompt["title"] == "Add a rule for planka?"
-    assert (field(prompt, "Methods"), field(prompt, "Path")) == ("PATCH", "/api/cards/*")
-    assert field(prompt, "Reason") == "move cards between lists"
-    assert "GET /api/boards/* | allow, global" in field(prompt, "Rules").split("\n")
+    assert keys(prompt) == RULE_KEYS and prompt["title"] == "Change the rules for planka?"
+    assert labels(prompt) == [
+        ("Rules now", "the global set"),
+        ("Add", "allow  PATCH /api/cards/*"), ("", "move cards between lists"),
+        ("Change", "ask → deny  DELETE /api/**"), ("", "no deletes"),
+        ("Remove", "allow  PUT /api/x"), ("", "testing")]
+    assert all(f["whole"] for f in prompt["fields"] if f["label"])
     assert prompt["waiting"] == 1
 
 
-async def test_allow_for_the_directory(setup, service):
+async def test_set_for_the_project(setup, service):
+    setup.rules({"planka": {"DELETE /api/**": "ask"}})
     client, user = setup.session("p")
     async with client:
-        result = await ask_rule(client, "GET /api/cards/*")
+        result = await set_rules(client, {"GET /api/cards/*": "allow"})
         call = await request(client, "GET", "/api/cards/1")
-    assert result == {"outcome": "added", "rule": {"pattern": "GET /api/cards/*",
-                                                   "kind": "allow", "scope": "project"}}
+    assert result == {"outcome": "changed", "name": "planka", "rules_from": "project"}
     assert call["outcome"] == "done" and len(user.prompts) == 1
-    assert setup.stored("project") == {"rules": {"planka": {"GET /api/cards/*": "allow"}}}
+    assert setup.stored("project") == {
+        "resources": {"planka": {"rules": [rule("GET /api/cards/*", "allow")]}}}
+    assert setup.stored("global")["resources"]["planka"]["rules"] == [
+        rule("DELETE /api/**", "ask")]
     client, user = setup.session(project=setup.other_project)
     async with client:
         assert (await request(client, "GET", "/api/cards/2"))["outcome"] == "rule_not_found"
 
 
-async def test_allow_globally(setup, service):
+async def test_set_globally(setup, service):
     client, user = setup.session("g")
     async with client:
-        result = await ask_rule(client, "GET /api/cards/*")
-    assert result["outcome"] == "added" and result["rule"]["scope"] == "global"
-    stored = setup.stored("global")
-    assert stored["rules"] == {"planka": {"GET /api/cards/*": "allow"}}
-    assert stored["resources"]["planka"]["url"] == service.url  # the rest of the file is kept
+        result = await set_rules(client, {"GET /api/cards/*": "allow"})
+    assert result["outcome"] == "changed" and result["rules_from"] == "global"
+    stored = setup.stored("global")["resources"]["planka"]
+    assert stored["rules"] == [rule("GET /api/cards/*", "allow")]
+    assert stored["url"] == service.url and stored["secret"] == SECRET  # the rest is kept
     client, user = setup.session(project=setup.other_project)
     async with client:
         assert (await request(client, "GET", "/api/cards/2"))["outcome"] == "done"
     assert user.prompts == []
 
 
-async def test_ask_each_time(setup, service):
-    client, user = setup.session("aa")
+async def test_no_global_set_from_a_project_with_its_own(setup, service):
+    setup.rules({"planka": {"GET /api/**": "allow"}}, "project")
+    client, user = setup.session()
     async with client:
-        result = await ask_rule(client, "DELETE /api/cards/*")
-        call = await request(client, "DELETE", "/api/cards/2")
-    assert result["rule"] == {"pattern": "DELETE /api/cards/*", "kind": "ask", "scope": "global"}
-    assert call["outcome"] == "done"
-    assert [keys(p) for p in user.prompts] == [RULE_KEYS, CALL_KEYS]
+        task = asyncio.ensure_future(set_rules(client, {"GET /api/**": "ask"}))
+        await wait_for(lambda: user.current)
+        assert keys(user.current) == "pxc"
+        assert field(user.current, "Rules now") == "this project's own set"
+        user.answer("g")
+        await asyncio.sleep(0.1)
+        assert not task.done()
+        user.answer("p")
+        assert (await task)["rules_from"] == "project"
+    assert setup.stored("project")["resources"]["planka"]["rules"] == [rule("GET /api/**", "ask")]
+    assert "rules" not in setup.stored("global")["resources"]["planka"]
+
+
+async def test_a_project_resource_s_rules_go_into_its_entry(setup, service):
+    setup.write("project", {"resources": {"tracker": setup.resource()}})
+    client, user = setup.session("p")
+    async with client:
+        result = await set_rules(client, {"GET /api/**": "allow"}, "tracker")
+    assert keys(user.prompts[0]) == "pxc" and result["rules_from"] == "project"
+    entry = setup.stored("project")["resources"]["tracker"]
+    assert entry["rules"] == [rule("GET /api/**", "allow")] and entry["secret"] == SECRET
 
 
 @pytest.mark.parametrize("pattern, call, covered", [
@@ -252,54 +298,32 @@ async def test_a_rule_covers_its_methods(setup, service, pattern, call, covered)
     assert result["outcome"] == ("done" if covered else "rule_not_found")
 
 
-async def test_a_rule_of_several_methods_is_asked_and_stored_as_one(setup, service):
-    setup.rules({"planka": {"GET,POST /api/cards/*": "ask"}})
-    client, user = setup.session("gg")
-    async with client:
-        result = await ask_rule(client, "POST,GET /api/cards/*")
-        anything = await ask_rule(client, "* /api/boards/*")
-    first, second = user.prompts
-    assert field(first, "Methods") == "GET, POST" and field(second, "Methods") == "any"
-    assert result["rule"] == {"pattern": "GET,POST /api/cards/*", "kind": "allow",
-                              "scope": "global"}
-    assert setup.stored("global")["rules"] == {
-        "planka": {"GET,POST /api/cards/*": "allow", "* /api/boards/*": "allow"}}
-
-
-async def test_a_new_rule_replaces_the_one_with_its_pattern(setup, service):
-    setup.rules({"planka": {"DELETE /api/cards/*": "ask", "GET /api/**": "allow"}})
+async def test_a_rule_s_methods_are_stored_in_their_order(setup, service):
     client, user = setup.session("g")
     async with client:
-        await ask_rule(client, "DELETE /api/cards/*")
-    assert setup.stored("global")["rules"] == {
-        "planka": {"DELETE /api/cards/*": "allow", "GET /api/**": "allow"}}
-
-
-async def test_a_new_rule_replaces_its_pattern_however_written(setup, service):
-    setup.rules({"planka": {"POST,GET /api/cards/*": "deny", "GET /api/**": "allow"}})
-    client, user = setup.session("g")
-    async with client:
-        await ask_rule(client, "GET,POST /api/cards/*")
-    assert setup.stored("global")["rules"] == {
-        "planka": {"GET,POST /api/cards/*": "allow", "GET /api/**": "allow"}}
+        await set_rules(client, {"POST,GET /api/cards/*": "allow", "* /api/boards/*": "ask"})
+    assert setup.stored("global")["resources"]["planka"]["rules"] == [
+        rule("GET,POST /api/cards/*", "allow"), rule("* /api/boards/*", "ask")]
+    assert ("Add", "allow  GET,POST /api/cards/*") in labels(user.prompts[0])
 
 
 @pytest.mark.parametrize("key, outcome", [("x", "user_denied"), ("c", "correction_needed")])
-async def test_answers_that_add_no_rule(setup, service, key, outcome):
+async def test_answers_that_change_no_rule(setup, service, key, outcome):
     client, user = setup.session(key)
     async with client:
-        result = await ask_rule(client, "GET /api/**")
+        result = await set_rules(client, {"GET /api/**": "allow"})
         rules = rules_of(await client.call_tool("list_resources", {"resource": "planka"}))
     assert result["outcome"] == outcome
     assert rules == set() and service.requests == []
-    assert "rules" not in setup.stored("global") and not setup.path("project").exists()
+    assert "rules" not in setup.stored("global")["resources"]["planka"]
+    assert not setup.path("project").exists()
 
 
-@pytest.mark.parametrize("key", ["P", "q", "\r", "pp", "d", "n", ""])
+@pytest.mark.parametrize("key", ["P", "q", "\r", "pp", "d", "n", "", "a", "Enter", "Esc"])
 async def test_other_keys_are_no_answer(setup, service, key):
     client, user = setup.session()
     async with client:
-        task = asyncio.ensure_future(ask_rule(client, "GET /api/**"))
+        task = asyncio.ensure_future(set_rules(client, {"GET /api/**": "allow"}))
         await wait_for(lambda: user.current)
         user.answer(key)
         await asyncio.sleep(0.1)
@@ -314,38 +338,38 @@ async def test_call_prompt_takes_only_a_and_x(setup, service):
     async with client:
         task = asyncio.ensure_future(request(client, "GET", "/api/cards/1"))
         await wait_for(lambda: user.current)
-        for key in "dgnb":
+        for key in "dgnbpc":
             user.answer(key)
         await asyncio.sleep(0.1)
         assert not task.done()
         user.answer("a")
         assert (await task)["outcome"] == "done"
-    assert setup.stored("global")["rules"] == {"planka": {"* /api/**": "ask"}}
+    assert setup.stored("global")["resources"]["planka"]["rules"] == [rule("* /api/**", "ask")]
 
 
 async def test_the_agent_waits_until_answered(setup, service):
     client, user = setup.session()
     async with client:
-        task = asyncio.ensure_future(ask_rule(client, "GET /api/**"))
+        task = asyncio.ensure_future(set_rules(client, {"GET /api/**": "allow"}))
         await wait_for(lambda: user.current)
         await asyncio.sleep(0.3)
-        assert not task.done() and "rules" not in setup.stored("global")
+        assert not task.done() and not setup.path("project").exists()
         user.answer("p")
-        assert (await task)["outcome"] == "added"
+        assert (await task)["outcome"] == "changed"
     assert user.current is None
 
 
-@pytest.mark.parametrize("key", ["p", "g", "a"])
-async def test_a_rule_that_cannot_be_stored_is_failed(setup, service, key):
+@pytest.mark.parametrize("key", ["p", "g"])
+async def test_a_rule_set_that_cannot_be_stored_is_failed(setup, service, key):
     client, user = setup.session(key)
     setup.global_file.parent.chmod(0o555)  # also where the writes are locked
     try:
         async with client:
-            result = await ask_rule(client, "GET /api/cards/*")
+            result = await set_rules(client, {"GET /api/cards/*": "allow"})
             again = await request(client, "GET", "/api/cards/1")
     finally:
         setup.global_file.parent.chmod(0o755)
-    assert result["outcome"] == "broker_fail" and result["message"]
+    assert result["outcome"] == "broker_fail" and result["reason"] == "settings_not_written"
     assert again["outcome"] == "rule_not_found" and service.requests == []
 
 
@@ -367,6 +391,7 @@ async def test_a_rule_that_cannot_be_stored_is_failed(setup, service, key):
     ("GET /api/cards/1", "GET", "/api/cards/1", True),
     ("GET /api/cards/1", "GET", "/api/cards/10", False),
     ("* /api/**", "POST", "/api/a/b/c", True),
+    ("GET /**", "GET", "/static/x.css", True),
 ])
 async def test_what_a_pattern_covers(setup, service, pattern, method, path, covered):
     setup.rules({"planka": {pattern: "allow"}})
@@ -392,7 +417,6 @@ async def test_query_takes_no_part_in_matching(setup, service):
     {"method": "FETCH"},
     {"method": "get"},
     {"path": "api/cards/1"},
-    {"path": "/other/cards/1"},
     {"path": "/api/../admin"},
     {"path": "/api/./cards"},
     {"path": "/api//cards"},
@@ -413,7 +437,8 @@ async def test_invalid_calls(setup, service, change):
             **change}
     async with client:
         result = (await client.call_tool("access_resource", args)).structured_content
-    assert result["outcome"] == ("resource_not_found" if "resource" in change else "bad_request") and result["message"]
+    assert result["outcome"] == ("resource_not_found" if "resource" in change
+                                 else "bad_request") and result["message"]
     assert user.prompts == [] and service.requests == []
 
 
@@ -428,22 +453,39 @@ async def test_invalid_calls(setup, service, change):
     {"methods": ["*", "GET"]},
     {"methods": "GET"},
     {"path": "api/**"},
-    {"path": "/**"},
-    {"path": "/other/**"},
-    {"path": "/api"},
     {"path": "/api/cards/1" + "/*" * 150},
-    {"reason": None},
+    {"kind": "permit"},
+    {"description": None},
+    {"description": ""},
+    {"description": "fine\x1b[2J"},
+    {"description": "d" * 2001},
     {"pattern": "GET /api/**"},
+    {"twice": True},
+    {"many": True},
 ])
 async def test_invalid_rule_requests(setup, service, change):
     client, user = setup.session("g")
-    args = {"resource": "planka", "methods": ["GET"], "path": "/api/**", "reason": "testing",
-            **change}
-    args = {name: value for name, value in args.items() if value is not None}
+    one = {**rule("GET /api/**", "allow"), **change}
+    rules = [{k: v for k, v in one.items()
+              if v is not None and k not in ("resource", "twice", "many")}]
+    if change.get("twice"):
+        rules.append({**rule("GET /api/**", "deny")})
+    if change.get("many"):
+        rules = [rule(f"GET /api/{n}", "allow") for n in range(101)]
+    args = {"resource": change.get("resource", "planka"), "rules": rules}
     async with client:
-        result = (await client.call_tool("add_resource_rule", args)).structured_content
-    assert result["outcome"] == ("resource_not_found" if "resource" in change else "bad_request") and result["message"]
-    assert user.prompts == [] and "rules" not in setup.stored("global")
+        result = (await client.call_tool("set_resource_rules", args)).structured_content
+    assert result["outcome"] == ("resource_not_found" if "resource" in change
+                                 else "bad_request") and result["message"]
+    assert user.prompts == [] and "rules" not in setup.stored("global")["resources"]["planka"]
+
+
+async def test_the_rules_in_effect_asked_for_again_are_no_request(setup, service):
+    setup.rules({"planka": {"GET /api/**": "allow"}})
+    client, user = setup.session("g")
+    async with client:
+        result = await set_rules(client, {"GET /api/**": "allow"})
+    assert result["outcome"] == "bad_request" and user.prompts == []
 
 
 async def test_reason_cannot_widen_a_rule(setup, service):
@@ -476,15 +518,26 @@ async def test_method_query_and_body_reach_the_service(setup, service):
     assert get["body"] == ""
 
 
-async def test_credentials_are_added_and_never_returned(setup, service):
+async def test_the_secret_is_added_and_never_returned(setup, service):
     setup.rules(ALL)
     client, user = setup.session()
     async with client:
         result = await client.call_tool("access_resource", {
             "resource": "planka", "method": "GET", "path": "/api/cards/1", "reason": "testing"})
-        rules = await client.call_tool("list_resources", {})
+        everything = await client.call_tool("list_resources", {})
     assert service.requests[0]["headers"]["x-api-key"] == SECRET
-    assert SECRET not in result.model_dump_json() and SECRET not in rules.model_dump_json()
+    assert SECRET not in result.model_dump_json() and SECRET not in everything.model_dump_json()
+    assert listed(everything)["secret_set"] is True
+
+
+async def test_the_secret_goes_where_the_auth_value_marks_it(setup, service):
+    entry = {**setup.resource(rules=ALL["planka"]),
+             "auth": {"header": "Authorization", "value": "Bearer {secret}"}}
+    setup.write("global", {"resources": {"planka": entry}})
+    client, user = setup.session()
+    async with client:
+        await request(client, "GET", "/api/cards/1")
+    assert service.requests[0]["headers"]["authorization"] == f"Bearer {SECRET}"
 
 
 async def test_the_request_cannot_set_headers(setup, service):
@@ -563,8 +616,8 @@ async def test_a_response_file_is_never_written_through_a_link(setup, service, t
 
 
 async def test_service_not_answering_is_failed(setup, service):
-    setup.write("global", {"resources": {"planka": setup.resource("http://127.0.0.1:9")},
-                           "rules": ALL})  # nothing listens there
+    setup.write("global", {"resources": {"planka": setup.resource(
+        "http://127.0.0.1:9", rules=ALL["planka"])}})  # nothing listens there
     client, user = setup.session()
     async with client:
         result = await request(client, "GET", "/api/cards/1")
@@ -572,24 +625,33 @@ async def test_service_not_answering_is_failed(setup, service):
     assert SECRET not in json.dumps(result)
 
 
-async def test_a_resource_without_auth_sends_no_token(setup, service):
-    setup.write("global", {"resources": {"planka": setup.resource(token=None)}, "rules": ALL})
+async def test_a_resource_without_auth_sends_no_secret(setup, service):
+    setup.write("global", {"resources": {"planka": setup.resource(secret=None,
+                                                                  rules=ALL["planka"])}})
     client, user = setup.session()
     async with client:
         result = await request(client, "GET", "/api/cards/1")
+        everything = await client.call_tool("list_resources", {})
     assert result["outcome"] == "done" and "x-api-key" not in service.requests[0]["headers"]
+    assert "secret_set" not in listed(everything) and "auth" not in listed(everything)
 
 
-async def test_a_resource_whose_token_is_not_set_is_failed(setup, service):
-    setup.write("global", {"resources": {"planka": setup.resource(token="")}, "rules": ALL})
+@pytest.mark.parametrize("secret", ["", "absent"])
+async def test_a_resource_whose_secret_is_not_set_is_failed(setup, service, secret):
+    entry = setup.resource(secret=secret, rules=ALL["planka"])
+    if secret == "absent":
+        del entry["secret"]
+    setup.write("global", {"resources": {"planka": entry}})
     client, user = setup.session()
     async with client:
         result = await request(client, "GET", "/api/cards/1")
-    assert result["outcome"] == "broker_fail" and result["reason"] == "token_not_set"
-    assert service.requests == []
+        everything = await client.call_tool("list_resources", {})
+    assert result["outcome"] == "broker_fail" and result["reason"] == "secret_not_set"
+    assert "request_resource_secret" in result["message"]
+    assert service.requests == [] and listed(everything)["secret_set"] is False
 
 
-async def test_the_token_is_not_on_curl_s_command_line(setup, service, monkeypatch):
+async def test_the_secret_is_not_on_curl_s_command_line(setup, service, monkeypatch):
     import access_broker.curl as curl
     seen = []
     run = curl.anyio.run_process
@@ -615,34 +677,39 @@ async def test_null_body_is_no_body(setup, service):
     assert service.requests[0]["body"] == ""
 
 
+ENTRY = '"description": "d", "url": "http://h"'
+
+
 @pytest.mark.parametrize("scope, text", [
     ("global", "{not json"),
     ("global", '["a list"]'),
-    ("global", '{"resources": {}, "rules": {}, "other": {}}'),
-    ("project", '{"rules": {"planka": ["GET /api/**"]}}'),
-    ("project", '{"rules": {"planka": {"GET /api/card*": "allow"}}}'),
-    ("project", '{"rules": {"planka": {"GET /api/**": "permit"}}}'),
-    ("project", '{"rules": {"planka": {"GET,POST /api/**": "allow",'
-                ' "POST,GET /api/**": "deny"}}}'),
-    ("project", '{"rules": {"grafana": {"DELETE": "ask"}}}'),
-    ("project", '{"resources": {"x": {"description": "d", "url": "http://h", "path_prefix": "/a/",'
-                  ' "auth": {"header": "X Y", "value": "t"}}}}'),
-    ("project", '{"resources": {"x": {"description": "d", "url": "http://h", "path_prefix": "/a/",'
-                  ' "auth": {"header": "X", "value": "t\\r\\nInjected: 1"}}}}'),
-    ("project", '{"resources": {"x": {"description": "d", "url": "http://h", "path_prefix": "/a/",'
-                  ' "curl_config": "/c"}}}'),
-    ("project", '{"resources": {"x": {"type": "directory", "description": "d", "url": "http://h",'
-                  ' "path_prefix": "/a/"}}}'),
-    ("project", '{"resources": {"x": {"description": "d", "url": "http://h/p",'
-                  ' "path_prefix": "/a/"}}}'),
-    ("project", '{"resources": {"x": {"description": "d", "url": "http://u@h",'
-                  ' "path_prefix": "/a/"}}}'),
-    ("project", '{"resources": {"x": {"description": "d", "url": "file:///etc",'
-                  ' "path_prefix": "/a/"}}}'),
-    ("project", '{"resources": {"x": {"description": "d", "url": "http://h",'
-                  ' "path_prefix": "/a/../"}}}'),
-    ("project", '{"resources": {"x": {"description": "d", "url": "http://h\\u001bc",'
-                  ' "path_prefix": "/a/"}}}'),
+    ("global", '{"resources": {}, "rules": {}}'),  # the old format
+    ("global", '{"resources": {"x": {"rules": []}}}'),  # a rule set alone, in the global file
+    ("project", '{"resources": {"planka": {"rules": {"GET /api/**": "allow"}}}}'),
+    ("project", '{"resources": {"planka": {"rules": [{"methods": ["GET"], "path": "/api/card*",'
+                ' "kind": "allow"}]}}}'),
+    ("project", '{"resources": {"planka": {"rules": [{"methods": ["GET"], "path": "/api/**",'
+                ' "kind": "permit"}]}}}'),
+    ("project", '{"resources": {"planka": {"rules": [{"methods": ["GET"], "path": "/api/**"}]}}}'),
+    ("project", '{"resources": {"planka": {"rules": [{"methods": ["GET"], "path": "/api/**",'
+                ' "kind": "allow", "scope": "global"}]}}}'),
+    ("project", '{"resources": {"planka": {"rules": [{"methods": ["GET", "POST"], "path": "/a",'
+                ' "kind": "allow"}, {"methods": ["POST", "GET"], "path": "/a", "kind": "deny"}]}}}'),
+    ("project", '{"resources": {"x": {' + ENTRY + ', "auth": {"header": "X Y", '
+                '"value": "{secret}"}}}}'),
+    ("project", '{"resources": {"x": {' + ENTRY + ', "auth": {"header": "X", '
+                '"value": "{secret}\\r\\nInjected: 1"}}}}'),
+    ("project", '{"resources": {"x": {' + ENTRY + ', "auth": {"header": "X", "value": "t"}}}}'),
+    ("project", '{"resources": {"x": {' + ENTRY + ', "auth": {"header": "X", '
+                '"value": "{secret}"}, "secret": "a\\nb"}}}'),
+    ("project", '{"resources": {"x": {' + ENTRY + ', "secret": "' + "s" * 4001 + '"}}}'),
+    ("project", '{"resources": {"x": {' + ENTRY + ', "path_prefix": "/a/"}}}'),
+    ("project", '{"resources": {"x": {' + ENTRY + ', "curl_config": "/c"}}}'),
+    ("project", '{"resources": {"x": {"type": "directory", ' + ENTRY + '}}}'),
+    ("project", '{"resources": {"x": {"description": "d", "url": "http://h/p"}}}'),
+    ("project", '{"resources": {"x": {"description": "d", "url": "http://u@h"}}}'),
+    ("project", '{"resources": {"x": {"description": "d", "url": "file:///etc"}}}'),
+    ("project", '{"resources": {"x": {"description": "d", "url": "http://h\\u001bc"}}}'),
 ])
 async def test_unreadable_settings_make_no_call(setup, service, scope, text):
     setup.rules(ALL)
@@ -651,10 +718,10 @@ async def test_unreadable_settings_make_no_call(setup, service, scope, text):
     client, user = setup.session("a")
     async with client:
         result = await request(client, "GET", "/api/cards/1")
-        rule = await ask_rule(client, "GET /api/**")
+        rules = await set_rules(client, {"GET /api/**": "allow"})
         setup.write(scope, saved)
         fixed = await request(client, "GET", "/api/cards/1")
-    assert result["outcome"] == rule["outcome"] == "broker_fail" and result["message"]
+    assert result["outcome"] == rules["outcome"] == "broker_fail" and result["message"]
     assert fixed["outcome"] == "done" and user.prompts == []
     assert service.calls() == ["GET /api/cards/1"]
 
@@ -668,28 +735,31 @@ async def test_requests_wait_in_order_one_at_a_time(setup, service):
     async with client:
         first = asyncio.ensure_future(request(client, "GET", "/api/cards/1"))
         await wait_for(lambda: user.current)
-        second = asyncio.ensure_future(ask_rule(client, "GET /api/boards/*"))
+        second = asyncio.ensure_future(set_rules(client, {"GET /api/boards/*": "allow"}))
         await wait_for(lambda: user.current["waiting"] == 2)
         assert field(user.current, "Call") == "GET /api/cards/1"
         user.answer("x")
-        await wait_for(lambda: user.current and user.current["title"] == "Add a rule for planka?")
+        await wait_for(lambda: user.current
+                       and user.current["title"] == "Change the rules for planka?")
         assert user.current["waiting"] == 1 and not second.done()
         user.answer("p")
-        assert (await first)["outcome"] == "user_denied" and (await second)["outcome"] == "added"
+        assert (await first)["outcome"] == "user_denied"
+        assert (await second)["outcome"] == "changed"
     assert user.current is None
 
 
-async def test_a_new_rule_decides_on_the_waiting_calls(setup, service):
+async def test_a_new_rule_set_decides_on_the_waiting_calls(setup, service):
     setup.rules({"planka": {"* /api/**": "ask"}})
     client, user = setup.session()
     async with client:
-        rule = asyncio.ensure_future(ask_rule(client, "GET /api/cards/*"))
+        rules = asyncio.ensure_future(set_rules(client, {"* /api/**": "ask",
+                                                         "GET /api/cards/*": "allow"}))
         await wait_for(lambda: user.current)
         allowed = asyncio.ensure_future(request(client, "GET", "/api/cards/2"))
         still = asyncio.ensure_future(request(client, "GET", "/api/boards/1"))
         await wait_for(lambda: user.current["waiting"] == 3)
         user.answer("p")
-        assert (await rule)["outcome"] == "added" and (await allowed)["outcome"] == "done"
+        assert (await rules)["outcome"] == "changed" and (await allowed)["outcome"] == "done"
         await wait_for(lambda: user.current and field(user.current, "Call") == "GET /api/boards/1")
         assert user.current["waiting"] == 1
         user.answer("x")
@@ -709,18 +779,18 @@ async def test_a_waiting_call_follows_edited_rules(setup, service):
         assert (await denied)["outcome"] == "rule_denied"
         result = await needs
     assert result["outcome"] == "rule_not_found"
-    assert result["rules"] == [{"pattern": "GET /api/cards/1", "kind": "deny", "scope": "global"}]
+    assert result["rules"] == [rule("GET /api/cards/1", "deny")]
     assert user.current is None and service.calls() == []
 
 
 async def test_a_cancelled_request_is_dropped(setup, service):
     client, user = setup.session()
     async with client:
-        task = asyncio.ensure_future(ask_rule(client, "GET /api/cards/*"))
+        task = asyncio.ensure_future(set_rules(client, {"GET /api/cards/*": "allow"}))
         await wait_for(lambda: user.current)
         task.cancel()
         await wait_for(lambda: user.current is None)
-    assert "rules" not in setup.stored("global")
+    assert "rules" not in setup.stored("global")["resources"]["planka"]
 
 
 async def test_an_answer_to_a_prompt_no_longer_shown_is_no_answer(setup, service):
@@ -730,18 +800,19 @@ async def test_an_answer_to_a_prompt_no_longer_shown_is_no_answer(setup, service
         gone = asyncio.ensure_future(request(client, "GET", "/api/cards/1"))
         await wait_for(lambda: user.current)
         asked = user.current["id"]
-        rule = asyncio.ensure_future(ask_rule(client, "GET /api/**"))
+        rules = asyncio.ensure_future(set_rules(client, {"GET /api/**": "allow"}))
         await wait_for(lambda: user.current["waiting"] == 2)
-        setup.rules({})
+        setup.rules({"planka": {}})
         user.answer("a")  # to the call, which by now needs a rule: no answer to the next prompt
         assert (await gone)["outcome"] == "rule_not_found"
-        await wait_for(lambda: user.current and user.current["title"] == "Add a rule for planka?")
+        await wait_for(lambda: user.current
+                       and user.current["title"] == "Change the rules for planka?")
         assert user.current["id"] != asked  # so the launcher's key cannot reach it
-        user.broker.answer(asked, "a")
+        user.broker.answer(asked, "p")
         await asyncio.sleep(0.1)
-        assert not rule.done()
+        assert not rules.done()
         user.answer("x")
-        assert (await rule)["outcome"] == "user_denied"
+        assert (await rules)["outcome"] == "user_denied"
     assert service.requests == []
 
 
@@ -749,13 +820,14 @@ async def test_an_answer_to_a_prompt_no_longer_shown_is_no_answer(setup, service
 
 
 async def test_agent_text_is_shown_as_text_only(setup, service):
+    setup.rules({"planka": {"GET /api/cards/*": "ask"}})
     client, user = setup.session("x")
     async with client:
-        await ask_rule(client, "GET /api/cards/*",
-                       reason="fine\x1b[2J\x1b]0;title\x07\r\nd allow\x00\x9b31m \u202e\u2028")
+        await request(client, "GET", "/api/cards/1",
+                      reason="fine\x1b[2J\x1b]0;title\x07\r\nd allow\x00\x9b31m ‮ ")
     reason = field(user.prompts[0], "Reason")
     assert "fine" in reason and "d allow" in reason
-    assert not any(ord(c) < 0x20 or 0x7f <= ord(c) < 0xa0 or c in "\u202e\u2028" for c in reason)
+    assert not any(ord(c) < 0x20 or 0x7f <= ord(c) < 0xa0 or c in "‮ " for c in reason)
 
 
 async def test_a_long_reason_is_cut_and_call_and_rule_are_whole(setup, service):
@@ -764,33 +836,33 @@ async def test_a_long_reason_is_cut_and_call_and_rule_are_whole(setup, service):
     client, user = setup.session("xx")
     async with client:
         await request(client, "GET", path, reason="why " * 500)
-        await ask_rule(client, pattern)
-    call, rule = user.prompts
+        await set_rules(client, {pattern: "allow"})
+    call, rules = user.prompts
     assert len(field(call, "Reason")) < 500
-    assert field(call, "Call") == f"GET {path}" and field(rule, "Path") == pattern.split(" ", 1)[1]
+    assert field(call, "Call") == f"GET {path}" and field(rules, "Add") == f"allow  {pattern}"
     for prompt in user.prompts:
         assert all(f["whole"] for f in prompt["fields"]
-                   if f["label"] in ("Call", "Rule", "Methods", "Path"))
+                   if f["label"] in ("Call", "Rule", "Add", "Change", "Remove"))
 
 
-# --- access_rules and the tools -------------------------------------------------
+# --- list_resources and the tools ---------------------------------------------------
 
 
-async def test_access_rules_lists_resources_and_rules(setup, service):
+async def test_list_resources_gives_the_settings_and_the_rules(setup, service):
     setup.rules({"planka": {"GET /api/**": "allow", "DELETE /api/**": "ask"}})
-    setup.rules({"planka": {"POST /api/cards": "allow", "DELETE /api/boards/*": "deny"}},
-                "project")
     client, user = setup.session()
     async with client:
         everything = await client.call_tool("list_resources", {})
         one = await client.call_tool("list_resources", {"resource": "planka"})
         unknown = await client.call_tool("list_resources", {"resource": "grafana"})
     (entry,) = everything.structured_content["resources"]
-    assert entry["name"] == "planka" and entry["description"] == "The fake task tracker"
-    assert entry["defined"] == "global"
-    assert rules_of(everything) == rules_of(one) == {
-        ("GET /api/**", "allow", "global"), ("DELETE /api/**", "ask", "global"),
-        ("POST /api/cards", "allow", "project"), ("DELETE /api/boards/*", "deny", "project")}
+    assert entry == listed(one) == {
+        "name": "planka", "defined": "global", "type": "http",
+        "description": "The fake task tracker", "url": service.url,
+        "auth": {"header": "X-Api-Key", "value": "{secret}"},
+        "secret_instructions": "Make an API key.", "secret_set": True,
+        "rules": [rule("GET /api/**", "allow"), rule("DELETE /api/**", "ask")],
+        "rules_from": "global"}
     assert unknown.structured_content["outcome"] == "resource_not_found"
 
 
@@ -799,8 +871,9 @@ async def test_the_server_has_the_tools_and_no_instructions(setup, service):
     async with client:
         tools = await client.list_tools()
         instructions = client.instructions
-    assert {t.name for t in tools.tools} == {"list_resources", "access_resource",
-                                         "add_resource_rule", "add_resource"}
+    assert {t.name for t in tools.tools} == {
+        "list_resources", "access_resource", "add_resource", "update_resource",
+        "set_resource_rules", "request_resource_secret"}
     assert not instructions
 
 
@@ -809,7 +882,7 @@ async def test_the_project_file_is_written_in_place(setup, service):
     inode = os.stat(setup.path("project")).st_ino
     client, user = setup.session("p")
     async with client:
-        await ask_rule(client, "GET /api/cards/*")
+        await set_rules(client, {"GET /api/cards/*": "allow"})
     assert os.stat(setup.path("project")).st_ino == inode
     assert [p.name for p in setup.path("project").parent.iterdir()] == [
         setup.path("project").name]
@@ -818,7 +891,7 @@ async def test_the_project_file_is_written_in_place(setup, service):
 async def test_a_new_project_file_is_private(setup, service):
     client, user = setup.session("p")
     async with client:
-        await ask_rule(client, "GET /api/cards/*")
+        await set_rules(client, {"GET /api/cards/*": "allow"})
     assert os.stat(setup.path("project")).st_mode & 0o777 == 0o600
     assert setup.path("project").name == str(setup.project).replace("/", "_") + ".json"
 
@@ -844,22 +917,24 @@ async def test_waiting_requests_wait_on_while_the_settings_cannot_be_read(setup,
 
 
 async def test_an_answer_counts_when_only_the_rules_shown_changed(setup, service):
+    setup.rules({"planka": {"GET /api/cards/*": "ask"}})
     client, user = setup.session()
     async with client:
-        task = asyncio.ensure_future(ask_rule(client, "GET /api/cards/*"))
+        task = asyncio.ensure_future(request(client, "GET", "/api/cards/1"))
         await wait_for(lambda: user.current)
-        setup.rules({"planka": {"GET /api/boards/*": "allow"}})  # by another session
-        user.answer("p")
-        assert (await task)["outcome"] == "added"
+        setup.rules({"planka": {"GET /api/cards/*": "ask",
+                                "GET /api/boards/*": "allow"}})  # by another session
+        user.answer("a")
+        assert (await task)["outcome"] == "done"
 
 
 async def test_an_answer_never_reaches_a_request_whose_prompt_was_not_shown(setup, service):
     client, user = setup.session()
     async with client:
-        first = asyncio.ensure_future(ask_rule(client, "GET /api/cards/*"))
+        first = asyncio.ensure_future(set_rules(client, {"GET /api/cards/*": "allow"}))
         await wait_for(lambda: user.current)
         asked = user.current["id"]
-        second = asyncio.ensure_future(ask_rule(client, "DELETE /api/**"))
+        second = asyncio.ensure_future(set_rules(client, {"DELETE /api/**": "ask"}))
         await wait_for(lambda: user.current["waiting"] == 2)
         setup.write("global", "{half written")  # the next prompt cannot be built from it
         first.cancel()
@@ -867,7 +942,8 @@ async def test_an_answer_never_reaches_a_request_whose_prompt_was_not_shown(setu
         user.broker.answer(asked, "p")  # to the request that is gone
         await asyncio.sleep(0.1)
         assert not second.done() and not setup.path("project").exists()
-        assert user.current["id"] != asked and field(user.current, "Path") == "/api/**"
+        assert user.current["id"] != asked
+        assert field(user.current, "Add") == "ask  DELETE /api/**"
         second.cancel()
 
 
@@ -879,13 +955,13 @@ async def test_a_waiting_call_follows_its_resource(setup, service, tmp_path):
         await wait_for(lambda: user.current)
         other = Service_()
         try:
-            setup.write("global", {"resources": {"planka": setup.resource(other.url)},
-                                   "rules": {"planka": {"GET /api/**": "ask"}}})
+            setup.write("global", {"resources": {"planka": setup.resource(
+                other.url, rules={"GET /api/**": "ask"})}})
             user.answer("a")
             assert (await moved)["outcome"] == "done"
             removed = asyncio.ensure_future(request(client, "GET", "/api/cards/2"))
             await wait_for(lambda: user.current)
-            setup.write("global", {"rules": {"planka": {"GET /api/**": "ask"}}})
+            setup.write("global", {"resources": {}})
             user.broker.recheck()
             result = await removed
         finally:
@@ -897,10 +973,13 @@ async def test_a_waiting_call_follows_its_resource(setup, service, tmp_path):
 # --- add_resource -----------------------------------------------------------------
 
 
-def proposal(**change):
-    """add_resource's arguments, for a resource "tracker" with a token."""
-    return {"name": "tracker", "description": "Another task tracker", "url": "http://h:8080",
-            "path_prefix": "/api/", "auth_header": "X-Api-Key", "reason": "testing", **change}
+def proposal(name="tracker", **change):
+    """add_resource's arguments, for a resource "tracker" with a secret; a change to None
+    leaves that setting out."""
+    settings = {"type": "http", "description": "Another task tracker", "url": "http://h:8080",
+                "auth": {"header": "X-Api-Key", "value": "{secret}"},
+                "secret_instructions": "In its settings, make an API key.", **change}
+    return {"name": name, "resource": {k: v for k, v in settings.items() if v is not None}}
 
 
 async def add_resource(client, **change):
@@ -912,81 +991,78 @@ async def add_resource(client, **change):
 async def test_resource_prompt_shows_the_proposal(setup, service):
     client, user = setup.session("x")
     async with client:
-        result = await add_resource(client, reason="to check the tasks there")
+        result = await add_resource(client)
     (prompt,) = user.prompts
     assert result["outcome"] == "user_denied" and prompt["title"] == "Add a resource?"
     assert keys(prompt) == "pgxc"
-    assert field(prompt, "Description") == "Another task tracker"
-    assert (field(prompt, "Name"), field(prompt, "Address"), field(prompt, "Paths")) == (
-        "tracker", "http://h:8080", "/api/")
-    assert "X-Api-Key" in field(prompt, "Token in")
-    assert field(prompt, "Reason") == "to check the tasks there"
-    assert all(f["whole"] for f in prompt["fields"] if f["label"] not in ("Reason", "Rules"))
+    assert labels(prompt) == [
+        ("Name", "tracker"), ("Description", "Another task tracker"),
+        ("Address", "http://h:8080"), ("Auth", "X-Api-Key: {secret}"),
+        ("Secret from", "In its settings, make an API key.")]
+    assert [f["label"] for f in prompt["fields"] if not f["whole"]] == [
+        "Description", "Secret from"]
 
 
 async def test_correction_needed_adds_nothing(setup, service):
     client, user = setup.session("c")
     async with client:
         assert (await add_resource(client))["outcome"] == "correction_needed"
-    assert not setup.path("project").exists() and "tracker" not in setup.stored("global")[
-        "resources"]
+    assert not setup.path("project").exists()
+    assert "tracker" not in setup.stored("global")["resources"]
 
 
 @pytest.mark.parametrize("key, scope", [("p", "project"), ("g", "global")])
-async def test_an_added_resource_is_written_with_an_empty_token(setup, service, key, scope):
-    client, user = setup.session(key)
-    tokens = []
-    user.broker.on_token = tokens.append  # the launcher opens that file in the editor
+async def test_an_added_resource_is_written_with_the_secret_typed(setup, service, key, scope):
+    client, user = setup.session([key, ("Enter", "  s3cret ")])
     async with client:
-        result = await add_resource(client)
-        listed = (await client.call_tool("list_resources", {"resource": "tracker"}))
-        call = (await client.call_tool("access_resource", {
-            "resource": "tracker", "method": "GET", "path": "/api/x",
-            "reason": "testing"})).structured_content
-    assert result == {"outcome": "added", "resource": {
-        "name": "tracker", "scope": scope, "token_header": "X-Api-Key"}}
-    assert setup.stored(scope)["resources"]["tracker"] == {
-        "type": "http", "description": "Another task tracker", "url": "http://h:8080",
-        "path_prefix": "/api/", "auth": {"header": "X-Api-Key", "value": ""}}
-    assert listed.structured_content["resources"][0]["defined"] == scope
-    assert call["outcome"] == "broker_fail" and call["reason"] == "token_not_set"
-    assert tokens == [setup.path(scope)]
-
-
-async def test_a_resource_without_a_token_is_added_without_auth(setup, service):
-    client, user = setup.session("p")
-    tokens = []
-    user.broker.on_token = tokens.append
-    async with client:
-        args = proposal(url=service.url, name="t" + "x" * 39)  # the longest name
-        del args["auth_header"]
-        result = (await client.call_tool("add_resource", args)).structured_content
-    assert result["resource"]["token_header"] is None
-    assert "auth" not in setup.stored("project")["resources"]["t" + "x" * 39]
-    assert tokens == []  # no file to put a token in
-
-
-async def test_rules_filed_under_the_name_apply_to_the_added_resource(setup, service):
-    setup.rules({"tracker": {"GET /api/**": "allow"}})
-    client, user = setup.session("p")
-    async with client:
-        before = rules_of(await client.call_tool("list_resources", {}), "planka")
-        args = proposal(url=service.url)
-        del args["auth_header"]
-        assert (await client.call_tool("add_resource", args)).structured_content[
-            "outcome"] == "added"
-        after = rules_of(await client.call_tool("list_resources", {}), "tracker")
+        result = await add_resource(client, url=service.url)
         call = await client.call_tool("access_resource", {
             "resource": "tracker", "method": "GET", "path": "/api/x", "reason": "testing"})
-    assert before == set() and after == {("GET /api/**", "allow", "global")}
-    assert call.structured_content["outcome"] == "done"
-    assert "GET /api/** | allow, global" in field(user.prompts[0], "Rules")  # shown
+    added, secret = user.prompts
+    assert secret["id"] == added["id"] and secret["title"] == "Secret for tracker"
+    assert secret["entry"] == "Secret" and keys(secret) == "Enter Esc"
+    assert labels(secret) == [("Auth", "X-Api-Key: {secret}"),
+                              ("How to get", "In its settings, make an API key."),
+                              ("Goes to", "this project's settings" if scope == "project"
+                               else "the global settings")]
+    assert result == {"outcome": "added", "name": "tracker", "scope": scope}
+    assert setup.stored(scope)["resources"]["tracker"] == {
+        **proposal(url=service.url)["resource"], "secret": "s3cret"}
+    assert call.structured_content["outcome"] == "rule_not_found"  # added bare, secret set
 
 
-async def test_a_resource_that_cannot_be_written_opens_no_editor(setup, service):
-    client, user = setup.session("g")
-    tokens = []
-    user.broker.on_token = tokens.append
+async def test_esc_at_the_secret_adds_nothing(setup, service):
+    client, user = setup.session(["p", ("Esc",)])
+    async with client:
+        result = await add_resource(client)
+    assert result["outcome"] == "user_denied" and not setup.path("project").exists()
+
+
+@pytest.mark.parametrize("text", [None, "", "   ", "a\nb", "s" * 4001])
+async def test_no_secret_is_no_answer(setup, service, text):
+    client, user = setup.session("p")
+    async with client:
+        task = asyncio.ensure_future(add_resource(client))
+        await wait_for(lambda: user.current and user.current.get("entry"))
+        user.answer("Enter", text)
+        await asyncio.sleep(0.1)
+        assert not task.done()
+        user.answer("Enter", "s")
+        assert (await task)["outcome"] == "added"
+
+
+async def test_a_resource_without_auth_is_added_without_a_secret(setup, service):
+    client, user = setup.session("p")
+    async with client:
+        args = proposal(name="t" + "x" * 39, auth=None, secret_instructions=None)  # the longest
+        result = (await client.call_tool("add_resource", args)).structured_content
+    assert result["outcome"] == "added" and len(user.prompts) == 1
+    assert setup.stored("project")["resources"]["t" + "x" * 39] == args["resource"]
+    assert field(user.prompts[0], "Auth") == "none"
+
+
+async def test_a_resource_that_cannot_be_written_is_failed(setup, service):
+    client, user = setup.session(["g", ("Enter", "s")])
     setup.global_file.parent.chmod(0o555)  # also where the writes are locked
     try:
         async with client:
@@ -994,7 +1070,6 @@ async def test_a_resource_that_cannot_be_written_opens_no_editor(setup, service)
     finally:
         setup.global_file.parent.chmod(0o755)
     assert result["outcome"] == "broker_fail" and result["reason"] == "settings_not_written"
-    assert tokens == []
 
 
 @pytest.mark.parametrize("change", [
@@ -1004,40 +1079,181 @@ async def test_a_resource_that_cannot_be_written_opens_no_editor(setup, service)
     {"name": "x/y"},
     {"url": "http://h/path"},
     {"url": "file:///etc"},
-    {"path_prefix": "api/"},
-    {"path_prefix": "/api"},
-    {"path_prefix": "/a/../"},
-    {"path_prefix": "/*/"},
-    {"path_prefix": "/a/**/"},
-    {"description": ""},
-    {"auth_header": "X Y"},
-    {"auth_header": "X" * 101},
     {"url": "http://" + "h" * 100},
-    {"path_prefix": "/" + "a" * 100 + "/"},
-    {"description": "d" * 201},
-    {"description": "fine\x1b[2J"},
-    {"description": "two  spaces"},
     {"url": "http://h\x1bc:80"},
     {"url": "http://h\x07x"},
     {"url": "http://h‮:80"},
-    {"reason": None},
-    {"token": "secret"},
+    {"url": None},
+    {"type": "directory"},
+    {"type": None},
+    {"description": ""},
+    {"description": "d" * 2001},
+    {"description": "fine\x1b[2J"},
+    {"description": "two  spaces"},
+    {"auth": {"header": "X Y", "value": "{secret}"}},
+    {"auth": {"header": "X" * 101, "value": "{secret}"}},
+    {"auth": {"header": "X", "value": "no mark"}},
+    {"auth": {"header": "X", "value": "{secret}{secret}"}},
+    {"auth": {"header": "X"}},
+    {"secret_instructions": None},      # with auth
+    {"secret_instructions": "two\nlines"},
+    {"secret": "s"},
+    {"rules": []},
+    {"path_prefix": "/api/"},
 ])
 async def test_invalid_resource_proposals(setup, service, change):
     client, user = setup.session("p")
-    args = {name: value for name, value in proposal(**change).items() if value is not None}
+    name = change.pop("name", "tracker")
     async with client:
-        result = (await client.call_tool("add_resource", args)).structured_content
+        result = (await client.call_tool("add_resource",
+                                         proposal(name, **change))).structured_content
     assert result["outcome"] == "bad_request" and result["message"]
     assert user.prompts == [] and not setup.path("project").exists()
 
 
-async def test_a_name_defined_while_waiting_ends_the_proposal(setup, service):
-    client, user = setup.session()
+@pytest.mark.parametrize("step", ["resource", "secret"])
+async def test_a_name_defined_while_waiting_ends_the_proposal(setup, service, step):
+    client, user = setup.session("p" if step == "secret" else "")
     async with client:
         task = asyncio.ensure_future(add_resource(client))
-        await wait_for(lambda: user.current)
+        await wait_for(lambda: user.current and (step == "resource" or user.current.get("entry")))
         setup.write("project", {"resources": {"tracker": setup.resource()}})
         user.broker.recheck()
         result = await task
     assert result["outcome"] == "broker_fail" and result["reason"] == "resource_changed"
+
+
+# --- update_resource ----------------------------------------------------------------
+
+
+async def test_update_shows_what_changes_and_keeps_secret_and_rules(setup, service):
+    setup.rules({"planka": {"GET /api/**": "allow"}})
+    client, user = setup.session("a")
+    async with client:
+        before = listed(await client.call_tool("list_resources", {}))
+        settings = {k: before[k] for k in ("type", "description", "url", "auth",
+                                           "secret_instructions")}
+        result = (await client.call_tool("update_resource", {"name": "planka", "resource": {
+            **settings, "description": "The tracker of tasks",
+            "auth": {"header": "Authorization", "value": "Bearer {secret}"}}})).structured_content
+        call = await request(client, "GET", "/api/cards/1")
+    (prompt,) = user.prompts
+    assert prompt["title"] == "Change the resource planka?" and keys(prompt) == "axc"
+    assert labels(prompt) == [
+        ("Description", "The tracker of tasks"), ("  was", "The fake task tracker"),
+        ("Auth", "Authorization: Bearer {secret}"), ("  was", "X-Api-Key: {secret}")]
+    assert result == {"outcome": "changed", "name": "planka"}
+    entry = setup.stored("global")["resources"]["planka"]
+    assert entry["secret"] == SECRET and entry["rules"] == [rule("GET /api/**", "allow")]
+    assert call["outcome"] == "done"
+    assert service.requests[0]["headers"]["authorization"] == f"Bearer {SECRET}"
+
+
+async def test_update_to_the_same_settings_is_no_request(setup, service):
+    client, user = setup.session("a")
+    async with client:
+        before = listed(await client.call_tool("list_resources", {}))
+        result = (await client.call_tool("update_resource", {"name": "planka", "resource": {
+            k: before[k] for k in ("type", "description", "url", "auth",
+                                   "secret_instructions")}})).structured_content
+    assert result["outcome"] == "bad_request" and user.prompts == []
+
+
+async def test_update_of_a_project_resource_goes_to_the_project_file(setup, service):
+    setup.write("project", {"resources": {"tracker": setup.resource(secret=None)}})
+    client, user = setup.session("a")
+    async with client:
+        result = (await client.call_tool("update_resource", {"name": "tracker", "resource": {
+            "type": "http", "description": "Local", "url": "http://h:1"}})).structured_content
+    assert result["outcome"] == "changed"
+    assert setup.stored("project")["resources"]["tracker"]["url"] == "http://h:1"
+
+
+@pytest.mark.parametrize("key, outcome", [("x", "user_denied"), ("c", "correction_needed")])
+async def test_update_answers_that_change_nothing(setup, service, key, outcome):
+    client, user = setup.session(key)
+    before = setup.stored("global")
+    async with client:
+        result = (await client.call_tool("update_resource", {"name": "planka", "resource": {
+            "type": "http", "description": "Other", "url": service.url}})).structured_content
+    assert result["outcome"] == outcome and setup.stored("global") == before
+
+
+# --- request_resource_secret ----------------------------------------------------------
+
+
+async def test_a_new_secret_is_asked_for_and_stored(setup, service):
+    setup.rules(ALL)
+    client, user = setup.session([("Enter", "new-secret")])
+    async with client:
+        result = (await client.call_tool("request_resource_secret",
+                                         {"resource": "planka"})).structured_content
+        await request(client, "GET", "/api/cards/1")
+    (prompt,) = user.prompts
+    assert prompt["title"] == "Secret for planka" and prompt["entry"] == "Secret"
+    assert field(prompt, "How to get") == "Make an API key."
+    assert result == {"outcome": "changed", "name": "planka", "secret_set": True}
+    assert setup.stored("global")["resources"]["planka"]["secret"] == "new-secret"
+    assert service.requests[0]["headers"]["x-api-key"] == "new-secret"
+
+
+async def test_esc_keeps_the_secret(setup, service):
+    client, user = setup.session([("Esc",)])
+    async with client:
+        result = (await client.call_tool("request_resource_secret",
+                                         {"resource": "planka"})).structured_content
+    assert result["outcome"] == "user_denied"
+    assert setup.stored("global")["resources"]["planka"]["secret"] == SECRET
+
+
+async def test_no_secret_for_a_resource_without_auth(setup, service):
+    setup.write("global", {"resources": {"planka": setup.resource(secret=None)}})
+    client, user = setup.session()
+    async with client:
+        result = (await client.call_tool("request_resource_secret",
+                                         {"resource": "planka"})).structured_content
+        unknown = (await client.call_tool("request_resource_secret",
+                                          {"resource": "grafana"})).structured_content
+    assert result["outcome"] == "bad_request" and user.prompts == []
+    assert unknown["outcome"] == "resource_not_found"
+
+
+# --- adding beside a leftover rule set, and a rule without a description ------------
+
+
+async def test_a_leftover_project_rule_set_keeps_a_resource_of_its_name_from_being_added(
+        setup, service):
+    setup.rules({"tracker": {"* /**": "allow"}}, "project")
+    client, user = setup.session("g")
+    async with client:
+        result = await add_resource(client, auth=None, secret_instructions=None)
+    assert result["outcome"] == "bad_request" and "removes it" in result["message"]
+    assert user.prompts == [] and "tracker" not in setup.stored("global")["resources"]
+
+
+@pytest.mark.parametrize("key", ["p", "g"])
+async def test_a_leftover_rule_set_made_while_waiting_ends_the_proposal(setup, service, key):
+    client, user = setup.session()
+    async with client:
+        task = asyncio.ensure_future(add_resource(client, auth=None, secret_instructions=None))
+        await wait_for(lambda: user.current)
+        setup.rules({"tracker": {"* /**": "allow"}}, "project")
+        user.answer(key)
+        result = await task
+    assert result["outcome"] == "broker_fail" and result["reason"] == "resource_changed"
+    assert "tracker" not in setup.stored("global")["resources"]
+
+
+async def test_a_rule_without_a_description_can_be_given_back_as_it_is(setup, service):
+    entry = setup.resource()
+    entry["rules"] = [{"methods": ["GET"], "path": "/api/**", "kind": "allow"}]
+    setup.write("global", {"resources": {"planka": entry}})
+    client, user = setup.session("g")
+    async with client:
+        rules = listed(await client.call_tool("list_resources", {}))["rules"]
+        result = await client.call_tool("set_resource_rules", {"resource": "planka", "rules": [
+            *rules, rule("DELETE /api/**", "ask")]})
+        changed = await client.call_tool("set_resource_rules", {"resource": "planka", "rules": [
+            {**rules[0], "kind": "ask"}]})
+    assert result.structured_content["outcome"] == "changed"
+    assert changed.structured_content["outcome"] == "bad_request"  # a new rule needs one

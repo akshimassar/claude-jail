@@ -70,11 +70,12 @@ class Service:
 
 class User:
     """The user at the approval menu: sees each prompt, answers with the keys of the script, in
-    order; with the script used up, a prompt stays unanswered until answer() is called."""
+    order (a key, or a key and the text typed); with the script used up, a prompt stays
+    unanswered until answer() is called."""
 
     def __init__(self, script=""):
-        self.script = list(script)
-        self.prompts = []      # each prompt once, as first shown
+        self.script = [item if isinstance(item, tuple) else (item,) for item in script]
+        self.prompts = []      # each prompt once, as first shown (by its id and title)
         self.current = None    # what the menu shows now (None: nothing)
         self.shown = []        # everything shown, in order
         self.broker = None
@@ -85,16 +86,18 @@ class User:
         self.shown.append(prompt)
         if prompt is None:
             return
-        if all(p["id"] != prompt["id"] for p in self.prompts):
+        asked = (prompt["id"], prompt["title"])  # a secret asked for after a resource: anew
+        if all((p["id"], p["title"]) != asked for p in self.prompts):
             self.prompts.append(prompt)
-        if self.script and prompt["id"] not in self.answered:
-            self.answered.add(prompt["id"])
-            asyncio.get_running_loop().call_soon(self.broker.answer, prompt["id"],
-                                                 self.script.pop(0))
+        if self.script and asked not in self.answered:
+            self.answered.add(asked)
+            key, *text = self.script.pop(0)
+            text = text[0] if text else None
+            asyncio.get_running_loop().call_soon(self.broker.answer, prompt["id"], key, text)
 
-    def answer(self, key):
-        self.answered.add(self.current["id"])
-        self.broker.answer(self.current["id"], key)
+    def answer(self, key, text=None):
+        self.answered.add((self.current["id"], self.current["title"]))
+        self.broker.answer(self.current["id"], key, text)
 
 
 class Setup:
@@ -112,11 +115,14 @@ class Setup:
         self.files.mkdir()
         self.write("global", {"resources": {"planka": self.resource()}})
 
-    def resource(self, url=None, description="The fake task tracker", token=SECRET):
-        """A resource's definition, for the fake service unless told otherwise."""
+    def resource(self, url=None, description="The fake task tracker", secret=SECRET, rules=None):
+        """A resource's definition, for the fake service unless told otherwise; *secret*
+        None: it takes none."""
         return {"type": "http", "description": description, "url": url or self.service.url,
-                "path_prefix": "/api/",
-                **({"auth": {"header": "X-Api-Key", "value": token}} if token is not None else {})}
+                **({"auth": {"header": "X-Api-Key", "value": "{secret}"},
+                    "secret_instructions": "Make an API key.", "secret": secret}
+                   if secret is not None else {}),
+                **({"rules": [rule(p, k) for p, k in rules.items()]} if rules else {})}
 
     def path(self, scope, project=None):
         return (self.global_file if scope == "global"
@@ -133,9 +139,19 @@ class Setup:
         return json.loads(self.path(scope, project).read_text())
 
     def rules(self, rules, scope="global"):
-        """Make *rules* ({resource: {pattern: kind}}) the rules section of *scope*'s file."""
-        data = self.stored(scope) if self.path(scope).exists() else {}
-        self.write(scope, {**data, "rules": rules})
+        """Make *rules* ({resource: {pattern: kind}}) the rule sets of those resources in
+        *scope*'s file: in the entry where it defines the resource, else (a project's file)
+        as the project's own set."""
+        path = self.path(scope)
+        data = self.stored(scope) if path.exists() and path.read_text().strip() else {}
+        entries = data.setdefault("resources", {})
+        for name, patterns in rules.items():
+            listed = [rule(p, k) for p, k in patterns.items()]
+            if name in entries and set(entries[name]) != {"rules"}:
+                entries[name]["rules"] = listed
+            else:
+                entries[name] = {"rules": listed}
+        self.write(scope, data)
 
     def session(self, script="", project=None):
         """A new session (a new Claude process) in *project*: (client, user). The client is
@@ -147,8 +163,15 @@ class Setup:
         return Client(make_server(broker)), user
 
 
-# The answers' keys of a prompt for a new rule, and of one for a call an ask rule decides on
-RULE_KEYS, CALL_KEYS = "pgaxc", "ax"
+# The answers' keys of a prompt for a rule set, and of one for a call an ask rule decides on
+RULE_KEYS, CALL_KEYS = "pgxc", "ax"
+
+
+def rule(pattern, kind, description="testing"):
+    """A rule as the files and the tools give it, from *pattern* written "<methods> <path>"."""
+    methods, _, path = pattern.partition(" ")
+    return {"methods": methods.split(","), "path": path, "kind": kind,
+            "description": description}
 
 
 def field(prompt, label):
@@ -161,8 +184,10 @@ def field(prompt, label):
 
 
 def keys(prompt):
-    """The keys of the prompt's answers, in order."""
-    return "".join(answer["key"] for row in prompt["answers"] for answer in row)
+    """The keys of the prompt's answers, in order (by spaces where one is longer than a
+    letter)."""
+    found = [answer["key"] for row in prompt["answers"] for answer in row]
+    return " ".join(found) if any(len(key) > 1 for key in found) else "".join(found)
 
 
 @pytest.fixture
@@ -190,16 +215,10 @@ async def request(client, method, path, **more):
     return result.structured_content
 
 
-def rule_args(pattern):
-    """The tool add_resource_rule's methods and path, from *pattern* written as text."""
-    methods, _, path = pattern.partition(" ")
-    return {"methods": methods.split(","), "path": path}
-
-
-async def ask_rule(client, pattern, **more):
-    """add_resource_rule on the resource planka for *pattern* ("<methods> <path>"); the
+async def set_rules(client, patterns, resource="planka"):
+    """set_resource_rules for *resource*, with *patterns* ({pattern: kind}) as its set; the
     result's fields."""
-    args = {"resource": "planka", **rule_args(pattern), "reason": "testing", **more}
-    result = await client.call_tool("add_resource_rule", args)
+    args = {"resource": resource, "rules": [rule(p, k) for p, k in patterns.items()]}
+    result = await client.call_tool("set_resource_rules", args)
     assert not result.is_error, result.content
     return result.structured_content

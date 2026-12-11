@@ -1,5 +1,5 @@
-"""One HTTP call to a resource, made with curl. The resource's token reaches curl through a
-pipe, as a header to add: not on its command line, which other processes can read."""
+"""One HTTP call to a resource, made with curl. The resource's secret reaches curl through a
+pipe, in a header to add: not on its command line, which other processes can read."""
 import json
 import os
 import subprocess
@@ -60,10 +60,11 @@ async def perform(resource: Resource, call: Call, query: dict | None, body) -> R
         data = json.dumps(body, ensure_ascii=False).encode()
     header_r = None
     try:
-        if resource.auth:
+        header = resource.header()
+        if header:
             header_r, header_w = os.pipe()
             with open(header_w, "wb") as pipe:  # a line: far less than a pipe holds
-                pipe.write(f"{resource.auth[0]}: {resource.auth[1]}\n".encode())
+                pipe.write(f"{header[0]}: {header[1]}\n".encode())
             cmd += ["--header", f"@/dev/fd/{header_r}"]
         done = await anyio.run_process([*cmd, "--", url], input=data, check=False,
                                        stderr=subprocess.DEVNULL,

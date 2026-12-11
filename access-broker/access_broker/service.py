@@ -40,11 +40,13 @@ def hang_up(conn: socket.socket) -> None:
 
 async def serve_connection(broker: Broker, conn: socket.socket) -> None:
     """Serve one MCP client on *conn* until it disconnects."""
+    files = []
     with conn:
         try:
             # The SDK's stdio transport, on the connection in place of stdin and stdout
-            reader = anyio.wrap_file(conn.makefile("r", encoding="utf-8", errors="replace"))
-            writer = anyio.wrap_file(conn.makefile("w", encoding="utf-8"))
+            files = [conn.makefile("r", encoding="utf-8", errors="replace"),
+                     conn.makefile("w", encoding="utf-8")]
+            reader, writer = map(anyio.wrap_file, files)
             server = make_server(broker)
             async with stdio_server(stdin=reader, stdout=writer) as (read_stream, write_stream):
                 await server.run(read_stream, write_stream,
@@ -53,6 +55,11 @@ async def serve_connection(broker: Broker, conn: socket.socket) -> None:
             pass  # the client is gone
         finally:
             hang_up(conn)
+            for file in files:  # now: not when collected, writing what is left to no one
+                try:
+                    file.close()
+                except OSError:
+                    pass
 
 
 class Service:
@@ -69,13 +76,11 @@ class Service:
         self.error = None            # why it ended, when it ended on its own
         self.ended = False           # its thread is done
         self.prompts = []            # the prompts the launcher has not read yet
-        self.token_paths = []        # settings files with a resource written that needs a token
         self.lock = threading.Lock()
         if len(os.fsencode(self.socket_path)) > SOCKET_PATH_MAX:
             raise StartError(f"the socket's path {socket_path} is longer than "
                              f"{SOCKET_PATH_MAX} bytes")
-        self.broker = Broker(global_file, directory, files_dir, self._on_prompt,
-                             self._on_token)
+        self.broker = Broker(global_file, directory, files_dir, self._on_prompt)
         try:
             self.broker.store.load()
         except SettingsError as e:
@@ -126,18 +131,12 @@ class Service:
             prompts.append(None)
         return prompts, alive
 
-    def token_files(self) -> list[Path]:
-        """The settings files a resource that needs a token was written to, since the last
-        call of this (read() wakes the launcher for them): the user is to put it in."""
-        with self.lock:
-            paths, self.token_paths = self.token_paths, []
-        return paths
-
-    def answer(self, prompt_id: int, key: str) -> None:
-        """The user's answer *key* to the prompt *prompt_id*."""
+    def answer(self, prompt_id: int, key: str, text: str | None = None) -> None:
+        """The user's answer *key* to the prompt *prompt_id*, with the *text* typed, for a
+        prompt that takes one."""
         if self.loop and not self.ended:
             try:
-                self.loop.call_soon_threadsafe(self._answer, prompt_id, key)
+                self.loop.call_soon_threadsafe(self._answer, prompt_id, key, text)
             except RuntimeError:  # it has just ended: the answer is to nothing
                 pass
 
@@ -160,11 +159,6 @@ class Service:
 
     # --- the broker's thread ---------------------------------------------------------
 
-    def _on_token(self, path: Path) -> None:
-        with self.lock:
-            self.token_paths.append(path)
-        self._wake()
-
     def _on_prompt(self, prompt: dict | None) -> None:
         with self.lock:
             self.prompts.append(prompt)
@@ -176,9 +170,9 @@ class Service:
         except OSError:
             pass  # full: it is readable already; closed: the launcher has stopped it
 
-    def _answer(self, prompt_id: int, key: str) -> None:
+    def _answer(self, prompt_id: int, key: str, text: str | None) -> None:
         try:
-            self.broker.answer(prompt_id, key)
+            self.broker.answer(prompt_id, key, text)
         except Exception as e:  # the answer is lost, the broker goes on
             self.log(f"answer {key} to {prompt_id}: {e!r}")
 

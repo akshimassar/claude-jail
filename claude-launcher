@@ -124,13 +124,14 @@ kept across its restarts; one that has ended is started again with the next run,
 is not installed or does not start is reported in a [launcher] line. Claude reaches it as the
 MCP server access-broker (named in the JSON passed with --mcp-config): socat in the sandbox
 connects to the broker's socket, /tmp/<jail name>.sock, which only this sandbox sees. Its settings
-(~/.claude-code/access.json, ~/.claude-code/projects/) hold tokens; no sandbox sees them. When
-the broker has a request for
-the user, its prompt shows as a box at the centre, over claude's screen, which keeps its size
-and keeps updating (the box is drawn into claude's output: all of it passes through the box's
-Overlay). While the box is up, the cursor is hidden and keys do not reach claude: the answers
-are small letters (the box lists them; none counts within half a second of the box appearing, again too, or of another
-key), Ctrl-E, Ctrl-S and Ctrl-R work as always, other keys do nothing. The box is not
+(~/.claude-code/access.json, ~/.claude-code/projects/) hold the resources' secrets; no sandbox
+sees them. When the broker has a request for the user, its prompt shows as a box at the centre,
+over claude's screen, which keeps its size and keeps updating (the box is drawn into claude's
+output: all of it passes through the box's Overlay). While the box is up, the cursor is hidden
+and keys do not reach claude: the answers are small letters (the box lists them; none counts
+within half a second of the box appearing, again too, or of another key); where the box asks
+for a secret, the keys type it in instead (Enter saves it, Esc declines). Ctrl-E, Ctrl-S and
+Ctrl-R work as always, other keys do nothing. The box is not
 shown while the menu is up or the pane is hidden, and comes back after. The instance's icon is ❓
 meanwhile. A freeze leaves the box up, and an answer thaws. When the box goes, claude is made to
 redraw (one column narrower, then the real size, as after a thaw with a resize). So that claude
@@ -1465,7 +1466,6 @@ class Run:
         self.overlay = broker_box.Overlay(term_size) if broker else None
         self.box_seen = False       # the box was up, the last time track_box looked
         self.cursor_taken = False   # the box hid the cursor, not shown again yet
-        self.token_edits = []       # settings files to open for a token, once nothing is in the way
         self.set_credit(None)
         log(f"started pid {self.proc.pid}")
 
@@ -1678,7 +1678,7 @@ class Run:
 
     def on_input(self, data):
         """Pass keys on, except the launcher's. Returns "restart", "new", "quit" or None."""
-        if keylog:
+        if keylog and not (self.prompt and self.prompt.get("entry")):  # not a secret typed
             log(f"input {data.hex(' ')} {bytes(data)!r}")
         if passive(data):
             # Only focus events (terminal window or tab switched), hover or theme reports: passed
@@ -1776,13 +1776,11 @@ class Run:
         return self.overlay.prompt if self.overlay else None
 
     def read_broker(self):
-        """Take the prompts that came from the broker, and the settings files it wrote a
-        resource to that needs a token, to open in the editor (edit_for_token); False when it
-        has ended (it is started again with the next run)."""
+        """Take the prompts that came from the broker; False when it has ended (it is
+        started again with the next run)."""
         prompts, alive = self.broker.read()
         for prompt in prompts:
             self.set_prompt(prompt)
-        self.token_edits += self.broker.token_files()
         if not alive:
             log(f"access broker: ended ({self.broker.error})")
         return alive
@@ -1828,14 +1826,17 @@ class Run:
                 self.nudge()
 
     def box_key(self, data):
-        """A key while the box is up: an answer to the prompt; any other does nothing."""
-        key = self.overlay.answer_key(bytes(data))
-        if not key:
+        """A key while the box is up: an answer to the prompt, or typed into the text it
+        takes; any other does nothing."""
+        answer = self.overlay.answer_key(bytes(data))
+        if not answer:
+            self.sync_box()  # the text typed may have changed
             return
         if self.frozen:
             self.thaw("access request answered")
-        log(f"access request {self.prompt['id']}: answer {key}")
-        self.broker.answer(self.prompt["id"], key)
+        key, text = answer
+        log(f"access request {self.prompt['id']}: answer {key}")  # not the text: a secret
+        self.broker.answer(self.prompt["id"], key, text)
 
     def forget_prompt(self):
         """Claude ends: the requests it made end with it, the box goes."""
@@ -2171,8 +2172,8 @@ class Run:
     def edit_settings(self, scope):
         """Open the access broker's settings file of *scope* ("global" or "project") in the
         user's editor ($VISUAL, $EDITOR or vi), on this terminal; claude's output waits
-        meanwhile. A file that is not there yet is made first, with empty sections and
-        readable by the user only (it is to hold tokens). Returns what to say after: whether
+        meanwhile. A file that is not there yet is made first, with no resources and
+        readable by the user only (it is to hold secrets). Returns what to say after: whether
         the settings read."""
         from access_broker import settings
         path = (settings.GLOBAL_FILE if scope == "global"
@@ -2181,7 +2182,7 @@ class Run:
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with open(fd, "w") as f:
-                f.write('{\n  "resources": {},\n  "rules": {}\n}\n')
+                f.write('{\n  "resources": {}\n}\n')
         except FileExistsError:
             pass
         except OSError as e:
@@ -2222,25 +2223,6 @@ class Run:
                     "no request and does not start."], False
         return [f"{'Changed' if changed else 'Not changed'}: {path}",
                 "The settings read fine."], True
-
-    def edit_for_token(self, path):
-        """After the user added a resource that needs a token: open the settings file
-        *path*, where the broker wrote it, in the editor, to put the token in. Only while
-        the menu is closed and the pane shows. Back to claude after, which redraws; if the
-        editor could not run or the settings do not read, the broker's menu says so."""
-        said, fine = self.run_editor(path)
-        self.overlay.forget_stream()  # claude's screen is redrawn whole
-        self.nudge()
-        self.sync_box()
-        if not fine:
-            self.open_menu()
-            if self.menu:
-                self.menu["broker"] = True
-                self.menu["output"] = said
-                self.draw_menu()
-            else:  # the menu cannot open (no screen to restore): the log, and a bell
-                log(f"access broker: after editing {path}: {' '.join(said)}")
-                term_write(b"\a")
 
     def thaw(self, reason):
         if self.frozen is None:
@@ -2338,8 +2320,6 @@ class Run:
         open_ = True
         broker_fd = self.broker.fileno() if self.broker else None
         while True:
-            if self.token_edits and not self.menu and not self.hidden:
-                self.edit_for_token(self.token_edits.pop(0))
             if self.overlay:
                 self.track_box()
             now = time.monotonic()
