@@ -1,5 +1,5 @@
 export const meta = {
-  name: 'session-review-find',
+  name: 'self-improvement-review-find',
   description: 'Find incidents in session extracts, group duplicates, keep those worth a rule change',
   phases: [
     { title: 'Find', detail: 'one agent per batch of session extracts' },
@@ -156,9 +156,11 @@ instructions that would fix it, each in one or two sentences. Prefer sharpening 
 rule to adding a new one; when a rule already covers it, say why it did not work. A problem
 specific to one project goes into that project's rules, not the global ones.
 
-Then judge whether it is worth changing, by: how often it happened, how much it cost the user
-(confusion, extra rounds, frustration), and whether a change to the instructions is likely to
-fix it (not a one-off slip). Set worth=false when it is not, and say why.
+Then judge whether it is worth changing. It is only when it recurs (in two or more sessions,
+or two or more incidents that share this cause) or was clearly costly (several extra rounds,
+or the user's frustration), and a change to the instructions is likely to fix it (not a
+one-off slip). A single cheap slip is not worth a change, even when a rule could cover it.
+Set worth=false when it is not, and say why.
 
 Last, pick up to 2 of these good cases (places where the rules worked well) that the change
 could spoil, as goodRefs; none when none is close:
@@ -166,7 +168,8 @@ ${goodCases.map(c => `${c.ref}: ${c.rule}: ${c.why}`).join('\n') || '(none)'}`,
     { label: `merge:${i + 1}`, phase: 'Merge', schema: BRIEF })
     .then(r => r && { ...r, ids: g, refs: items.flatMap(x => x.refs), rules: [...new Set(items.map(x => x.rule).filter(Boolean))] })
 }))
-const briefs = merged.filter(r => r && r.worth)
+// Briefs that merge more incidents come first: the user reviews them by how often they happened.
+const briefs = merged.filter(r => r && r.worth).sort((a, b) => b.ids.length - a.ids.length)
 const skipped = merged.filter(r => r && !r.worth)
 const unmerged = groups.filter((g, i) => !merged[i])
 if (unmerged.length) log(`${unmerged.length} groups failed to merge: ${unmerged.map(g => g.join(',')).join(' ')}`)

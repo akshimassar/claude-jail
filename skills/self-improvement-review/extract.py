@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract the dialogue of saved Claude Code sessions for the session-review skill.
+"""Extract the dialogue of saved Claude Code sessions for the self-improvement-review skill.
 
 Usage: extract.py OUT_DIR --rules RULES_DIR [--batch-chars N] [--exclude SESSION_ID]...
                   TRANSCRIPT.jsonl...

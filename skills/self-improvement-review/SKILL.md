@@ -1,10 +1,10 @@
 ---
-name: session-review
+name: self-improvement-review
 description: Review saved Claude Code sessions for places where the dialogue went badly (unclear explanations, repeated questions, missing details, frustration, the user saying what Claude should have done), and propose changes to the global CLAUDE.md, the projects' CLAUDE.md files and the skills, each tested by replaying the dialogues it came from. Started by the user only.
 disable-model-invocation: true
 ---
 
-# Session review
+# Self-improvement review
 
 Find where past dialogues went badly because of the instructions Claude follows (the global
 CLAUDE.md, the CLAUDE.md files of the session's project and the skills), and produce a changed set of those instructions, each change tested
@@ -30,9 +30,9 @@ the user's opt-in to them, and the user's say-so to read the saved sessions they
 1. List the session files in scope (`~/.claude/projects/<project>/*.jsonl`, by modification
    time for a date range). Leave out the current session.
 2. Set up the directories, with `<date>` today's date:
-   1. The work directory `session-review-<date>` in the working directory, with copies of
+   1. The work directory `self-improvement-review-<date>` in the working directory, with copies of
       find.js and draft.js from this skill's directory.
-   2. The extract directory `$TMPDIR/session-review-<date>`.
+   2. The extract directory `$TMPDIR/self-improvement-review-<date>`.
 3. Extract the dialogues and copy the current rules: `python3 -I <this skill's
    dir>/extract.py <extract dir> --rules <work>/base --exclude <current session id> <session
    files>`. It writes one `<session-id>.jsonl` per session (one JSON record per line, a
@@ -48,8 +48,9 @@ the user's opt-in to them, and the user's say-so to read the saved sessions they
 
 Run `<work>/find.js` with args `{batches, extractDir, rulesDir: <work>/base, agents}`. It finds
 the incidents per batch, groups duplicates and related ones, merges each group into one brief
-(problem and fix, a sentence or two each), and drops those not worth a change: rare, cheap for
-the user, or not fixable by a rule. Write its result to `<work>/find.json`.
+(problem and fix, a sentence or two each), and keeps only those worth a change: recurring
+(two or more sessions or incidents) or clearly costly, and fixable by a rule. The briefs come
+sorted by how many incidents they merge. Write its result to `<work>/find.json`.
 
 ### Step 3: The user's review
 

@@ -1,5 +1,5 @@
 export const meta = {
-  name: 'session-review-draft',
+  name: 'self-improvement-review-draft',
   description: 'Draft rule changes per incident, test each by replaying its dialogues, merge and trim them',
   phases: [
     { title: 'Draft', detail: 'per incident: draft, replay its tests, rework up to the round limit' },
