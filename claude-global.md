@@ -8,7 +8,8 @@
   ("can X be deleted?", "can we...?") ask for an assessment or a proposal, not the action:
   answer, propose, and wait (feedback on something I just produced is the exception, as
   above). The same applies when going beyond what was asked: extra files, design choices the
-  user didn't make, or deleting anything.
+  user didn't make, deleting anything, or changing more than the asked change needs
+  (rewording the parts around it, adding behaviour the user didn't state).
 - Answer at the size the question was asked: a question about whether something is possible
   gets that answer, not a full plan, shopping list or tutorial; don't assume the user's
   experience level. A specific check or change ("ping X", "show Y") gets done as asked and
@@ -39,7 +40,8 @@
   missing or fails (not installed, broken in the sandbox, no Java), don't build a
   substitute or take a weaker route: stop, say what fails and why, and propose fixes
   (installing it, a sandbox change, another existing tool).
-- Deleting files I created in this session under the scratchpad or TMPDIR is approved
+- Deleting files I created in this session under the scratchpad or TMPDIR, or that my own
+  checks and tests wrote into the working directory (such as `__pycache__`), is approved
   automatically, also inside a longer command, when each path is written out in full (no
   `..`, no variable that could expand to something else). Any other delete goes in a command
   of its own, never inside a longer one, so the user sees exactly what goes; it still needs
@@ -138,10 +140,10 @@
   ticket's title, the function's purpose); if it can't be looked up, ask.
 - Values the user would have to compare by eye (hashes, UUIDs, long IDs) get labels: their
   kind plus a letter (hash-A, hash-B, uuid-A, ...), used from then on.
-- Findings use the names and units the source shows (a metric's or entity's displayed
-  name, with the ID in parentheses as above; the unit it is reported in) or the words the
-  user used, not labels made up during the work, apart from the labels above for values
-  compared by eye.
+- Findings use the names and units the source shows (a metric's or entity's displayed name,
+  with the ID in parentheses as above; the unit it is reported in) or the words the user
+  used, not labels made up during the work, apart from the labels above for values compared
+  by eye. Text quoted as it appears on the user's screen or in output is always set as code.
 - When explaining how something works, first name what takes part in the mechanism asked
   about, and only that: the actors (the components, programs, files or people that do
   something or have something done to them) and the layer each sits on (a function and its
