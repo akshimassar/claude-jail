@@ -5,17 +5,15 @@ The box is drawn again at the end of each frame the program draws (synchronized 
 2026), so frame and box reach the screen as one update; output outside a frame is wrapped into
 an update of its own, with the box at its end."""
 import time
-import unicodedata
 from collections.abc import Callable
 
 from .broker import question
+from .panel import GAP, Line, fit, key_items, line_width, panel, plain, styled, width_of, wrap
 
 # Synchronized update: what is drawn between them reaches the screen at once
 SYNC_ON, SYNC_OFF = b"\x1b[?2026h", b"\x1b[?2026l"
 # The box's width, where the terminal has it
 WIDTH = 76
-# Its colours: bright on dark grey
-STYLE = b"\x1b[0;38;5;255;48;5;236m"
 # An answer counts only after this long without a key since the box appeared, seconds: what
 # the user is typing to the program as the box comes up is no answer
 QUIET = 0.5
@@ -104,164 +102,43 @@ def sync_switch(kind: str, data: bytes) -> bytes | None:
     return None
 
 
-# --- the box's rows -----------------------------------------------------------------------
+# --- the box's lines ----------------------------------------------------------------------
 
-def cells(char: str) -> int:
-    """How many terminal cells *char* takes."""
-    if unicodedata.category(char) in ("Mn", "Me", "Cf", "Cc"):
-        return 0
-    return 2 if unicodedata.east_asian_width(char) in "WF" else 1
-
-
-def take_cells(text: str, width: int) -> tuple[str, str]:
-    """The start of *text* that fits *width* cells, padded with spaces to exactly that, and
-    the rest of the text."""
-    used = 0
-    for n, char in enumerate(text):
-        w = cells(char)
-        if used + w > width:
-            return text[:n] + " " * (width - used), text[n:]
-        used += w
-    return text + " " * (width - used), ""
-
-
-def fit(text: str, width: int) -> str:
-    """*text* in exactly *width* cells: padded, or cut with "…" at its end."""
-    out, rest = take_cells(text, width)
-    if rest and width > 0:
-        out = take_cells(text, width - 1)[0] + "…"
-    return out
-
-
-def width_of(text: str) -> int:
-    """How many terminal cells *text* takes."""
-    return sum(cells(char) for char in text)
-
-
-def wrap(text: str, width: int, rows: int | None = None) -> list[str]:
-    """*text* in rows of exactly *width* cells (at least 1), broken between words (a word
-    longer than a row is broken inside): as many rows as it takes, at least one; with *rows*
-    given at most that many, the last one cut with "…" when the text is longer."""
-    width = max(width, 1)
-    lines, line = [], ""
-    for word in text.split(" "):
-        joined = f"{line} {word}" if line else word
-        if width_of(joined) <= width:
-            line = joined
-            continue
-        if line:
-            lines.append(line)
-        while width_of(word) > width:
-            part, word = take_cells(word, width)
-            if not part.strip():  # a character wider than the row
-                part, word = fit(word, width), ""
-            lines.append(part)
-        line = word
-    lines.append(line)
-    if rows is not None and len(lines) > rows:
-        lines = lines[:rows - 1] + [fit(" ".join(lines[rows - 1:]), width)]
-    return [take_cells(line, width)[0] for line in lines]
-
-
-# A line of a panel: its parts, each (what it is, its text); what a part is chooses its style
-Line = list[tuple[str, str]]
-# The styles by what a part is, on top of STYLE
-STYLES = {"text": b"", "frame": b"", "title": b"\x1b[1m", "label": b"\x1b[2m",
-          "key": b"\x1b[1;38;5;220m"}
-# The gap between the columns of the answers and of a table
-GAP = "   "
 # How many rows a table gets that need not be shown whole
 TABLE_ROWS = 6
 
 
-def line_width(line: Line) -> int:
-    return sum(width_of(text) for _, text in line)
-
-
-def plain(line: Line) -> str:
-    """The text of *line*, without its styles."""
-    return "".join(text for _, text in line)
-
-
-def styled(line: Line) -> bytes:
-    """*line* as the terminal draws it."""
-    return b"".join(STYLE + STYLES[kind] + text.encode() for kind, text in line)
-
-
-def padded(line: Line, width: int) -> Line:
-    """*line* in exactly *width* cells: padded, or cut with "…"."""
-    if line_width(line) <= width:
-        return line + [("text", " " * (width - line_width(line)))]
-    out, used = [], 0
-    for kind, text in line:
-        room = width - 1 - used
-        if width_of(text) > room:
-            return out + [(kind, take_cells(text, room)[0] + "…")]
-        out.append((kind, text))
-        used += width_of(text)
-    return out
-
-
-def panel(title: str, right: str, lines: list[Line], width: int) -> list[Line]:
-    """*lines* in a frame *width* cells wide, *title* in its top edge and *right* (if any) at
-    the top edge's right end."""
-    inner = width - 4
-    head = [("frame", "┌─ "), ("title", title), ("frame", " ")]
-    tail = [("frame", f" {right} ─┐" if right else "─┐")]
-    if line_width(head) + line_width(tail) > width:
-        tail = [("frame", "─┐")]  # the count goes first
-    fill = width - line_width(head) - line_width(tail)
-    top = (head + [("frame", "─" * fill)] + tail if fill >= 0
-           else padded(head, width - 1) + [("frame", "┐")])
-    return ([top] + [[("frame", "│ ")] + padded(line, inner) + [("frame", " │")]
-                     for line in lines]
-            + [[("frame", "└" + "─" * (width - 2) + "┘")]])
-
-
-def key_items(rows: list[list[tuple[str, str]]]) -> list[Line]:
-    """Rows of (key, label) as lines of "[key] label" items, in columns where a row has
-    more than one."""
-    items = [[[("key", f"[{key}]"), ("text", f" {label}")] for key, label in row]
-             for row in rows]
-    columns = {}
-    for row in items:
-        if len(row) > 1:
-            for n, item in enumerate(row[:-1]):
-                columns[n] = max(columns.get(n, 0), line_width(item))
-    lines = []
-    for row in items:
-        line = []
-        for n, item in enumerate(row):
-            line += item if n == len(row) - 1 else (padded(item, columns[n])
-                                                     + [("text", GAP)])
-        lines.append(line)
-    return lines
-
-
-def table_lines(table: list[list[str]], width: int, whole: bool) -> list[Line]:
+def table_lines(table: list[list[str]], whole: bool, width: int | None) -> list[Line]:
     """*table*'s rows as lines in columns; not *whole*: at most TABLE_ROWS of them, the last
-    saying how many more there are."""
+    saying how many more there are, each cut to *width* cells (None: not cut)."""
     if not whole and len(table) > TABLE_ROWS:
         table = table[:TABLE_ROWS - 1] + [[f"… and {len(table) - TABLE_ROWS + 1} more"]]
     columns = {}
     for row in table:
         for n, cell in enumerate(row[:-1]):
             columns[n] = max(columns.get(n, 0), width_of(cell))
-    return [[("text", "".join(cell + " " * (columns[n] - width_of(cell)) + GAP
-                              for n, cell in enumerate(row[:-1])) + row[-1])]
-            for row in table]
+    texts = ["".join(cell + " " * (columns[n] - width_of(cell)) + GAP
+                     for n, cell in enumerate(row[:-1])) + row[-1] for row in table]
+    if not whole and width is not None:
+        texts = [fit(text, width).rstrip() if width_of(text) > width else text
+                 for text in texts]
+    return [[("text", text)] for text in texts]
 
 
-def prompt_lines(prompt: dict, inner: int) -> list[Line]:
-    """The lines of the box of *prompt* (as Broker gives it), *inner* cells wide."""
+def prompt_lines(prompt: dict, inner: int | None) -> list[Line]:
+    """The lines of the box of *prompt* (as Broker gives it), *inner* cells wide (None: each
+    line as long as it would be unwrapped)."""
     labels = max((width_of(field["label"]) for field in prompt["fields"]), default=0) + 3
+    room = None if inner is None else inner - labels
     lines = [[]]
     for field in prompt["fields"]:
         if "table" in field:
-            texts = table_lines(field["table"], inner - labels, field["whole"])
+            texts = table_lines(field["table"], field["whole"], room)
+        elif room is None:
+            texts = [[("text", field["text"])]]
         else:
             texts = [[("text", text.rstrip())] for text in wrap(
-                field["text"], inner - labels, None if field["whole"] else CUT_ROWS)]
+                field["text"], room, None if field["whole"] else CUT_ROWS)]
         lines += [[("label", field["label"].ljust(labels) if n == 0 else " " * labels)] + text
                   for n, text in enumerate(texts)]
     return lines + [[]] + key_items([[(answer["key"], answer["label"]) for answer in row]
@@ -275,7 +152,7 @@ def box_lines(prompt: dict, rows: int, cols: int) -> tuple[list[Line], bool]:
     says so (in what room there is), and is nothing to answer. The box is as wide as its
     content needs, up to WIDTH."""
     right = f"1 of {prompt['waiting']}" if prompt["waiting"] > 1 else ""
-    full = prompt_lines(prompt, 1 << 20)  # each line as long as it would be unwrapped
+    full = prompt_lines(prompt, None)  # each line as long as it would be unwrapped
     natural = max([line_width(line) for line in full]
                   + [width_of(prompt["title"]) + width_of(right) + 4]) + 4
     width = min(WIDTH, cols, natural)

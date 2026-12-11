@@ -60,6 +60,7 @@ access-broker/access_broker/broker.py $HOME/.claude-code/access-broker/access_br
 access-broker/access_broker/server.py $HOME/.claude-code/access-broker/access_broker 644 server.py
 access-broker/access_broker/service.py $HOME/.claude-code/access-broker/access_broker 644 service.py
 access-broker/access_broker/box.py $HOME/.claude-code/access-broker/access_broker 644 box.py
+access-broker/access_broker/panel.py $HOME/.claude-code/access-broker/access_broker 644 panel.py
 claude-global.md      $HOME/.claude 644 CLAUDE.md
 statusline-command.sh $HOME/.claude 644
 grafana-dashboard-rules.md $HOME/.claude 644

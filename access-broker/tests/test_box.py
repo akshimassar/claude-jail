@@ -4,13 +4,14 @@ import itertools
 
 import pytest
 
-from access_broker.box import (QUIET, SYNC_OFF, SYNC_ON, WIDTH, Overlay, answer_key, box_rows,
-                               cells, tokens)
+from access_broker.box import (QUIET, SYNC_OFF, SYNC_ON, WIDTH, Overlay, answer_key, box_rows, tokens)
+from access_broker.panel import cells
 
 # Prompts as the broker gives them: for a new rule, and for a call an ask rule decides on
 RULE = {
     "id": 3, "title": "Add a rule for planka?", "waiting": 1,
-    "fields": [{"label": "Rule", "text": "PATCH /api/cards/*", "whole": True},
+    "fields": [{"label": "Methods", "text": "PATCH", "whole": True},
+               {"label": "Path", "text": "/api/cards/*", "whole": True},
                {"label": "Reason", "text": "move the card to Done", "whole": False},
                {"label": "Rules", "table": [["GET /api/**", "allow, project"]], "whole": False}],
     "answers": [[{"key": "p", "label": "allow in this project (workdir)"}],
@@ -23,10 +24,6 @@ CALL = {
                {"label": "Reason", "text": "remove the duplicate", "whole": False},
                {"label": "Rules", "text": "none yet", "whole": False}],
     "answers": [[{"key": "a", "label": "allow this once"}, {"key": "x", "label": "deny"}]]}
-# Where a field's text starts in a row: after "│ " and the labels' column
-TEXT_AT = 2 + len("Reason") + 3
-
-
 def width(row):
     return sum(cells(char) for char in row)
 
@@ -36,14 +33,21 @@ def with_field(label, text, prompt=RULE):
                                  for f in prompt["fields"]]}
 
 
+def text_at(rows):
+    """Where the fields' texts start in *rows*: after "│ " and the labels' column."""
+    row = rows[2]  # the first field's
+    return len(row) - len(row[2:].split(" ", 1)[1].lstrip())
+
+
 def shown(rows, label):
     """The text the box's rows show for the field *label*, its rows joined."""
+    at = text_at(rows)
     start = next(n for n, row in enumerate(rows) if row[2:].startswith(label + " "))
     out = ""
     for n, row in enumerate(rows[start:-1]):
-        if n and row[2:TEXT_AT].strip():
+        if n and row[2:at].strip():
             break
-        out += row[TEXT_AT:-2].rstrip()
+        out += row[at:-2].rstrip()
     return out
 
 
@@ -55,7 +59,7 @@ def test_the_box_shows_the_prompt():
     assert whole
     text = "\n".join(rows)
     assert "Add a rule for planka?" in rows[0] and "1 of" not in rows[0]
-    for part in ("PATCH /api/cards/*", "move the card to Done", "[p] allow in this project",
+    for part in ("PATCH", "/api/cards/*", "move the card to Done", "[p] allow in this project",
                  "[g] allow globally", "[x] deny", "[c] correction needed"):
         assert part in text
     assert len({width(row) for row in rows}) == 1
@@ -72,20 +76,29 @@ def test_the_box_is_as_wide_as_its_content_needs():
 def test_text_is_wrapped_between_words():
     rows, _ = box_rows(with_field("Reason", "Test of the broker: allow changing cards "
                                             "(moving, renaming) in Planka."), 40, 50)
-    reason = [row[TEXT_AT:-2].rstrip() for row in rows if "Planka" in row or "Test" in row]
+    reason = [row[text_at(rows):-2].rstrip() for row in rows if "Planka" in row or "Test" in row]
     assert all(not line.endswith(("Pla", "P")) for line in reason)
     assert any(line.endswith("Planka.") or "Planka." in line for line in reason)
 
 
+def test_a_long_rule_is_cut_and_the_box_still_answers():
+    long = "GET /api/" + "x" * 80
+    prompt = {**RULE, "fields": RULE["fields"][:3] + [{
+        "label": "Rules", "whole": False, "table": [[long, "allow, global"]]}]}
+    rows, whole = box_rows(prompt, 40, 200)
+    assert whole and len({width(row) for row in rows}) == 1
+    assert any("GET /api/xxx" in row and "…" in row for row in rows)
+
+
 def test_the_rules_are_in_columns_one_per_row():
-    prompt = {**RULE, "fields": RULE["fields"][:2] + [{
+    prompt = {**RULE, "fields": RULE["fields"][:3] + [{
         "label": "Rules", "whole": False,
         "table": [["GET /api/**", "allow, project"], ["PATCH /api/cards/*", "allow, global"]]}]}
     rows, _ = box_rows(prompt, 40, 120)
     first = next(row for row in rows if "GET /api/**" in row)
     second = next(row for row in rows if "PATCH /api/cards/*" in row and "allow" in row)
     assert first.index("allow, project") == second.index("allow, global")
-    many = {**prompt, "fields": RULE["fields"][:2] + [{
+    many = {**prompt, "fields": RULE["fields"][:3] + [{
         "label": "Rules", "whole": False,
         "table": [[f"GET /api/{n}", "allow, global"] for n in range(20)]}]}
     assert "… and 15 more" in "\n".join(box_rows(many, 40, 120)[0])
@@ -111,7 +124,7 @@ LONG = "GET /api/" + "/".join(f"part{n}" for n in range(60))
 
 @pytest.mark.parametrize("prompt, size", [
     (RULE, (8, 120)),                       # the answers would be below the last row
-    (with_field("Rule", LONG), (10, 80)),   # a long pattern would be cut at the bottom
+    (with_field("Path", LONG), (10, 80)),   # a long pattern would be cut at the bottom
     (RULE, (40, 20)),                       # the answers would be cut at the side
     (RULE, (40, 12)),
 ])
@@ -136,7 +149,7 @@ def test_an_enlarged_terminal_takes_the_answer():
 
 
 def test_the_size_asked_for_is_the_size_that_shows_the_prompt():
-    prompt = with_field("Rule", LONG)
+    prompt = with_field("Path", LONG)
     note = " ".join("".join(row[2:-2] for row in box_rows(prompt, 6, 30)[0][1:-1]).split())
     words = note.split()
     cols, rows = int(words[words.index("columns") - 1]), int(words[words.index("rows") - 1])
@@ -146,7 +159,7 @@ def test_the_size_asked_for_is_the_size_that_shows_the_prompt():
 
 def test_whole_fields_are_shown_whole_and_others_are_cut():
     long = LONG.replace(" ", "")  # one word, so the rows join without the spaces between them
-    for label, prompt, cols in (("Call", CALL, 80), ("Rule", RULE, 60)):
+    for label, prompt, cols in (("Call", CALL, 80), ("Path", RULE, 60)):
         rows, whole = box_rows(with_field(label, long, prompt), 40, cols)
         assert whole and shown(rows, label) == long
     rows, whole = box_rows(with_field("Reason", long), 40, 80)
@@ -316,9 +329,9 @@ def test_a_changed_question_waits_again_and_a_changed_count_does_not():
     out.prompt = RULE
     now[0] += 10 * QUIET
     out.prompt = {**RULE, "waiting": 2,                     # the count and a cut text
-                  "fields": RULE["fields"][:1] + [{**RULE["fields"][1], "text": "other"}]
-                  + RULE["fields"][2:]}
+                  "fields": RULE["fields"][:2] + [{**RULE["fields"][2], "text": "other"}]
+                  + RULE["fields"][3:]}
     assert out.answer_key(b"p") == "p"
     now[0] += 10 * QUIET
-    out.prompt = with_field("Rule", "PATCH /api/cards/7")  # what is asked
+    out.prompt = with_field("Path", "/api/cards/7")  # what is asked
     assert out.answer_key(b"p") is None
