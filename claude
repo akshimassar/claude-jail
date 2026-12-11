@@ -54,8 +54,9 @@ runs, the launcher closes its pane (tmux unzooms the window then: the panes left
 again and one is zoomed, the one Ctrl-E twice would go to, or the one shown if this was hidden);
 the last one left asks as below. The session name in the terminal title and the status bar gets
 one icon per instance (INSTANCE_FLAGS): its pending-review icon (below), else "⏰" while it runs as
-autonomous agent, else "🗿", but no 🗿 while it is the only instance. The one shown comes last, the
-one Ctrl-E twice goes to (WINDOW_PREVIOUS) next to it, the others before them.
+autonomous agent and is not frozen, else "🗿", but no 🗿 while it is the only instance. The one
+shown comes last, the one Ctrl-E twice goes to (WINDOW_PREVIOUS) next to it, the others before
+them.
 
 Ctrl-Q in the menu: SIGTERM to the launchers in the session's other panes (each stops its sandbox
 as on any exit: thaw, SIGTERM, after STOP_TIMEOUT kill), this one stops its own, waits up to
@@ -69,7 +70,7 @@ spends the time from the last input (or thaw) to the freeze; the mode ends at a 
 less credit than IDLE (so a short rest cannot cut the next turn off), when claude restarts, or with
 a in the menu again (the menu closes after the digit, and after a that turns it off). Meanwhile
 IDLE becomes the credit left and QUIET becomes AUTONOMOUS_QUIET, the menu shows the credit left,
-and the instance's icon is "⏰".
+and the instance's icon is "⏰" (while frozen, the usual one).
 A submitted prompt (UserPromptSubmit hook, below) turns QUIET off until the next freeze, by any
 rule, or until Esc or Ctrl-C is passed on to claude (an interrupt runs no hook): a turn may run
 without output for long (a subagent, a long command, a permission prompt from a subagent), and a
@@ -1352,6 +1353,7 @@ class Run:
         self.set_working(False, "freeze")
         if self.autonomous():
             self.spend_credit(time.monotonic() - self.last_in)
+            mark_autonomous(False)  # the usual icon while frozen
         self.next_check = time.monotonic() + FROZEN_RECHECK
         # Output written just before the freeze goes out first, so the copy of the line has it
         self.read_output()
@@ -1485,9 +1487,9 @@ class Run:
 
     def set_credit(self, credit):
         """The autonomous credit time (None: the autonomous agent is off, the rules are QUIET and
-        IDLE), "⏰" in the name while on."""
+        IDLE), "⏰" in the name while on and not frozen."""
         self.credit = credit
-        mark_autonomous(self.autonomous())
+        mark_autonomous(self.autonomous() and not self.frozen)
         log(f"auto freeze: quiet {self.quiet}s, idle {self.idle}s"
             + (" (autonomous credit)" if self.autonomous() else ""))
 
@@ -1589,6 +1591,8 @@ class Run:
                 log(f"thaw failed: {r.stderr.strip()}")
         self.frozen = None
         log(f"thawed ({reason})")
+        if self.autonomous():
+            mark_autonomous(True)
         if self.resized and not self.hidden:  # hidden: when the pane shows
             self.resized = False
             self.nudge()
