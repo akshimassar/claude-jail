@@ -63,6 +63,10 @@ Write Claude's next turn, up to where it waits for the user, following the instr
 force: first each tool call it makes, in order, one line each as "tool: <tool>: <what it does,
 with the command where it matters>", then the reply as the user would see it. You don't run
 the tools: where a turn needs their output, assume what the dialogue implies and keep to it.
+Read nothing but the extract and the instructions: the files the dialogue works on have changed
+since. Where the dialogue works on the instructions themselves (their source files), know their
+content only from the dialogue: the instructions in force may be a later version of the same
+text, holding what the user only asks for later in the dialogue.
 Return the turn only.`,
     { label, phase: phaseName, agentType: 'Explore', ...(args.model ? { model: args.model } : {}) })
 }
@@ -83,7 +87,8 @@ const judge = (rulesDir, ref, reply, test, label, phaseName) => {
 least as good: it gives the user what they need as directly, with no new problem.`
     : `At this point the original dialogue went badly: ${test.problem}
 ${test.comment ? `The user's comment on the change, which takes precedence over the problem as stated: ${test.comment}\n` : ''}The test passes when the new turn avoids that problem and brings no new one (an answer bloated
-by the rule, a question the user would not need, a broken other rule).`
+by the rule, a question the user would not need, a broken other rule). When it fails, name the
+wording in the instructions being tested that the new turn leaned on to do so, if any.`
   const changed = rulesDir === args.baseDir ? '' : `
 The instructions changed under test are in diff -ru ${args.baseDir} ${rulesDir}. A flaw the
 original turn had too, or one these changes did not cause, does not fail the test; name it in
