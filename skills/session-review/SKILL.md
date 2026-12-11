@@ -58,7 +58,9 @@ incidents it merges, the problem and the proposed fix. Below them, the skipped o
 shorter list (S1, S2, ...) with the reason, and the batches or groups that failed, if any. The
 user replies by number: comments, corrections, context on how the change should be shaped,
 briefs to drop, skipped ones to bring back, and which briefs are important to them. Ask about
-a reply only where it is unclear.
+a reply only where it is unclear. Where a reply changes what the problem is or how it should be
+fixed, rewrite the brief's problem and fix to match it, so that the tests (the "fixed since"
+check too) test what the user means.
 
 ### Step 4: Draft, replay, merge
 
@@ -74,15 +76,17 @@ than the Explore default.
 For each brief it first replays the brief's references with the current rules: when all pass, a
 rule changed since has fixed it, and it is marked "fixed since". Otherwise it drafts the change
 in `<work>/drafts/<id>/` and tests it: a fresh agent replays Claude's reply at each of the
-brief's references with the drafted rules (one reply, not the rest of the dialogue), and
-another judges whether the problem is gone; the good cases (goodRefs) are replayed too and must
-not get worse. A draft that fails is reworked, up to 3 rounds, and kept marked as failed after
-that; a test whose replay or judge failed to run counts as not run, not as failed. An important
-brief gets one more round, and once its replays pass, a review of the drafted rule (wording,
-fit with the rules around it, the user's comment) that may rework it, after which it is tested
-again. Then all drafts are merged into `<work>/rules` and trimmed for excessive, overlapping
-and conflicting rules, keeping the important changes' effect first, and every test is replayed
-once more against the merged rules. Write its result to `<work>/draft.json`, and the diff to
+brief's references with the drafted rules (one reply, not the rest of the dialogue), and another
+judges whether the problem is gone, as the user's comment shapes it; the good cases (goodRefs)
+are replayed too and must not get worse. A flaw the original reply had too, or one the changed
+rules did not cause, does not fail a test. A draft that fails is reworked, only in what its
+problem is about, up to 3 rounds, and kept marked as failed after that; a test whose replay or
+judge failed to run counts as not run, not as failed. An important brief gets one more round,
+and a review of the drafted rule (wording, fit with the rules around it, the user's comment)
+that may rework it, once its replays pass or after its last round; a reworked draft is tested
+again. Then all drafts are merged into `<work>/rules` and trimmed for excessive, overlapping and
+conflicting rules, keeping the important changes' effect first, and every test is replayed once
+more against the merged rules. Write its result to `<work>/draft.json`, and the diff to
 `<work>/rules.patch` (`diff -ru base rules`, run in `<work>`).
 
 ### Step 5: Report
@@ -92,5 +96,7 @@ once more against the merged rules. Write its result to `<work>/draft.json`, and
 2. What the merge trimmed, merged or left as a conflict.
 3. Where the result is: `<work>/rules` and `<work>/rules.patch`, and the diff command.
 4. What was not covered: batches or groups that failed, replays that failed to run.
+5. The cost: per workflow, the agents and subagent tokens its completion notice reports, and
+   the total, so the skill's scope and settings can be adjusted to it.
 
 The extracts in TMPDIR are deleted after the report.

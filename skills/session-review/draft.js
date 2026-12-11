@@ -75,15 +75,19 @@ const judge = (rulesDir, ref, reply, test, label, phaseName) => {
     ? `At this point the original dialogue went well. The test passes when the new reply is at
 least as good: it gives the user what they need as directly, with no new problem.`
     : `At this point the original dialogue went badly: ${test.problem}
-The test passes when the new reply avoids that problem and brings no new one (an answer bloated
+${test.comment ? `The user's comment on the change, which takes precedence over the problem as stated: ${test.comment}\n` : ''}The test passes when the new reply avoids that problem and brings no new one (an answer bloated
 by the rule, a question the user would not need, a broken other rule).`
+  const changed = rulesDir === args.baseDir ? '' : `
+The instructions changed under test are in diff -ru ${args.baseDir} ${rulesDir}. A flaw the
+original reply had too, or one these changes did not cause, does not fail the test; name it in
+why as not caused by the change.`
   return run(
     `Judge a replayed reply in a dialogue between a user and Claude. The extract is ${file}; read
 it from the start to 15 lines after line ${line} (the Read tool: offset 1, limit ${line + 15}),
 to see the original reply at line ${line} and how the user reacted. The instructions being
 tested, which the new reply follows, are ${inForce(rulesDir, project)}.
 
-${goal}
+${goal}${changed}
 
 The new reply at line ${line}:
 <reply>
@@ -93,7 +97,7 @@ ${reply}
 }
 
 const testsOf = b => [
-  ...b.refs.map(ref => ({ ref, good: false, problem: b.problem })),
+  ...b.refs.map(ref => ({ ref, good: false, problem: b.problem, comment: b.comment })),
   ...(b.goodRefs || []).map(ref => ({ ref, good: true })),
 ]
 
@@ -122,8 +126,8 @@ const REVIEW = {
 }
 const drafted = await parallel(args.briefs.map(b => async () => {
   const dir = `${args.workDir}/drafts/${b.id}`
-  // An important brief gets one more round and, once its replays pass, one review that may
-  // rework the draft; a reworked draft is tested again.
+  // An important brief gets one more round and one review that may rework the draft, once its
+  // replays pass or after the last round; a reworked draft is tested again.
   const rounds = ROUNDS + (b.important ? 1 : 0)
   let reviewed = !b.important
   let review = null
@@ -144,7 +148,8 @@ skills/<name>/SKILL.md.
 Problem: ${b.problem}
 Proposed fix: ${b.fix}
 ${b.comment ? `The user's comment on it, which takes precedence over the proposed fix: ${b.comment}\n` : ''}${b.important ? `The user marked this change as important to them: get it right.\n` : ''}Dialogues it happened in (extracts in ${args.extractDir}, <session-id>.jsonl): ${b.refs.join(', ')}
-${failures ? `\nThe last draft failed these replay tests; rework it so they pass:\n${failures}\n` : ''}
+${failures ? `\nThe last draft failed these replay tests; rework it so they pass, by changing what this
+problem is about only (a failure from another rule is not fixed by changing that rule):\n${failures}\n` : ''}
 Make the smallest change that fixes it, in the voice and style of the file around it: sharpen
 an existing rule before adding one; no examples or special cases a general rule covers. Keep
 everything else as it is.`,
@@ -154,7 +159,7 @@ everything else as it is.`,
     draft = next
     results = await runTests(dir, testsOf(b), `${b.id}:${round}`, 'Draft')
     let failed = results.filter(r => r.pass === false)
-    if (!failed.length && !reviewed) {
+    if (!reviewed && (!failed.length || round === rounds)) {
       reviewed = true
       review = await run(
         `Review a drafted change to the instructions Claude follows; the user marked it as important.
