@@ -65,6 +65,9 @@
 - Commit messages and pull request descriptions carry no attribution to Claude or AI (no
   "Co-Authored-By" trailer, no "Generated with" line, no session link), even when earlier
   commits in the repository have one: match their style otherwise, but leave that part out.
+- To change an earlier commit, don't amend it: make a fixup commit for it
+  (`git commit --fixup=<commit>`), then fold it in with
+  `git rebase --autosquash <commit>^`.
 - Without the user's explicit say-so, don't access other conversations (past transcripts,
   other Claude sessions, claude.ai chats; memory is fine) or Claude's settings files.
 - Keep secrets (passwords, tokens, API keys, access codes) out of the model context when
