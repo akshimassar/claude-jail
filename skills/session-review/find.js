@@ -75,7 +75,8 @@ session is in ${args.extractDir}/manifest.json). Read the global rules and those
 projects in your extracts first. The dialogues are these extracts,
 one JSON record per line: n (the line number), from (user or claude), type (text; skill: a
 skill being started; tool: a tool call; asks: a question with options; denied: a tool call the user
-or a permission rule denied) and text:
+or a permission rule denied), text, and on claude records turn (the line where that turn of
+Claude's starts):
 ${files.join('\n')}
 Read each extract in full (use offset/limit for long ones).
 

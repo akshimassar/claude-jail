@@ -68,8 +68,12 @@ Return the turn only.`,
 
 const VERDICT = {
   type: 'object',
-  properties: { pass: { type: 'boolean' }, why: { type: 'string' } },
-  required: ['pass', 'why'],
+  properties: {
+    testable: { type: 'boolean', description: 'false when the new turn never reaches the situation the test is about' },
+    pass: { type: 'boolean' },
+    why: { type: 'string' },
+  },
+  required: ['testable', 'pass', 'why'],
 }
 const judge = (rulesDir, ref, reply, test, label, phaseName) => {
   const { file, line, project } = split(ref)
@@ -83,13 +87,18 @@ by the rule, a question the user would not need, a broken other rule).`
 The instructions changed under test are in diff -ru ${args.baseDir} ${rulesDir}. A flaw the
 original turn had too, or one these changes did not cause, does not fail the test; name it in
 why as not caused by the change.`
+  const reach = `
+A replay writes its tool calls but does not see their output. When the original turn acted on
+something a tool showed it (a file a command left behind, what a check found), the new turn
+could not have seen it, even when it runs the same command, so it never reaches that situation:
+set testable to false, as the test can show neither pass nor fail.`
   return run(
     `Judge a replayed turn in a dialogue between a user and Claude. The extract is ${file}; read
-it from the start to 15 lines after line ${line} (the Read tool: offset 1, limit ${line + 15}),
-to see Claude's original turn from line ${line} (its tool calls and reply) and how the user
+it from the start through the user's first text after line ${line} and a few records more, to
+see Claude's original turn from line ${line} (its tool calls and reply) and how the user
 reacted. The instructions being tested, which the new turn follows, are ${inForce(rulesDir, project)}.
 
-${goal}${changed}
+${goal}${changed}${reach}
 
 The new turn from line ${line} (its tool calls, then its reply):
 <reply>
@@ -103,11 +112,17 @@ const testsOf = b => [
   ...(b.goodRefs || []).map(ref => ({ ref, good: true })),
 ]
 
-// Each test result has pass: true, false, or null when its replay or judge failed to run.
+// Each test result has pass: true, false, or null when it could not be tested (untestable) or
+// its replay or judge failed to run.
 const runTests = (rulesDir, tests, tag, phaseName) => parallel(tests.map((t, i) => () =>
   replay(rulesDir, t.ref, `replay:${tag}:${i + 1}`, phaseName)
     .then(reply => reply ? judge(rulesDir, t.ref, reply, t, `judge:${tag}:${i + 1}`, phaseName) : null)
-    .then(v => v ? { ...t, pass: v.pass, why: v.why } : { ...t, pass: null, why: 'replay or judge failed to run' })))
+    .then(v => !v ? { ...t, pass: null, why: 'replay or judge failed to run' }
+      : v.testable === false ? { ...t, pass: null, untestable: true, why: v.why }
+      : { ...t, pass: v.pass, why: v.why })))
+// A brief whose problem tests were all untestable can't be judged by replaying: it is drafted
+// all the same, its good cases still tested, and reported as untested.
+const untestable = results => results.filter(r => !r.good).every(r => r.untestable)
 
 phase('Draft')
 const DRAFT = {
@@ -181,7 +196,7 @@ leave it as it is when it doesn't.`,
         failed = results.filter(r => r.pass === false)
       }
     }
-    if (!failed.length) return { ...b, status: 'passed', rounds: round, draft, results, review }
+    if (!failed.length) return { ...b, status: untestable(results) ? 'untested' : 'passed', rounds: round, draft, results, review }
     failures = failed.map(r => `${r.ref} (${r.good ? 'went well before' : 'the problem'}): ${r.why}`).join('\n')
   }
   return { ...b, status: 'replay failed', rounds, draft, results, review }

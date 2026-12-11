@@ -7,7 +7,9 @@ Usage: extract.py OUT_DIR --rules RULES_DIR [--batch-chars N] [--exclude SESSION
 Writes OUT_DIR/<session-id>.jsonl per session: one JSON record per line, for each message
 the user and Claude exchanged, with skill and tool calls and denied tool calls, without tool
 output, other tool errors and thinking: {"n": line number, "from": "user" or "claude",
-"type": "text", "skill", "tool", "asks" (a question with options) or "denied", "text"}.
+"type": "text", "skill", "tool", "asks" (a question with options) or "denied", "text"}, and on
+Claude's records "turn": the line where its turn starts (its first record after the user's
+last text).
 Line N is the reference "<session-id>:N". Writes OUT_DIR/manifest.json:
 {"sessions": [{"id", "project", "cwd", "file", "lines", "chars", "start", "end"}],
  "batches": [[extract file, ...], ...]}, batches of about N characters (default 200000).
@@ -163,8 +165,14 @@ def main():
         if not any(l["from"] == "user" and l["type"] == "text" for l in lines):
             continue
         out = os.path.join(os.path.abspath(a.out_dir), sid + ".jsonl")
-        body = "".join(json.dumps({"n": i, **l}, ensure_ascii=False) + "\n"
-                       for i, l in enumerate(lines, 1))
+        body, turn = "", None
+        for i, l in enumerate(lines, 1):
+            if l["from"] == "user" and l["type"] == "text":
+                turn = None
+            elif l["from"] == "claude":
+                turn = turn or i
+                l = {**l, "turn": turn}
+            body += json.dumps({"n": i, **l}, ensure_ascii=False) + "\n"
         with open(out, "w", encoding="utf-8") as f:
             f.write(body)
         sessions.append({"id": sid, "project": os.path.basename(os.path.dirname(path)),

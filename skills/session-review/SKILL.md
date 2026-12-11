@@ -66,20 +66,24 @@ check too) test what the user means.
 
 Run `<work>/draft.js` with args `{briefs, baseDir: <work>/base, workDir: <work>, extractDir,
 projects, model, agents, rounds: 3}`: each brief as `{id, title, problem, fix, comment,
-important, refs, goodRefs}` with the user's comment (it takes precedence over the proposed fix)
-and `important` true for the briefs the user marked as important, `projects` as `{session id:
-project}` from the manifest, and `model` the alias of the model this session runs on (e.g.
-opus). Replays run as Explore agents, which are not given the installed CLAUDE.md files, so
-only the rules under test are in force; the model keeps them on this session's model rather
-than the Explore default.
+important, refs, goodRefs}`, each ref moved to the start of its Claude turn (the `turn` of the
+record it points at, so a replay redoes the whole turn, tool calls included), with the user's
+comment (it takes precedence over the proposed fix) and `important` true for the briefs the
+user marked as important, `projects` as `{session id: project}` from the manifest, and `model`
+the alias of the model this session runs on (e.g. opus). Replays run as Explore agents, which
+are not given the installed CLAUDE.md files, so only the rules under test are in force; the
+model keeps them on this session's model rather than the Explore default.
 
 For each brief it first replays the brief's references with the current rules: when all pass, a
-rule changed since has fixed it, and it is marked "fixed since". Otherwise it drafts the change
-in `<work>/drafts/<id>/` and tests it: a fresh agent replays Claude's turn at each of the
-brief's references with the drafted rules (one turn: its tool calls, written out, and its
-reply; not the rest of the dialogue), and another judges whether the problem is gone, as the
-user's comment shapes it; the good cases (goodRefs) are replayed too and must not get worse. A
-flaw the original turn had too, or one the changed rules did not cause, does not fail a test. A
+rule changed since has fixed it, and it is marked "fixed since". A judge marks a test
+untestable when the replayed turn never reaches its situation, as when it depends on tool
+output a replay does not see; a brief whose tests are all untestable is drafted all the same,
+with its good cases tested, and marked "untested". Otherwise it drafts the change in
+`<work>/drafts/<id>/` and tests it: a fresh agent replays Claude's turn at each of the brief's
+references with the drafted rules (one turn: its tool calls, written out, and its reply; not
+the rest of the dialogue), and another judges whether the problem is gone, as the user's
+comment shapes it; the good cases (goodRefs) are replayed too and must not get worse. A flaw
+the original turn had too, or one the changed rules did not cause, does not fail a test. A
 draft that fails is reworked, only in what its problem is about, up to 3 rounds, and kept
 marked as failed after that; a test whose replay or judge failed to run counts as not run, not
 as failed. An important brief gets one more round, and a review of the drafted rule (wording,
@@ -93,7 +97,8 @@ rules`, run in `<work>`).
 ### Step 5: Report
 
 1. Per brief: what changed, in which file, the replay results (rounds needed, the final replay)
-   and, for those that failed, what still goes wrong; the briefs marked "fixed since".
+   and, for those that failed, what still goes wrong; the briefs marked "fixed since" or
+   "untested".
 2. What the merge trimmed, merged or left as a conflict.
 3. Where the result is: `<work>/rules` and `<work>/rules.patch`, and the diff command.
 4. What was not covered: batches or groups that failed, replays that failed to run.
