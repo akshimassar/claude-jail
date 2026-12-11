@@ -1,0 +1,163 @@
+export const meta = {
+  name: 'session-review-find',
+  description: 'Find incidents in session extracts, group duplicates, keep those worth a rule change',
+  phases: [
+    { title: 'Find', detail: 'one agent per batch of session extracts' },
+    { title: 'Group', detail: 'one agent groups duplicate and related incidents' },
+    { title: 'Merge', detail: 'one agent per group: one incident, worth a change or not' },
+  ],
+}
+
+// args: {batches: [[extract file, ...], ...], extractDir: their directory, rulesDir: dir with
+// copies of the rules (CLAUDE.md, skills/<name>/SKILL.md), agents: max agents running at once}
+
+const limit = (n => {
+  let active = 0
+  const queue = []
+  const next = () => {
+    if (active >= n || !queue.length) return
+    active++
+    const { fn, res, rej } = queue.shift()
+    fn().then(res, rej).finally(() => { active--; next() })
+  }
+  return fn => new Promise((res, rej) => { queue.push({ fn, res, rej }); next() })
+})(args.agents || 5)
+const run = (prompt, opts) => limit(() => agent(prompt, opts))
+
+const KINDS = ['unclear-first-time', 'asked-again', 'missing-from-summary', 'not-understood',
+  'frustration', 'told-what-to-do', 'rule-ignored', 'other']
+
+const REF = { type: 'string', description: '<session-id>:<line>' }
+const FIND = {
+  type: 'object',
+  properties: {
+    incidents: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: KINDS },
+          refs: { type: 'array', items: REF, description: 'the CLAUDE lines that went wrong, first one first' },
+          skill: { type: ['string', 'null'], description: 'skill running at the time, if any' },
+          rule: { type: ['string', 'null'], description: 'file and short quote of the rule that should have prevented it; null if none' },
+          problem: { type: 'string', description: 'what went wrong, in one or two sentences' },
+          evidence: { type: 'string', description: 'short quote of what the user said that shows it' },
+        },
+        required: ['kind', 'refs', 'skill', 'rule', 'problem', 'evidence'],
+      },
+    },
+    goodCases: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          ref: REF,
+          rule: { type: 'string', description: 'file and short quote of the rule that worked' },
+          why: { type: 'string' },
+        },
+        required: ['ref', 'rule', 'why'],
+      },
+    },
+  },
+  required: ['incidents', 'goodCases'],
+}
+
+phase('Find')
+const found = await parallel(args.batches.map((files, b) => () => run(
+  `You review saved dialogues between a user and Claude (Claude Code) to find where the
+instructions Claude follows fell short. The instructions are in ${args.rulesDir}: CLAUDE.md
+(global rules) and skills/<name>/SKILL.md; read them first. The dialogues are these extracts,
+one numbered line per message ("CLAUDE -> skill X" marks a skill being started):
+${files.join('\n')}
+Read each extract in full (use offset/limit for long ones).
+
+Find incidents, places where the dialogue went badly:
+- unclear-first-time: Claude's explanation was not understood and had to be redone.
+- asked-again: the user asked about the same thing two or more times.
+- missing-from-summary: a detail the user needed was left out of an answer or its Summary.
+- not-understood: the dialogue moved on or ended with the user still not understanding.
+- frustration: the user shows frustration: says they don't understand, curses, curt
+  corrections, repeats themselves with emphasis.
+- told-what-to-do: the user tells Claude what it should have done ("you should have asked
+  first", "next time show the diff"), or does it for Claude.
+- rule-ignored: Claude broke one of the rules and the user had to correct it.
+- other: any other point where the user had to steer Claude back.
+Each incident points at the CLAUDE lines that went wrong (refs), and names the rule that should
+have prevented it, or null when no rule covers it. One incident per occurrence; don't merge
+occurrences from different places.
+
+Also record goodCases: places where a rule clearly made the dialogue go well (the user got what
+they needed at once in a situation where it easily goes wrong). A few per extract at most.
+
+Report only what the dialogue shows; an empty list is a fine result.`,
+  { label: `find:${b + 1}`, phase: 'Find', schema: FIND })))
+const incidents = found.filter(Boolean).flatMap(r => r.incidents).map((x, i) => ({ id: `F${i + 1}`, ...x }))
+const goodCases = found.filter(Boolean).flatMap(r => r.goodCases)
+const lost = found.filter(r => !r).length
+if (lost) log(`${lost} of ${args.batches.length} batches failed and were not searched`)
+log(`${incidents.length} incidents, ${goodCases.length} good cases`)
+if (!incidents.length) return { incidents, goodCases, briefs: [], skipped: [], unmerged: [], lostBatches: lost }
+
+phase('Group')
+const GROUPS = {
+  type: 'object',
+  properties: {
+    groups: { type: 'array', items: { type: 'array', items: { type: 'string' } } },
+  },
+  required: ['groups'],
+}
+const compact = incidents.map(x => `${x.id} [${x.kind}] ${x.skill ? `(skill ${x.skill}) ` : ''}rule: ${x.rule || 'none'} | ${x.problem}`)
+const grouped = await run(
+  `Group these incidents from dialogues between a user and Claude. Incidents go in one group when
+they are duplicates or share a cause that one change to the instructions (in ${args.rulesDir})
+would address. Every id goes in exactly one group; a group may hold one id.
+
+${compact.join('\n')}`,
+  { label: 'group', phase: 'Group', schema: GROUPS })
+const seen = new Set()
+const groups = (grouped ? grouped.groups : incidents.map(x => [x.id]))
+  .map(g => g.filter(id => !seen.has(id) && incidents.some(x => x.id === id) && seen.add(id)))
+  .filter(g => g.length)
+incidents.filter(x => !seen.has(x.id)).forEach(x => groups.push([x.id]))
+
+phase('Merge')
+const BRIEF = {
+  type: 'object',
+  properties: {
+    worth: { type: 'boolean' },
+    title: { type: 'string', description: '2-4 words' },
+    problem: { type: 'string', description: 'the problem in one or two sentences' },
+    fix: { type: 'string', description: 'the proposed change in one or two sentences: which file, what it says' },
+    why: { type: 'string', description: 'why it is worth changing, or why it is skipped' },
+    goodRefs: { type: 'array', items: REF, description: 'up to 2 good cases the change must not spoil' },
+  },
+  required: ['worth', 'title', 'problem', 'fix', 'why', 'goodRefs'],
+}
+const merged = await parallel(groups.map((g, i) => () => {
+  const items = incidents.filter(x => g.includes(x.id))
+  return run(
+    `These incidents from dialogues between a user and Claude share a cause:
+${JSON.stringify(items, null, 1)}
+The dialogue extracts are ${args.extractDir}/<session-id>.txt; read around the
+refs as needed. The instructions Claude followed are in ${args.rulesDir}.
+
+Merge them into one incident and simplify it: what the problem is, and the change to the
+instructions that would fix it, each in one or two sentences. Prefer sharpening an existing
+rule to adding a new one; when a rule already covers it, say why it did not work.
+
+Then judge whether it is worth changing, by: how often it happened, how much it cost the user
+(confusion, extra rounds, frustration), and whether a change to the instructions is likely to
+fix it (not a one-off slip). Set worth=false when it is not, and say why.
+
+Last, pick up to 2 of these good cases (places where the rules worked well) that the change
+could spoil, as goodRefs; none when none is close:
+${goodCases.map(c => `${c.ref}: ${c.rule}: ${c.why}`).join('\n') || '(none)'}`,
+    { label: `merge:${i + 1}`, phase: 'Merge', schema: BRIEF })
+    .then(r => r && { ...r, ids: g, refs: items.flatMap(x => x.refs), rules: [...new Set(items.map(x => x.rule).filter(Boolean))] })
+}))
+const briefs = merged.filter(r => r && r.worth)
+const skipped = merged.filter(r => r && !r.worth)
+const unmerged = groups.filter((g, i) => !merged[i])
+if (unmerged.length) log(`${unmerged.length} groups failed to merge: ${unmerged.map(g => g.join(',')).join(' ')}`)
+log(`${briefs.length} briefs, ${skipped.length} skipped`)
+return { incidents, goodCases, briefs, skipped, unmerged, lostBatches: lost }
