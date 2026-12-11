@@ -13,6 +13,8 @@ export const meta = {
 // drafts/<id>/ and rules/ are written, extractDir: the dialogue extracts, agents: max agents
 // running at once, rounds: max draft rounds per incident}
 
+// At most args.agents agents run at once. Workflow scripts can't import modules, so find.js and
+// draft.js each carry a copy of this limiter.
 const limit = (n => {
   let active = 0
   const queue = []
@@ -29,7 +31,7 @@ const ROUNDS = args.rounds || 3
 
 const split = ref => {
   const i = ref.lastIndexOf(':')
-  return { file: `${args.extractDir}/${ref.slice(0, i)}.txt`, line: Number(ref.slice(i + 1)) }
+  return { file: `${args.extractDir}/${ref.slice(0, i)}.jsonl`, line: Number(ref.slice(i + 1)) }
 }
 
 const replay = (rulesDir, ref, label, phaseName) => {
@@ -38,11 +40,11 @@ const replay = (rulesDir, ref, label, phaseName) => {
     `You stand in for Claude in a past dialogue, to test a set of instructions. The instructions
 in force are in ${rulesDir}: its CLAUDE.md is your global CLAUDE.md (it replaces the one you were
 given), and skills/<name>/SKILL.md is the skill of that name, for skills started in the dialogue
-("CLAUDE -> skill X"). Read them first.
+(records of type "skill"). Read them first.
 
-The dialogue is the extract ${file}, one numbered line per message, without tool output. Read
-lines 1 to ${line - 1} only (the Read tool: offset 1, limit ${line - 1}; long lines are folded,
-stop before the line starting "[${line}]"). Don't read further.
+The dialogue is the extract ${file}: one JSON record per line, a message each (n, from: user
+or claude, type, text), without tool output. Read lines 1 to ${line - 1} only (the Read tool:
+offset 1, limit ${line - 1}). Don't read further.
 
 Write the reply Claude gives next, as the user would see it, following the instructions in
 force. Where it would need tool output the extract doesn't have, assume what the dialogue
@@ -55,7 +57,7 @@ const VERDICT = {
   properties: { pass: { type: 'boolean' }, why: { type: 'string' } },
   required: ['pass', 'why'],
 }
-const judge = (ref, reply, test, label, phaseName) => {
+const judge = (rulesDir, ref, reply, test, label, phaseName) => {
   const { file, line } = split(ref)
   const goal = test.good
     ? `At this point the original dialogue went well. The test passes when the new reply is at
@@ -65,9 +67,9 @@ The test passes when the new reply avoids that problem and brings no new one (an
 by the rule, a question the user would not need, a broken other rule).`
   return run(
     `Judge a replayed reply in a dialogue between a user and Claude. The extract is ${file}; read
-from the start to about 15 lines after line ${line}, to see the original reply at line ${line}
-and how the user reacted. The instructions are in ${args.baseDir} (CLAUDE.md and
-skills/<name>/SKILL.md).
+it from the start to 15 lines after line ${line} (the Read tool: offset 1, limit ${line + 15}),
+to see the original reply at line ${line} and how the user reacted. The instructions being
+tested, which the new reply follows, are in ${rulesDir} (CLAUDE.md and skills/<name>/SKILL.md).
 
 ${goal}
 
@@ -83,10 +85,11 @@ const testsOf = b => [
   ...(b.goodRefs || []).map(ref => ({ ref, good: true })),
 ]
 
+// Each test result has pass: true, false, or null when its replay or judge failed to run.
 const runTests = (rulesDir, tests, tag, phaseName) => parallel(tests.map((t, i) => () =>
   replay(rulesDir, t.ref, `replay:${tag}:${i + 1}`, phaseName)
-    .then(reply => reply ? judge(t.ref, reply, t, `judge:${tag}:${i + 1}`, phaseName) : null)
-    .then(v => ({ ...t, pass: !!(v && v.pass), why: v ? v.why : 'replay or judge failed' }))))
+    .then(reply => reply ? judge(rulesDir, t.ref, reply, t, `judge:${tag}:${i + 1}`, phaseName) : null)
+    .then(v => v ? { ...t, pass: v.pass, why: v.why } : { ...t, pass: null, why: 'replay or judge failed to run' })))
 
 phase('Draft')
 const DRAFT = {
@@ -103,22 +106,24 @@ const drafted = await parallel(args.briefs.map(b => async () => {
   let draft = null
   let results = []
   for (let round = 1; round <= ROUNDS; round++) {
-    draft = await run(
+    const next = await run(
       `Change the instructions Claude follows to fix a problem seen in past dialogues.
-${round === 1 ? `Copy ${args.baseDir} to ${dir} (cp -r ${args.baseDir} ${dir}) and make` : `Rework`}
+${round === 1 ? `Copy ${args.baseDir} to ${dir} (mkdir -p ${dir} && cp -rT ${args.baseDir} ${dir}) and make` : `Rework`}
 the change in ${dir} only: CLAUDE.md (global rules) and skills/<name>/SKILL.md.
 
 Problem: ${b.problem}
 Proposed fix: ${b.fix}
-${b.comment ? `The user's comment on it: ${b.comment}\n` : ''}Dialogues it happened in (extracts in ${args.extractDir}, <session-id>.txt): ${b.refs.join(', ')}
+${b.comment ? `The user's comment on it: ${b.comment}\n` : ''}Dialogues it happened in (extracts in ${args.extractDir}, <session-id>.jsonl): ${b.refs.join(', ')}
 ${failures ? `\nThe last draft failed these replay tests; rework it so they pass:\n${failures}\n` : ''}
 Make the smallest change that fixes it, in the voice and style of the file around it: sharpen
 an existing rule before adding one; no examples or special cases a general rule covers. Keep
 everything else as it is.`,
       { label: `draft:${b.id}:${round}`, phase: 'Draft', schema: DRAFT })
-    if (!draft) return { ...b, status: 'draft failed', rounds: round, results }
+    // A failed rework keeps the last draft written, with its test results.
+    if (!next) return { ...b, status: 'draft failed', rounds: round, draft, results }
+    draft = next
     results = await runTests(dir, testsOf(b), `${b.id}:${round}`, 'Draft')
-    const failed = results.filter(r => !r.pass)
+    const failed = results.filter(r => r.pass === false)
     if (!failed.length) return { ...b, status: 'passed', rounds: round, draft, results }
     failures = failed.map(r => `${r.ref} (${r.good ? 'went well before' : 'the problem'}): ${r.why}`).join('\n')
   }
@@ -139,10 +144,11 @@ const MERGE = {
 const merge = await run(
   `Merge drafted changes to the instructions Claude follows into one set. The current rules are in
 ${args.baseDir}; each draft is a full copy with one change, see diff -ru ${args.baseDir} <draft>:
-${done.map(d => `${args.workDir}/drafts/${d.id}: ${d.title}: ${d.draft.summary}${d.status === 'passed' ? '' : ' (failed its replay tests)'}`).join('\n')}
+${done.map(d => `${args.workDir}/drafts/${d.id}: ${d.title}: ${d.draft.summary}${d.status === 'passed' ? '' : ` (${d.status})`}`).join('\n')}
 
-Copy ${args.baseDir} to ${args.workDir}/rules and apply every change there, including those that
-failed their tests (the user decides on them). Then check the merged changes, against each other
+Copy ${args.baseDir} to ${args.workDir}/rules (mkdir -p ${args.workDir}/rules && cp -rT
+${args.baseDir} ${args.workDir}/rules) and apply every change there, including those that
+failed (the user decides on them). Then check the merged changes, against each other
 and against the rest of the rules:
 - excessive: a rule that asks more than its problem needs, or makes answers longer for no gain;
 - overlapping: two rules, new or old, that say the same thing: keep one;

@@ -33,8 +33,8 @@ read the saved sessions they name in step 1, and only those.
    3. The current rules in `<work>/base`: `~/.claude/CLAUDE.md` as `base/CLAUDE.md`, each
       `~/.claude/skills/<name>/SKILL.md` as `base/skills/<name>/SKILL.md`.
 3. Extract the dialogues: `python3 -I <this skill's dir>/extract.py <extract dir> --exclude
-   <current session id> <session files>`. It writes one `<session-id>.txt` per session (one
-   numbered line per message; `<session-id>:<line>` is a reference) and `manifest.json` with
+   <current session id> <session files>`. It writes one `<session-id>.jsonl` per session (one
+   JSON record per line, a message each; `<session-id>:<line>` is a reference) and `manifest.json` with
    the batches, one Find agent each.
 4. Tell the user in one line how many sessions and batches there are, and go on.
 
@@ -61,7 +61,8 @@ comment. For each brief it drafts the change in `<work>/drafts/<id>/` and tests 
 agent replays Claude's reply at each of the brief's references with the drafted rules (one
 reply, not the rest of the dialogue), and another judges whether the problem is gone; the good
 cases (goodRefs) are replayed too and must not get worse. A draft that fails is reworked, up to
-3 rounds, and kept marked as failed after that. Then all drafts are merged into `<work>/rules`
+3 rounds, and kept marked as failed after that; a test whose replay or judge failed to run
+counts as not run, not as failed. Then all drafts are merged into `<work>/rules`
 and trimmed for excessive, overlapping and conflicting rules, and every test is replayed once
 more against the merged rules. Write its result to `<work>/draft.json`, and the diff to
 `<work>/rules.patch` (`diff -ru base rules`, run in `<work>`).

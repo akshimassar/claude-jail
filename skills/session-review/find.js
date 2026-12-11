@@ -11,6 +11,8 @@ export const meta = {
 // args: {batches: [[extract file, ...], ...], extractDir: their directory, rulesDir: dir with
 // copies of the rules (CLAUDE.md, skills/<name>/SKILL.md), agents: max agents running at once}
 
+// At most args.agents agents run at once. Workflow scripts can't import modules, so find.js and
+// draft.js each carry a copy of this limiter.
 const limit = (n => {
   let active = 0
   const queue = []
@@ -37,7 +39,7 @@ const FIND = {
         type: 'object',
         properties: {
           kind: { type: 'string', enum: KINDS },
-          refs: { type: 'array', items: REF, description: 'the CLAUDE lines that went wrong, first one first' },
+          refs: { type: 'array', items: REF, description: 'the claude lines that went wrong, first one first' },
           skill: { type: ['string', 'null'], description: 'skill running at the time, if any' },
           rule: { type: ['string', 'null'], description: 'file and short quote of the rule that should have prevented it; null if none' },
           problem: { type: 'string', description: 'what went wrong, in one or two sentences' },
@@ -67,7 +69,9 @@ const found = await parallel(args.batches.map((files, b) => () => run(
   `You review saved dialogues between a user and Claude (Claude Code) to find where the
 instructions Claude follows fell short. The instructions are in ${args.rulesDir}: CLAUDE.md
 (global rules) and skills/<name>/SKILL.md; read them first. The dialogues are these extracts,
-one numbered line per message ("CLAUDE -> skill X" marks a skill being started):
+one JSON record per line: n (the line number), from (user or claude), type (text; skill: a
+skill being started; tool: a tool call; asks: a question with options; denied: a tool call the user
+or a permission rule denied) and text:
 ${files.join('\n')}
 Read each extract in full (use offset/limit for long ones).
 
@@ -82,7 +86,7 @@ Find incidents, places where the dialogue went badly:
   first", "next time show the diff"), or does it for Claude.
 - rule-ignored: Claude broke one of the rules and the user had to correct it.
 - other: any other point where the user had to steer Claude back.
-Each incident points at the CLAUDE lines that went wrong (refs), and names the rule that should
+Each incident points at the claude lines that went wrong (refs), and names the rule that should
 have prevented it, or null when no rule covers it. One incident per occurrence; don't merge
 occurrences from different places.
 
@@ -138,7 +142,7 @@ const merged = await parallel(groups.map((g, i) => () => {
   return run(
     `These incidents from dialogues between a user and Claude share a cause:
 ${JSON.stringify(items, null, 1)}
-The dialogue extracts are ${args.extractDir}/<session-id>.txt; read around the
+The dialogue extracts are ${args.extractDir}/<session-id>.jsonl; read around the
 refs as needed. The instructions Claude followed are in ${args.rulesDir}.
 
 Merge them into one incident and simplify it: what the problem is, and the change to the
