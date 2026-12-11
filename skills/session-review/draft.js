@@ -129,6 +129,14 @@ const runTests = (rulesDir, tests, tag, phaseName) => parallel(tests.map((t, i) 
 // A brief whose problem tests were all untestable can't be judged by replaying: it is drafted
 // all the same, its good cases still tested, and reported as untested.
 const untestable = results => results.filter(r => !r.good).every(r => r.untestable)
+// A draft is good enough when no good case got worse and it fixes the problem in at least one
+// test (or none could be tested): "passed" when no problem test failed, else "partly passed".
+const verdict = results => {
+  if (results.some(r => r.good && r.pass === false)) return null
+  const problem = results.filter(r => !r.good)
+  if (!problem.some(r => r.pass === false)) return untestable(results) ? 'untested' : 'passed'
+  return problem.some(r => r.pass === true) ? 'partly passed' : null
+}
 
 phase('Draft')
 const DRAFT = {
@@ -184,8 +192,8 @@ everything else as it is.`,
     if (!next) return { ...b, status: 'draft failed', rounds: round, draft, results, review }
     draft = next
     results = await runTests(dir, testsOf(b), `${b.id}:${round}`, 'Draft')
-    let failed = results.filter(r => r.pass === false)
-    if (!reviewed && (!failed.length || round === rounds)) {
+    let status = verdict(results)
+    if (!reviewed && (status || round === rounds)) {
       reviewed = true
       review = await run(
         `Review a drafted change to the instructions Claude follows; the user marked it as important.
@@ -202,18 +210,18 @@ leave it as it is when it doesn't.`,
         { label: `review:${b.id}`, phase: 'Draft', schema: REVIEW })
       if (review && review.changed) {
         results = await runTests(dir, testsOf(b), `${b.id}:${round}r`, 'Draft')
-        failed = results.filter(r => r.pass === false)
+        status = verdict(results)
       }
     }
-    if (!failed.length) return { ...b, status: untestable(results) ? 'untested' : 'passed', rounds: round, draft, results, review }
-    failures = failed.map(r => `${r.ref} (${r.good ? 'went well before' : 'the problem'}): ${r.why}`).join('\n')
+    if (status) return { ...b, status, rounds: round, draft, results, review }
+    failures = results.filter(r => r.pass === false).map(r => `${r.ref} (${r.good ? 'went well before' : 'the problem'}): ${r.why}`).join('\n')
   }
   return { ...b, status: 'replay failed', rounds, draft, results, review }
 }))
 
 phase('Merge')
 const done = drafted.filter(d => d && d.draft)
-log(`${done.filter(d => d.status === 'passed').length} of ${args.briefs.length} drafts passed their replays`)
+log(`${done.filter(d => ['passed', 'partly passed', 'untested'].includes(d.status)).length} of ${args.briefs.length} drafts were good enough in their replays`)
 if (!done.length) return { drafted, merge: null, final: [] }
 const MERGE = {
   type: 'object',

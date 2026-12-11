@@ -86,21 +86,23 @@ Claude's turn at each of the brief's references with the drafted rules (one turn
 calls, written out, and its reply; not the rest of the dialogue), and another judges whether
 the problem is gone, as the user's comment shapes it; the good cases (goodRefs) are replayed
 too and must not get worse. A flaw the original turn had too, or one the changed rules did not
-cause, does not fail a test. A draft that fails is reworked, only in what its problem is about,
-up to 3 rounds, and kept marked as failed after that; a test whose replay or judge failed to
-run counts as not run, not as failed. An important brief gets one more round, and a review of
-the drafted rule (wording, fit with the rules around it, the user's comment) that may rework
-it, once its replays pass or after its last round; a reworked draft is tested again. Then all
-drafts are merged into `<work>/rules` and trimmed for excessive, overlapping and conflicting
-rules, keeping the important changes' effect first, and every test is replayed once more
-against the merged rules. Write its result to `<work>/draft.json`, and the diff to
-`<work>/rules.patch` (`diff -ru base rules`, run in `<work>`).
+cause, does not fail a test. A draft is good enough when no good case gets worse and it fixes
+the problem in at least one of its tests: "passed" when it fixes it in all of them, "partly
+passed" otherwise. A draft that is not is reworked, only in what its problem is about, up to 3
+rounds, and kept marked as failed after that; a test whose replay or judge failed to run counts
+as not run, not as failed. An important brief gets one more round, and a review of the drafted
+rule (wording, fit with the rules around it, the user's comment) that may rework it, once its
+draft is good enough or after its last round; a reworked draft is tested again. Then all drafts
+are merged into `<work>/rules` and trimmed for excessive, overlapping and conflicting rules,
+keeping the important changes' effect first, and every test is replayed once more against the
+merged rules. Write its result to `<work>/draft.json`, and the diff to `<work>/rules.patch`
+(`diff -ru base rules`, run in `<work>`).
 
 ### Step 5: Report
 
 1. Per brief: what changed, in which file, the replay results (rounds needed, the final replay)
-   and, for those that failed, what still goes wrong; the briefs marked "fixed since" or
-   "untested".
+   and, for those that failed, what still goes wrong; the briefs marked "fixed since", "partly
+   passed" or "untested".
 2. What the merge trimmed, merged or left as a conflict.
 3. Where the result is: `<work>/rules` and `<work>/rules.patch`, and the diff command.
 4. What was not covered: batches or groups that failed, replays that failed to run.
