@@ -8,8 +8,9 @@ export const meta = {
   ],
 }
 
-// args: {briefs: [{id, title, problem, fix, comment, important, refs: [problem refs],
-// goodRefs: [refs]}] (important: the user marked the brief as important),
+// args: {briefs: [{id, title, problem, fix, comment, important, wanted, refs: [problem refs],
+// goodRefs: [refs]}] (important: the user marked the brief as important; wanted: the user asked
+// for the change whatever the replays show),
 // baseDir: copies of the current rules (CLAUDE.md, skills/<name>/SKILL.md, projects/<project>/),
 // workDir: where drafts/<id>/ and rules/ are written, extractDir: the dialogue extracts,
 // projects: {session id: project}, model: the model replays run on, agents: max agents running
@@ -148,9 +149,12 @@ const drafted = await parallel(args.briefs.map(b => async () => {
   const rounds = ROUNDS + (b.important ? 1 : 0)
   let reviewed = !b.important
   let review = null
-  // An incident the current rules already fix (a rule changed since) needs no draft.
-  const before = await runTests(args.baseDir, testsOf(b).filter(t => !t.good), `${b.id}:0`, 'Draft')
-  if (before.length && before.every(r => r.pass === true)) return { ...b, status: 'fixed since', rounds: 0, results: before }
+  // An incident the current rules already fix (a rule changed since) needs no draft, unless the
+  // user asked for the change all the same.
+  if (!b.wanted) {
+    const before = await runTests(args.baseDir, testsOf(b).filter(t => !t.good), `${b.id}:0`, 'Draft')
+    if (before.length && before.every(r => r.pass === true)) return { ...b, status: 'fixed since', rounds: 0, results: before }
+  }
   let failures = null
   let draft = null
   let results = []
