@@ -4,7 +4,8 @@ import itertools
 
 import pytest
 
-from access_broker.box import (QUIET, SYNC_OFF, SYNC_ON, WIDTH, Overlay, answer_key, box_rows, tokens)
+from access_broker.box import (CURSOR_OFF, QUIET, SYNC_OFF, SYNC_ON, WIDTH, Overlay, answer_key,
+                               box_rows, tokens)
 from access_broker.panel import cells
 
 # Prompts as the broker gives them: for a new rule, and for a call an ask rule decides on
@@ -248,7 +249,8 @@ def test_without_a_prompt_the_output_passes_unchanged():
 def test_the_box_is_drawn_at_the_end_of_each_frame():
     out = overlay()
     box = box_of(out)
-    assert box.startswith(b"\x1b7") and box.endswith(b"\x1b8") and "planka".encode() in box
+    assert box.startswith(b"\x1b7") and box.endswith(b"\x1b8" + CURSOR_OFF) \
+        and "planka".encode() in box
     fed = out.feed(SYNC_ON + b"one" + SYNC_OFF + SYNC_ON + b"two" + SYNC_OFF)
     assert fed == SYNC_ON + b"one" + box + SYNC_OFF + SYNC_ON + b"two" + box + SYNC_OFF
 

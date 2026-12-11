@@ -128,8 +128,8 @@ connects to the broker's socket, /tmp/<jail name>.sock, which only this sandbox 
 the broker has a request for
 the user, its prompt shows as a box at the centre, over claude's screen, which keeps its size
 and keeps updating (the box is drawn into claude's output: all of it passes through the box's
-Overlay). While the box is up, keys do not reach claude: the answers are small letters (the box
-lists them; none counts within half a second of the box appearing, again too, or of another
+Overlay). While the box is up, the cursor is hidden and keys do not reach claude: the answers
+are small letters (the box lists them; none counts within half a second of the box appearing, again too, or of another
 key), Ctrl-E, Ctrl-S and Ctrl-R work as always, other keys do nothing. The box is not
 shown while the menu is up or the pane is hidden, and comes back after. The instance's icon is ❓
 meanwhile. A freeze leaves the box up, and an answer thaws. When the box goes, claude is made to
@@ -1464,6 +1464,7 @@ class Run:
         # prompt
         self.overlay = broker_box.Overlay(term_size) if broker else None
         self.box_seen = False       # the box was up, the last time track_box looked
+        self.cursor_taken = False   # the box hid the cursor, not shown again yet
         self.token_edits = []       # settings files to open for a token, once nothing is in the way
         self.set_credit(None)
         log(f"started pid {self.proc.pid}")
@@ -1793,6 +1794,8 @@ class Run:
                 + "".join(f" {field['text']}" for field in prompt["fields"][:1]))
         ended = self.prompt and (not prompt or prompt["id"] != self.prompt["id"])
         self.overlay.prompt = prompt
+        if prompt:
+            self.cursor_taken = True
         if ended and self.frozen:
             # Not by an answer here: claude has to take the result, and to redraw under the box
             self.thaw("access request ended")
@@ -1814,6 +1817,10 @@ class Run:
         if not self.overlay or self.menu or self.hidden:
             return
         term_write(self.overlay.paint())
+        if self.cursor_taken and not self.prompt:
+            self.cursor_taken = False
+            if not self.cursor_hidden:
+                term_write(broker_box.CURSOR_ON)
         if self.overlay.take_remains():
             if self.frozen:
                 self.resized = True  # the thaw makes it redraw

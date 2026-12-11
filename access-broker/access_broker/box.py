@@ -12,6 +12,8 @@ from .panel import GAP, Line, fit, key_items, line_width, panel, plain, styled, 
 
 # Synchronized update: what is drawn between them reaches the screen at once
 SYNC_ON, SYNC_OFF = b"\x1b[?2026h", b"\x1b[?2026l"
+# The cursor hidden, shown
+CURSOR_OFF, CURSOR_ON = b"\x1b[?25l", b"\x1b[?25h"
 # The box's width, where the terminal has it
 WIDTH = 76
 # An answer counts only after this long without a key since the box appeared, seconds: what
@@ -234,9 +236,11 @@ class Overlay:
         return lines, (top, left, top + len(lines) - 1, left + line_width(lines[0]) - 1)
 
     def _box(self) -> bytes:
-        """The box at the centre; the cursor and the text attributes end as they were.
-        That takes the terminal's one saved cursor (DECSC), on the assumption that the
-        program does not keep a cursor saved there across the end of a frame."""
+        """The box at the centre; the cursor's place and the text attributes end as they
+        were, the cursor hidden (it would seem to take the keys the box takes): whoever
+        removes the box shows it again, if the program has it shown. That takes the
+        terminal's one saved cursor (DECSC), on the assumption that the program does not
+        keep a cursor saved there across the end of a frame."""
         lines, place = self._place()
         if not place:
             return b""
@@ -247,7 +251,8 @@ class Overlay:
         else:
             self.covered = place
         return (b"\x1b7" + b"".join(f"\x1b[{top + y};{left}H".encode() + styled(line)
-                                    for y, line in enumerate(lines)) + b"\x1b[0m\x1b8")
+                                    for y, line in enumerate(lines)) + b"\x1b[0m\x1b8"
+                + CURSOR_OFF)
 
     def feed(self, data: bytes) -> bytes:
         """The program's output *data* as it goes to the terminal: with the box drawn again

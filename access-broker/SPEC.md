@@ -222,8 +222,8 @@ Claude's screen. Claude's screen keeps its size and keeps updating under and aro
   says how large the pane has to be, and takes no answer until it is.
   Text that comes from the agent is shown as text only: control characters are removed; of
   the reason and the rules, what does not fit is cut.
-- While the box is open, keys do not reach Claude. Only the answers below are taken, as
-  small letters; other keys do nothing. An answer counts only after half a second without a
+- While the box is open, the cursor is hidden and keys do not reach Claude. Only the
+  answers below are taken, as small letters; other keys do nothing. An answer counts only after half a second without a
   key since the box appeared, so that what is being typed to Claude as the box comes up is
   no answer; the same holds when the box appears again, or what it asks changes. The
   launcher's own keys (Ctrl-E, Ctrl-S, Ctrl-R) work as always; while the launcher's menu is
