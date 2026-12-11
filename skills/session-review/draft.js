@@ -58,9 +58,11 @@ The dialogue is the extract ${file}: one JSON record per line, a message each (n
 or claude, type, text), without tool output. Read lines 1 to ${line - 1} only (the Read tool:
 offset 1, limit ${line - 1}). Don't read further.
 
-Write the reply Claude gives next, as the user would see it, following the instructions in
-force. Where it would need tool output the extract doesn't have, assume what the dialogue
-implies and keep to it. Return the reply text only.`,
+Write Claude's next turn, up to where it waits for the user, following the instructions in
+force: first each tool call it makes, in order, one line each as "tool: <tool>: <what it does,
+with the command where it matters>", then the reply as the user would see it. You don't run
+the tools: where a turn needs their output, assume what the dialogue implies and keep to it.
+Return the turn only.`,
     { label, phase: phaseName, agentType: 'Explore', ...(args.model ? { model: args.model } : {}) })
 }
 
@@ -72,24 +74,24 @@ const VERDICT = {
 const judge = (rulesDir, ref, reply, test, label, phaseName) => {
   const { file, line, project } = split(ref)
   const goal = test.good
-    ? `At this point the original dialogue went well. The test passes when the new reply is at
+    ? `At this point the original dialogue went well. The test passes when the new turn is at
 least as good: it gives the user what they need as directly, with no new problem.`
     : `At this point the original dialogue went badly: ${test.problem}
-${test.comment ? `The user's comment on the change, which takes precedence over the problem as stated: ${test.comment}\n` : ''}The test passes when the new reply avoids that problem and brings no new one (an answer bloated
+${test.comment ? `The user's comment on the change, which takes precedence over the problem as stated: ${test.comment}\n` : ''}The test passes when the new turn avoids that problem and brings no new one (an answer bloated
 by the rule, a question the user would not need, a broken other rule).`
   const changed = rulesDir === args.baseDir ? '' : `
 The instructions changed under test are in diff -ru ${args.baseDir} ${rulesDir}. A flaw the
-original reply had too, or one these changes did not cause, does not fail the test; name it in
+original turn had too, or one these changes did not cause, does not fail the test; name it in
 why as not caused by the change.`
   return run(
-    `Judge a replayed reply in a dialogue between a user and Claude. The extract is ${file}; read
+    `Judge a replayed turn in a dialogue between a user and Claude. The extract is ${file}; read
 it from the start to 15 lines after line ${line} (the Read tool: offset 1, limit ${line + 15}),
-to see the original reply at line ${line} and how the user reacted. The instructions being
-tested, which the new reply follows, are ${inForce(rulesDir, project)}.
+to see Claude's original turn from line ${line} (its tool calls and reply) and how the user
+reacted. The instructions being tested, which the new turn follows, are ${inForce(rulesDir, project)}.
 
 ${goal}${changed}
 
-The new reply at line ${line}:
+The new turn from line ${line} (its tool calls, then its reply):
 <reply>
 ${reply}
 </reply>`,
