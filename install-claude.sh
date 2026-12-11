@@ -71,10 +71,10 @@ skills/human-readable/SKILL.md  $HOME/.claude/skills/human-readable 644 SKILL.md
 skills/structured-change/SKILL.md $HOME/.claude/skills/structured-change 644 SKILL.md
 skills/intermediate-self-review/SKILL.md $HOME/.claude/skills/intermediate-self-review 644 SKILL.md
 skills/independent-review/SKILL.md $HOME/.claude/skills/independent-review 644 SKILL.md
-skills/session-review/SKILL.md  $HOME/.claude/skills/session-review 644 SKILL.md
-skills/session-review/extract.py $HOME/.claude/skills/session-review 644 extract.py
-skills/session-review/find.js   $HOME/.claude/skills/session-review 644 find.js
-skills/session-review/draft.js  $HOME/.claude/skills/session-review 644 draft.js
+skills/self-improvement-review/SKILL.md  $HOME/.claude/skills/self-improvement-review 644 SKILL.md
+skills/self-improvement-review/extract.py $HOME/.claude/skills/self-improvement-review 644 extract.py
+skills/self-improvement-review/find.js   $HOME/.claude/skills/self-improvement-review 644 find.js
+skills/self-improvement-review/draft.js  $HOME/.claude/skills/self-improvement-review 644 draft.js
 home-skills/bambulab-printers/SKILL.md $HOME/.claude/skills/bambulab-printers 644 SKILL.md
 home-skills/planka/SKILL.md     $HOME/.claude/skills/planka         644 SKILL.md
 home-skills/home-assistant/SKILL.md $HOME/.claude/skills/home-assistant 644 SKILL.md

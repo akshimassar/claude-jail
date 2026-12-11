@@ -239,11 +239,11 @@ install_files() {
   install_file CLAUDE.md               "$HOME/claude-desktop/home/.claude" 644
   # The shared skills (CLAUDE.md names two of them) and the review agent two of them start.
   for s in debug-in-steps be-precise brief-report human-readable structured-change \
-           intermediate-self-review independent-review session-review; do
+           intermediate-self-review independent-review self-improvement-review; do
     install_file "../skills/$s/SKILL.md" "$HOME/claude-desktop/home/.claude/skills/$s" 644 SKILL.md
   done
   for f in extract.py find.js draft.js; do
-    install_file "../skills/session-review/$f" "$HOME/claude-desktop/home/.claude/skills/session-review" 644 "$f"
+    install_file "../skills/self-improvement-review/$f" "$HOME/claude-desktop/home/.claude/skills/self-improvement-review" 644 "$f"
   done
   install_file ../agents/independent-code-review.md "$HOME/claude-desktop/home/.claude/agents" 644 \
     independent-code-review.md
