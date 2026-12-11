@@ -10,7 +10,7 @@ from mcp.client.client import Client
 from mcp.client.stdio import StdioServerParameters
 
 from access_broker.service import Service, StartError
-from conftest import RULE_KEYS, field, keys
+from conftest import RULE_KEYS, field, keys, rule_args
 
 pytestmark = pytest.mark.anyio
 
@@ -60,7 +60,7 @@ async def call(client, path):
 
 
 async def rule(client, pattern):
-    args = {"resource": "planka", "pattern": pattern, "reason": "testing"}
+    args = {"resource": "planka", **rule_args(pattern), "reason": "testing"}
     return (await client.call_tool("add_resource_rule", args)).structured_content
 
 
@@ -68,7 +68,7 @@ async def test_request_prompt_answer(setup, service, launcher):
     async with launcher.client() as client:
         task = asyncio.ensure_future(rule(client, "GET /api/cards/*"))
         prompt = await launcher.prompt()
-        assert field(prompt, "Rule") == "GET /api/cards/*" and keys(prompt) == RULE_KEYS
+        assert (field(prompt, "Methods"), field(prompt, "Path")) == ("GET", "/api/cards/*") and keys(prompt) == RULE_KEYS
         assert not task.done()
         launcher.answer(prompt, "p")
         assert (await task)["outcome"] == "added"
@@ -95,7 +95,7 @@ async def test_a_waiting_call_follows_the_settings_files(setup, service, launche
 async def test_a_disconnected_client_s_request_is_dropped(setup, service, launcher):
     async with launcher.client() as client:
         task = asyncio.ensure_future(rule(client, "GET /api/cards/*"))
-        assert field(await launcher.prompt(), "Rule") == "GET /api/cards/*"
+        assert field(await launcher.prompt(), "Path") == "/api/cards/*"
     task.cancel()
     assert await launcher.prompt() is None
     # and the broker serves the next client: the next run of claude

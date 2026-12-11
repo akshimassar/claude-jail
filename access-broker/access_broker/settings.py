@@ -131,6 +131,9 @@ def _rules(path: Path, data: dict, scope: str) -> dict[str, dict[Pattern, Rule]]
                 pattern = Pattern.parse(text)
             except ValueError as e:
                 raise SettingsError(f"{path}: rules of {resource}: {e}") from None
+            if pattern in rules[resource]:  # e.g. "GET,POST /x" and "POST,GET /x"
+                raise SettingsError(f"{path}: rules of {resource}: {text}: the same pattern "
+                                    f"as {rules[resource][pattern].pattern}, written twice")
             rules[resource][pattern] = Rule(pattern, kind, scope)
     return rules
 
@@ -192,8 +195,10 @@ class SettingsStore:
                 data = _read_json(path)
                 _resources(path, data, rule.scope)  # the whole file reads as settings
                 _rules(path, data, rule.scope)
-                data.setdefault("rules", {}).setdefault(resource, {})[str(rule.pattern)] = \
-                    rule.kind
+                patterns = data.setdefault("rules", {}).setdefault(resource, {})
+                for text in [t for t in patterns if Pattern.parse(t) == rule.pattern]:
+                    del patterns[text]  # however it was written ("POST,GET" for "GET,POST")
+                patterns[str(rule.pattern)] = rule.kind
                 # In place (the readers wait for the lock); private: it holds tokens
                 path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 with open(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "w",

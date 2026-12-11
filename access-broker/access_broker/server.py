@@ -50,14 +50,17 @@ ADD_RESOURCE_RULE = types.Tool(
         "type": "object",
         "properties": {
             "resource": {"type": "string", "description": "The resource's name, e.g. planka"},
-            "pattern": {"type": "string",
-                        "description": "\"<method or *> <path>\"; in the path, * is one "
-                                       "segment and a final ** any rest, e.g. "
-                                       "\"PATCH /api/cards/*\""},
+            "methods": {"type": "array", "minItems": 1, "uniqueItems": True,
+                        "items": {"type": "string", "enum": [*METHODS, "*"]},
+                        "description": "The methods the rule covers, e.g. [\"GET\", \"POST\"]; "
+                                       "[\"*\"] for any"},
+            "path": {"type": "string",
+                     "description": "The path pattern: * is one segment and a final ** any "
+                                    "rest, e.g. /api/cards/*"},
             "reason": {"type": "string",
                        "description": "One sentence on what the rule is for; the user sees it"},
         },
-        "required": ["resource", "pattern", "reason"],
+        "required": ["resource", "methods", "path", "reason"],
         "additionalProperties": False,
     })
 

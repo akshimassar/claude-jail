@@ -190,9 +190,16 @@ async def request(client, method, path, **more):
     return result.structured_content
 
 
+def rule_args(pattern):
+    """The tool add_resource_rule's methods and path, from *pattern* written as text."""
+    methods, _, path = pattern.partition(" ")
+    return {"methods": methods.split(","), "path": path}
+
+
 async def ask_rule(client, pattern, **more):
-    """request_rule on the resource planka; the result's fields."""
-    args = {"resource": "planka", "pattern": pattern, "reason": "testing", **more}
+    """add_resource_rule on the resource planka for *pattern* ("<methods> <path>"); the
+    result's fields."""
+    args = {"resource": "planka", **rule_args(pattern), "reason": "testing", **more}
     result = await client.call_tool("add_resource_rule", args)
     assert not result.is_error, result.content
     return result.structured_content

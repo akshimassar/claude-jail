@@ -159,15 +159,15 @@ class Broker:
             result["body"] = text
         return result
 
-    async def add_resource_rule(self, resource: str, pattern: str, reason: str) -> dict:
+    async def add_resource_rule(self, resource: str, methods: list[str], path: str,
+                                reason: str) -> dict:
         """The tool add_resource_rule: its result, as SPEC.md gives it ({"outcome": ...})."""
         try:
             target, _ = self._resource(resource)
-            if len(pattern) > SHOWN_WHOLE_MAX:
-                raise Refused("bad_request",
-                              f"a pattern longer than {SHOWN_WHOLE_MAX} characters")
+            if len(path) > SHOWN_WHOLE_MAX:
+                raise Refused("bad_request", f"a path longer than {SHOWN_WHOLE_MAX} characters")
             try:
-                asked = Pattern.parse(pattern)
+                asked = Pattern.of(methods, path)
             except ValueError as e:
                 raise Refused("bad_request", str(e)) from None
             if not asked.path.startswith(target.path_prefix):
@@ -305,7 +305,10 @@ class Broker:
                      {"label": "Rule", "text": f"{entry.pattern}: ask each time", "whole": True}]
         else:
             title = f"Add a rule for {resource}?"
-            asked = [{"label": "Rule", "text": str(entry.pattern), "whole": True}]
+            methods = entry.pattern.method_text
+            asked = [{"label": "Methods", "text": "any" if methods == "*" else
+                      methods.replace(",", ", "), "whole": True},
+                     {"label": "Path", "text": entry.pattern.path, "whole": True}]
         return {
             "id": entry.id, "title": title,
             "waiting": len(self.waiting),

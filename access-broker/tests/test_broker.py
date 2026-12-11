@@ -99,9 +99,18 @@ async def test_ask_rule_asks_about_the_call(setup, service):
     # from the left: the earlier written-out segment decides, whatever follows
     ({"GET /api/cards/*": "allow", "GET /api/*/1": "deny"}, "GET", "/api/cards/1", "allow"),
     ({"* /api/cards/*": "allow", "GET /api/*/*": "deny"}, "GET", "/api/cards/1", "allow"),
-    # the same path: a written-out method decides
+    # the same path: fewer methods decide
     ({"* /api/cards/*": "deny", "GET /api/cards/*": "allow"}, "GET", "/api/cards/1", "allow"),
     ({"* /api/cards/*": "allow", "GET /api/cards/*": "deny"}, "GET", "/api/cards/1", "deny"),
+    ({"GET,POST /api/cards/*": "deny", "GET /api/cards/*": "allow"}, "GET", "/api/cards/1",
+     "allow"),
+    ({"GET,POST /api/cards/*": "allow", "* /api/cards/*": "deny"}, "POST", "/api/cards/1",
+     "allow"),
+    # as specific: the more cautious decides
+    ({"GET,POST /api/cards/*": "allow", "GET,PUT /api/cards/*": "deny"}, "GET", "/api/cards/1",
+     "deny"),
+    ({"GET,PUT /api/cards/*": "deny", "GET,POST /api/cards/*": "allow"}, "POST",
+     "/api/cards/1", "allow"),
 ])
 async def test_the_most_specific_rule_decides(setup, service, rules, method, path, decides):
     setup.rules({"planka": rules})
@@ -186,7 +195,7 @@ async def test_rule_prompt_shows_the_request(setup, service):
         await ask_rule(client, "PATCH /api/cards/*", reason="move cards between lists")
     (prompt,) = user.prompts
     assert keys(prompt) == RULE_KEYS and prompt["title"] == "Add a rule for planka?"
-    assert field(prompt, "Rule") == "PATCH /api/cards/*"
+    assert (field(prompt, "Methods"), field(prompt, "Path")) == ("PATCH", "/api/cards/*")
     assert field(prompt, "Reason") == "move cards between lists"
     assert "GET /api/boards/* | allow, global" in field(prompt, "Rules").split("\n")
     assert prompt["waiting"] == 1
@@ -230,6 +239,33 @@ async def test_ask_each_time(setup, service):
     assert [keys(p) for p in user.prompts] == [RULE_KEYS, CALL_KEYS]
 
 
+@pytest.mark.parametrize("pattern, call, covered", [
+    ("GET,POST /api/cards/*", ("POST", "/api/cards/1"), True),
+    ("GET,POST /api/cards/*", ("PUT", "/api/cards/1"), False),
+    ("* /api/cards/*", ("DELETE", "/api/cards/1"), True),
+])
+async def test_a_rule_covers_its_methods(setup, service, pattern, call, covered):
+    setup.rules({"planka": {pattern: "allow"}})
+    client, user = setup.session()
+    async with client:
+        result = await request(client, *call)
+    assert result["outcome"] == ("done" if covered else "rule_not_found")
+
+
+async def test_a_rule_of_several_methods_is_asked_and_stored_as_one(setup, service):
+    setup.rules({"planka": {"GET,POST /api/cards/*": "ask"}})
+    client, user = setup.session("gg")
+    async with client:
+        result = await ask_rule(client, "POST,GET /api/cards/*")
+        anything = await ask_rule(client, "* /api/boards/*")
+    first, second = user.prompts
+    assert field(first, "Methods") == "GET, POST" and field(second, "Methods") == "any"
+    assert result["rule"] == {"pattern": "GET,POST /api/cards/*", "kind": "allow",
+                              "scope": "global"}
+    assert setup.stored("global")["rules"] == {
+        "planka": {"GET,POST /api/cards/*": "allow", "* /api/boards/*": "allow"}}
+
+
 async def test_a_new_rule_replaces_the_one_with_its_pattern(setup, service):
     setup.rules({"planka": {"DELETE /api/cards/*": "ask", "GET /api/**": "allow"}})
     client, user = setup.session("g")
@@ -237,6 +273,15 @@ async def test_a_new_rule_replaces_the_one_with_its_pattern(setup, service):
         await ask_rule(client, "DELETE /api/cards/*")
     assert setup.stored("global")["rules"] == {
         "planka": {"DELETE /api/cards/*": "allow", "GET /api/**": "allow"}}
+
+
+async def test_a_new_rule_replaces_its_pattern_however_written(setup, service):
+    setup.rules({"planka": {"POST,GET /api/cards/*": "deny", "GET /api/**": "allow"}})
+    client, user = setup.session("g")
+    async with client:
+        await ask_rule(client, "GET,POST /api/cards/*")
+    assert setup.stored("global")["rules"] == {
+        "planka": {"GET,POST /api/cards/*": "allow", "GET /api/**": "allow"}}
 
 
 @pytest.mark.parametrize("key, outcome", [("x", "user_denied"), ("c", "correction_needed")])
@@ -374,21 +419,26 @@ async def test_invalid_calls(setup, service, change):
 
 @pytest.mark.parametrize("change", [
     {"resource": "grafana"},
-    {"pattern": "GET /api/card*"},
-    {"pattern": "GET /api/**/cards"},
-    {"pattern": "FETCH /api/**"},
-    {"pattern": "GET api/**"},
-    {"pattern": "/api/**"},
-    {"pattern": "GET /**"},
-    {"pattern": "* /other/**"},
-    {"pattern": "GET /api"},
-    {"pattern": "GET /api/cards/1" + "/*" * 150},
+    {"path": "/api/card*"},
+    {"path": "/api/**/cards"},
+    {"methods": ["FETCH"]},
+    {"methods": ["get"]},
+    {"methods": []},
+    {"methods": ["GET", "GET"]},
+    {"methods": ["*", "GET"]},
+    {"methods": "GET"},
+    {"path": "api/**"},
+    {"path": "/**"},
+    {"path": "/other/**"},
+    {"path": "/api"},
+    {"path": "/api/cards/1" + "/*" * 150},
     {"reason": None},
-    {"kind": "allow"},
+    {"pattern": "GET /api/**"},
 ])
 async def test_invalid_rule_requests(setup, service, change):
     client, user = setup.session("g")
-    args = {"resource": "planka", "pattern": "GET /api/**", "reason": "testing", **change}
+    args = {"resource": "planka", "methods": ["GET"], "path": "/api/**", "reason": "testing",
+            **change}
     args = {name: value for name, value in args.items() if value is not None}
     async with client:
         result = (await client.call_tool("add_resource_rule", args)).structured_content
@@ -572,6 +622,8 @@ async def test_null_body_is_no_body(setup, service):
     ("project", '{"rules": {"planka": ["GET /api/**"]}}'),
     ("project", '{"rules": {"planka": {"GET /api/card*": "allow"}}}'),
     ("project", '{"rules": {"planka": {"GET /api/**": "permit"}}}'),
+    ("project", '{"rules": {"planka": {"GET,POST /api/**": "allow",'
+                ' "POST,GET /api/**": "deny"}}}'),
     ("project", '{"rules": {"grafana": {"DELETE": "ask"}}}'),
     ("project", '{"resources": {"x": {"description": "d", "url": "http://h", "path_prefix": "/a/",'
                   ' "auth": {"header": "X Y", "value": "t"}}}}'),
@@ -711,9 +763,10 @@ async def test_a_long_reason_is_cut_and_call_and_rule_are_whole(setup, service):
         await ask_rule(client, pattern)
     call, rule = user.prompts
     assert len(field(call, "Reason")) < 500
-    assert field(call, "Call") == f"GET {path}" and field(rule, "Rule") == pattern
+    assert field(call, "Call") == f"GET {path}" and field(rule, "Path") == pattern.split(" ", 1)[1]
     for prompt in user.prompts:
-        assert all(f["whole"] for f in prompt["fields"] if f["label"] in ("Call", "Rule"))
+        assert all(f["whole"] for f in prompt["fields"]
+                   if f["label"] in ("Call", "Rule", "Methods", "Path"))
 
 
 # --- access_rules and the tools -------------------------------------------------
@@ -809,7 +862,7 @@ async def test_an_answer_never_reaches_a_request_whose_prompt_was_not_shown(setu
         user.broker.answer(asked, "p")  # to the request that is gone
         await asyncio.sleep(0.1)
         assert not second.done() and not setup.path("project").exists()
-        assert user.current["id"] != asked and field(user.current, "Rule") == "DELETE /api/**"
+        assert user.current["id"] != asked and field(user.current, "Path") == "/api/**"
         second.cancel()
 
 

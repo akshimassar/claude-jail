@@ -51,23 +51,26 @@ is.
 
 - Resource: a service the broker gives access to, known by a name (`planka`). A call to it is
   an HTTP request: a method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`) and a path.
-- Pattern: a class of calls to one resource, written `<method> <path pattern>`, e.g.
-  `PATCH /api/cards/*`. The method is one of the methods, or `*` for any. In the path, a
-  segment `*` stands for exactly one segment, and `**` as the last segment for any rest of
+- Pattern: a class of calls to one resource: a set of methods and a path pattern, written
+  `<methods> <path pattern>`, e.g. `GET,POST /api/cards/*`. The methods are one or more of
+  the methods, by commas, or `*` for all of them; their order does not matter. In the path,
+  a segment `*` stands for exactly one segment, and `**` as the last segment for any rest of
   the path, also none (`/api/**` covers everything under `/api/`). A wildcard as a part of a
   segment (`card*`) is not a pattern. The query string of a call takes no part in matching.
 - Rule: a pattern of a resource and what it says about the calls it covers: allow (made
   without asking), ask (the user is asked about each call) or deny (not made). A rule is
-  known by its resource and its pattern.
+  known by its resource and its pattern (its set of methods and its path).
 - Project (workdir): the directory the launcher runs Claude Code in.
 - Scope of a rule or a resource: the file it is in, the project's (`project`) or the global
   one (`global`).
 - The deciding rule of a call: of the rules that cover it, the most specific. The paths are
   compared segment by segment from the left: at the first place where they differ, a
   written-out segment is more specific than `*`, `*` more than `**`, and a path that ends
-  there more than one with `**` there. Where the paths are alike, a written-out method is
-  more specific than `*`. So `GET /api/cards/*` decides over `* /api/**` and over
-  `GET /api/*/1`, and `DELETE /api/**` over `* /api/**`.
+  there more than one with `**` there. Where the paths are alike, fewer methods are more
+  specific (`*` counts as all of them). Of rules still alike, the most cautious decides:
+  deny, then ask, then allow. So `GET /api/cards/*` decides over `* /api/**` and over
+  `GET /api/*/1`, `DELETE /api/**` over `* /api/**`, and for a `GET`, a deny rule
+  `GET,PUT /api/cards/*` over an allow rule `GET,POST /api/cards/*`.
 
 ### Tools
 
@@ -114,11 +117,11 @@ if the rules allow it.
   - `service_fail`: no response came. `reason`: `unreachable`, `timeout` (none within 30
     seconds) or `no_response`.
 
-`add_resource_rule(resource, pattern, reason)`: asks the user to add a rule with this
-pattern.
+`add_resource_rule(resource, methods, path, reason)`: asks the user to add a rule for these
+methods and this path pattern.
 
-- The pattern's path lies under the resource's path prefix. `reason` says what the rule is
-  for.
+- `methods` is a list of methods, e.g. `["GET", "POST"]`, or `["*"]` for all. `path` is a
+  path pattern under the resource's path prefix. `reason` says what the rule is for.
 - The user allows it in this project or globally, makes it an ask rule (global), denies it,
   or says it needs a correction. The rule is written to the settings file of its scope, in
   place of a rule with the same pattern there. (A global rule has no effect in a project
@@ -191,11 +194,11 @@ Claude's screen. Claude's screen keeps its size and keeps updating under and aro
 - The box's header asks the question ("Add a rule for planka?", "Allow a call to planka?"),
   with the number of waiting requests at its right end when there is more than one. The box
   shows what is asked: for a call, its method and path and the ask rule that decides on it;
-  for a new rule, its pattern. With it, the reason in the agent's words (wrapped between
-  words), and the rules in effect for the resource, one per row; the answers are listed with
-  their keys. The call and the pattern are always
-  shown whole, on as many rows as they take. In a pane too small for that or for the
-  answers, the box only says how large the pane has to be, and takes no answer until it is.
+  for a new rule, its methods and its path. With it, the reason in the agent's words
+  (wrapped between words), and the rules in effect for the resource, one per row; the
+  answers are listed with their keys. The call and the pattern are always shown whole, on as
+  many rows as they take. In a pane too small for that or for the answers, the box only
+  says how large the pane has to be, and takes no answer until it is.
   Text that comes from the agent is shown as text only: control characters are removed; of
   the reason and the rules, what does not fit is cut.
 - While the box is open, keys do not reach Claude. Only the answers below are taken, as
@@ -263,8 +266,10 @@ only.
   and `type`, the kind of access, of which `"http"` is the only one so far and the default.
   A project's own resources are available in that project only. The user puts a token in by
   editing the file.
-- `rules`: for each resource, its patterns with their kind (`allow`, `ask` or `deny`). Rules
-  of a resource that is not defined have no effect.
+- `rules`: for each resource, its patterns (e.g. `"GET,POST /api/cards/*"`) with their kind
+  (`allow`, `ask` or `deny`). Rules of a resource that is not defined have no effect. One
+  pattern written twice in a file (`"GET,POST /x"`, `"POST,GET /x"`) makes it unreadable; a
+  rule the broker writes replaces its pattern however it was written.
 - Merging: a resource is defined in one of the files only; a name defined in both is an
   error. The rules of both files apply; a rule of the project's file replaces the global rule
   with the same pattern.

@@ -49,26 +49,37 @@ class Call:
 
 @dataclass(frozen=True)
 class Pattern:
-    """A class of calls: "<method or *> <path with * and a final ** segments>"."""
-    method: str
+    """A class of calls: a set of methods (all of them: any method) and a path pattern, with
+    * and a final ** segments. Written "<methods, by commas, or *> <path>"."""
+    methods: frozenset[str]
     segments: tuple[str, ...]
+
+    @classmethod
+    def of(cls, methods: list[str], path: str) -> "Pattern":
+        """The pattern of *methods* (["*"]: any) and *path*; ValueError says what is wrong."""
+        if methods == [ONE]:
+            chosen = frozenset(METHODS)
+        elif not methods or len(set(methods)) != len(methods) \
+                or not all(method in METHODS for method in methods):
+            raise ValueError(f"the methods {methods!r} are not [\"*\"] or a set of "
+                             f"{', '.join(METHODS)}")
+        else:
+            chosen = frozenset(methods)
+        return cls(chosen, _segments(path, wildcards=True))
 
     @classmethod
     def parse(cls, text: str) -> "Pattern":
         """The pattern written as *text*; ValueError says what is wrong with it."""
-        method, space, path = text.partition(" ")
+        methods, space, path = text.partition(" ")
         if not space:
-            raise ValueError(f"the pattern {text!r} is not \"<method> <path>\"")
-        if method != ONE and method not in METHODS:
-            raise ValueError(f"the pattern {text!r}: the method is not * or one of "
-                             f"{', '.join(METHODS)}")
+            raise ValueError(f"the pattern {text!r} is not \"<methods> <path>\"")
         try:
-            return cls(method, _segments(path, wildcards=True))
+            return cls.of(methods.split(","), path)
         except ValueError as e:
             raise ValueError(f"the pattern {text!r}: {e}") from None
 
     def covers(self, call: Call) -> bool:
-        if self.method not in (ONE, call.method):
+        if call.method not in self.methods:
             return False
         open_ended = self.segments[-1] == REST
         fixed = self.segments[:-1] if open_ended else self.segments
@@ -82,16 +93,23 @@ class Pattern:
     def path(self) -> str:
         return "/" + "/".join(self.segments)
 
+    @property
+    def method_text(self) -> str:
+        """The methods as written: "*" for all, else by commas in the order of METHODS."""
+        if self.methods == frozenset(METHODS):
+            return ONE
+        return ",".join(method for method in METHODS if method in self.methods)
+
     def specificity(self) -> tuple:
         """Orders the patterns that cover one call, the most specific last: the path segment
         by segment from the left (a written-out segment before *, * before **, and a path that
-        ends before a ** at that place), then a written-out method before *. Two different
-        patterns that cover the same call never come out equal."""
+        ends before a ** at that place), then fewer methods before more. Patterns of the same
+        path with as many methods come out equal (see deciding)."""
         ranks = tuple(0 if s == REST else 1 if s == ONE else 2 for s in self.segments)
-        return ranks + (() if self.segments[-1] == REST else (3,)), self.method != ONE
+        return ranks + (() if self.segments[-1] == REST else (3,)), -len(self.methods)
 
     def __str__(self) -> str:
-        return f"{self.method} {self.path}"
+        return f"{self.method_text} {self.path}"
 
 
 @dataclass(frozen=True)
@@ -107,8 +125,13 @@ class Rule:
         return {"pattern": str(self.pattern), "kind": self.kind, "scope": self.scope}
 
 
+# How cautious a kind of rule is: of rules equally specific, the most cautious decides
+CAUTION = {"allow": 0, "ask": 1, "deny": 2}
+
+
 def deciding(rules: list[Rule], call: Call) -> Rule | None:
     """The rule of *rules* that decides on *call*: the most specific one that covers it
-    (Pattern.specificity). None when none covers it."""
+    (Pattern.specificity), of equally specific ones the most cautious (deny, then ask, then
+    allow). None when none covers it."""
     return max((rule for rule in rules if rule.pattern.covers(call)),
-               key=lambda rule: rule.pattern.specificity(), default=None)
+               key=lambda rule: (rule.pattern.specificity(), CAUTION[rule.kind]), default=None)
