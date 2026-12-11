@@ -35,3 +35,247 @@ Rationale: every service now has its own helper script, and the token sits in th
 Sharing a directory or port, or opening a host, takes a separate command run host-side. The
 broker puts all access behind one place where the user approves it, and keeps secrets out of
 the jail.
+
+## Spec: core, with Planka
+
+The first part of the broker: the requests, the rules, the approval menu and the settings,
+with Planka as the only resource installed. The existing helper (`planka-curl`) stays as it
+is.
+
+### Clients
+
+1. The agent: Claude Code in the jail, and its subagents. It uses the broker's tools.
+2. The user: answers in the approval menu, and edits the settings files.
+
+### Terms
+
+- Resource: a service the broker gives access to, known by a name (`planka`). A call to it is
+  an HTTP request: a method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`) and a path.
+- Pattern: a class of calls to one resource, written `<method> <path pattern>`, e.g.
+  `PATCH /api/cards/*`. The method is one of the methods, or `*` for any. In the path, a
+  segment `*` stands for exactly one segment, and `**` as the last segment for any rest of
+  the path, also none (`/api/**` covers everything under `/api/`). A wildcard as a part of a
+  segment (`card*`) is not a pattern. The query string of a call takes no part in matching.
+- Rule: a pattern of a resource and what it says about the calls it covers: allow (made
+  without asking), ask (the user is asked about each call) or deny (not made). A rule is
+  known by its resource and its pattern.
+- Project (workdir): the directory the launcher runs Claude Code in.
+- Scope of a rule or a resource: the file it is in, the project's (`project`) or the global
+  one (`global`).
+- The deciding rule of a call: of the rules that cover it, the most specific. The paths are
+  compared segment by segment from the left: at the first place where they differ, a
+  written-out segment is more specific than `*`, `*` more than `**`, and a path that ends
+  there more than one with `**` there. Where the paths are alike, a written-out method is
+  more specific than `*`. So `GET /api/cards/*` decides over `* /api/**` and over
+  `GET /api/*/1`, and `DELETE /api/**` over `* /api/**`.
+
+### Tools
+
+The broker is an MCP server named `access-broker`, present in every run of Claude the
+launcher starts on a terminal (see Processes and connections). It gives the agent no
+instructions beyond the tools' descriptions.
+
+Every result has an `outcome` that says what happened, and usually a `message` in words.
+These outcomes can come from every tool:
+
+- `resource_not_found`: no resource of that name.
+- `bad_request`: the request itself is wrong (arguments, method, path or pattern not
+  accepted, a path or pattern longer than 300 characters).
+- `broker_fail`: the broker could not do its part. A `reason` says which:
+  `settings_unreadable`, `settings_not_written`, `token_not_set` (the resource's token is
+  empty), `resource_changed` (the resource changed or went while the user was asked),
+  `file_not_saved` (the response file could not be made), `curl_not_run`.
+
+`list_resources(resource?)`: the resources (name, description, and `defined`: the scope of
+the file that defines it) and, for each or for the one named, the rules in effect: pattern,
+kind and scope. Outcome `done` with `resources`.
+
+`access_resource(resource, method, path, reason, query?, body?, to_file?)`: makes one call,
+if the rules allow it.
+
+- `path` starts with `/` and lies under the resource's path prefix (Planka: `/api/`). It is
+  taken as written: its segments consist of letters, digits and `-._~!$&'()+,;=:@`, and none
+  is empty, `.` or `..` (so no `%`, `?` or `#`). `query` is a map of names to values (a text,
+  a number, a truth value, or a list of them); `body` is a JSON value (not `null`: that
+  means no body).
+- `reason` says in a sentence what the call is for; the user sees it when asked.
+- The deciding rule says what happens: allow, the call is made; deny, it is not; ask, the
+  user is asked about this call (allow it once, or deny it). Without one, the call is not
+  made.
+- Outcomes:
+  - `done`: the call was made. With it come the HTTP `status`, and the response body as
+    text in `body`, or, when it is longer than 20000 characters or `to_file` is set, as
+    `body_file`: the path of a file in the sandbox's TMPDIR, made under a random name, kept
+    while the broker runs. An HTTP error status is `done` too: the service answered.
+  - `rule_not_found`: no rule covers the call. The rules in effect for the resource come
+    with it.
+  - `rule_denied`: a deny rule decides on the call; asking again does not help.
+  - `user_denied`: the user denied the call; it is not to be retried as it is.
+  - `service_fail`: no response came. `reason`: `unreachable`, `timeout` (none within 30
+    seconds) or `no_response`.
+
+`add_resource_rule(resource, pattern, reason)`: asks the user to add a rule with this
+pattern.
+
+- The pattern's path lies under the resource's path prefix. `reason` says what the rule is
+  for.
+- The user allows it in this project or globally, makes it an ask rule (global), denies it,
+  or says it needs a correction. The rule is written to the settings file of its scope, in
+  place of a rule with the same pattern there. (A global rule has no effect in a project
+  whose file has a rule with the same pattern.)
+- Outcomes: `added` with the `rule` (pattern, kind, scope); `user_denied` (not to be asked
+  again); `correction_needed` (the user wants the rule different: the agent works out with
+  the user how).
+
+Guarantees:
+
+1. The tokens are added on the host. They are in no tool result, no sandbox sees the files
+   they are in, and the request cannot set headers.
+2. A call goes only to the resource's own address; redirects are not followed.
+3. Every call is checked against the rules by its real method and path. What the agent
+   writes in `reason` cannot widen a rule, and a rule is added only by the user's answer.
+4. While the user has not answered, the tool call does not return: the agent waits, and
+   the broker sets no time limit. So that Claude Code keeps waiting too, the launcher
+   turns off, for the tool calls of every MCP server in the sandbox, the move to the
+   background after 2 minutes and the end after 30 minutes without progress; Claude
+   Code's own limit of about 28 hours for a tool call stays.
+5. Only the sandbox of its own launcher reaches a broker: the socket is outside the
+   directory the sandboxes of one project share, and only that sandbox is given it.
+
+### Processes and connections
+
+Participants:
+
+1. The launcher (`claude`), on the host: it starts everything below and draws the dialog
+   box.
+2. The broker: runs on the host inside the launcher's process, in a thread of its own. Each
+   launcher (each instance) has one.
+3. The sandbox, in which Claude Code runs.
+4. `socat`, in the sandbox: the relay Claude Code starts to reach the broker.
+
+Start, before Claude Code's first run:
+
+1. The launcher starts the broker. The broker reads the settings, and creates the socket
+   `/tmp/<jail name>.sock` (only the user may connect) and listens on it. When it cannot (the
+   settings cannot be read, the socket cannot be made, the broker is not installed), the
+   launcher says why in a line on the terminal and Claude Code runs without a broker.
+
+Each run of Claude Code:
+
+1. The launcher starts the sandbox with Claude Code. Its command line gives Claude Code, as
+   JSON (`--mcp-config`), the MCP server `access-broker` and how to reach it: `socat STDIO
+   UNIX-CONNECT:/tmp/<jail name>.sock`. It also gives firejail the socket for this sandbox
+   only, and sets the two time limits off (guarantee 4).
+2. Claude Code starts `socat`, which connects to the socket; through it, Claude Code calls
+   the broker's tools.
+3. The broker hands the launcher what the dialog box is to show, and the launcher hands the
+   broker the user's answer, within the launcher's process.
+4. When Claude Code ends or is restarted, its connection ends, and with it the requests it
+   was waiting on; the dialog box goes. The broker keeps running for the next run, with its
+   socket.
+
+A run without a terminal (as with piped output) and a subcommand have no broker: nobody could
+answer.
+
+End: when the launcher ends, so does the broker: the connections end, and the socket and the
+response files are removed. A broker that ends on its own, by an error, ends its requests and
+its dialog box; Claude Code's calls to it fail from then on. The launcher starts a new one
+with the next run of Claude Code, and says so in a line on the terminal.
+
+### Approval menu
+
+When the user has to be asked, the menu opens at once in the pane of that instance: a box at
+the top centre, drawn over Claude's screen. Claude's screen keeps its size and keeps updating
+under and around the box.
+
+- The box shows the resource and what is asked: for a call, its method and path and the ask
+  rule that decides on it; for a new rule, its pattern. With it, the reason in the agent's
+  words, and the rules in effect for the resource. The call and the pattern are always
+  shown whole, on as many rows as they take. In a pane too small for that or for the
+  answers, the box only says how large the pane has to be, and takes no answer until it is.
+  Text that comes from the agent is shown as text only: control characters are removed; of
+  the reason and the rules, what does not fit is cut.
+- While the box is open, keys do not reach Claude. Only the answers below are taken, as
+  small letters; other keys do nothing. An answer counts only after half a second without a
+  key since the box appeared, so that what is being typed to Claude as the box comes up is
+  no answer; the same holds when the box appears again, or what it asks changes. The
+  launcher's own keys (Ctrl-E, Ctrl-S, Ctrl-R) work as always; while the launcher's menu is
+  up, or the pane is hidden behind another instance, the box is not shown and comes back
+  after it.
+- Answers for a call an ask rule decides on: a makes the call, this once; x denies it
+  (`user_denied`).
+- Answers for a new rule:
+
+  | Key | Answer | Rule added | Outcome |
+  |-----|--------|------------|---------|
+  | p | allow in this project (workdir) | allow, project | `added` |
+  | g | allow globally | allow, global | `added` |
+  | a | ask each time | ask, global | `added` |
+  | x | deny | none | `user_denied` |
+  | c | correction needed | none | `correction_needed` |
+
+- Several requests wait in the order they came, one box at a time; the box says how many.
+  A waiting call follows the settings: when a rule added meanwhile (by an answer, in
+  another launcher, or by hand) decides on it other than ask, it is done with as that rule
+  says, without being asked; a call is made to the resource as it is defined when the user
+  answers, and a request whose resource is no longer defined ends (`broker_fail`,
+  `resource_changed`).
+- While a request waits, the instance's icon is ❓, as for Claude's own questions; after
+  it, the icon is what it would be without the request. The sandbox freezes when idle as
+  always; a request that came before the freeze stays in its box; answering it thaws the
+  sandbox, and so does its end in another way.
+- When Claude ends or cancels a call, the waiting request is dropped.
+
+### Settings
+
+Two files, both JSON objects with the sections `resources` and `rules`:
+
+- the global one, `~/.claude-code/access.json` (installed with Planka where there is none;
+  never replaced);
+- the project's, `~/.claude-code/projects/<the project directory's path, / as _>.json`
+  (for `/home/user/app`: `_home_user_app.json`). Two projects whose paths differ only in
+  `/` against `_` (`/home/a_b`, `/home/a/b`) share one file.
+
+No sandbox sees either: they hold the tokens. The broker writes them readable by the user
+only.
+
+```json
+{
+  "resources": {
+    "planka": {
+      "type": "http", "description": "Planka, the task tracker",
+      "url": "http://localhost:1337", "path_prefix": "/api/",
+      "auth": {"header": "X-Api-Key", "value": "<the token>"}
+    }
+  },
+  "rules": {
+    "planka": {"GET /api/**": "allow", "DELETE /api/**": "ask", "DELETE /api/boards/*": "deny"}
+  }
+}
+```
+
+- `resources`: for each name, `description`, `url` (the service's address:
+  `http(s)://host[:port]`, nothing more) and `path_prefix`; optionally `auth`, the header
+  that carries the token on every call (`header`: its name; `value`: its text, on one line),
+  and `type`, the kind of access, of which `"http"` is the only one so far and the default.
+  A project's own resources are available in that project only. The user puts a token in by
+  editing the file.
+- `rules`: for each resource, its patterns with their kind (`allow`, `ask` or `deny`). Rules
+  of a resource that is not defined have no effect.
+- Merging: a resource is defined in one of the files only; a name defined in both is an
+  error. The rules of both files apply; a rule of the project's file replaces the global rule
+  with the same pattern.
+- The broker reads the files for every request, so an edit takes effect at once; a call that
+  waits for an answer follows it within seconds. A missing or empty file means no settings.
+  When a file cannot be read as the above, or the files clash, the broker does not start;
+  when that happens later, no new request is served (`broker_fail`, `settings_unreadable`)
+  until it is fixed, and the waiting ones wait on.
+- A rule is written into the file in place: a broker that ends in the middle of writing
+  (the launcher killed) can leave the file empty or cut off, to be repaired by hand.
+
+### Out of scope
+
+Other kinds of access, the work setup, the desktop app, removing `planka-curl`, rules for the
+session only, an interface for viewing and changing the settings, instructions that tell the
+agent how to use the broker, request bodies other than JSON, and showing the request body in
+the menu.

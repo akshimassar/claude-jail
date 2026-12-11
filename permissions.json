@@ -1,5 +1,8 @@
 {
   "permissions": {
+    "allow": [
+      "mcp__access-broker"
+    ],
     "ask": [
       "Artifact",
       "mcp__claude_ai_Claude_Docs"

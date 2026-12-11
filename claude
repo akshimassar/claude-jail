@@ -92,6 +92,25 @@ which Claude Code starts as a new turn right after the Stop; the event does not 
 Stop only while no background task (shell or subagent) has status running, else it cancels a
 freeze still due. This is on top of QUIET and IDLE. Output in HOOK_DELAY is claude still
 drawing, so it is skipped: the last status update and the suggested next prompt.
+Access broker (access-broker/SPEC.md): the launcher runs the broker in a thread of its own
+(access_broker.service, from the package in BROKER_DIR), started before claude's first run and
+kept across its restarts; one that has ended is started again with the next run, and one that
+is not installed or does not start is reported in a [launcher] line. Claude reaches it as the
+MCP server access-broker (named in the JSON passed with --mcp-config): socat in the sandbox
+connects to the broker's socket, /tmp/<jail name>.sock, which only this sandbox sees. Its settings
+(~/.claude-code/access.json, ~/.claude-code/projects/) hold tokens; no sandbox sees them. When
+the broker has a request for
+the user, its prompt shows as a box at the top centre, over claude's screen, which keeps its size
+and keeps updating (the box is drawn into claude's output: all of it passes through the box's
+Overlay). While the box is up, keys do not reach claude: the answers are small letters (the box
+lists them; none counts within half a second of the box appearing, again too, or of another
+key), Ctrl-E, Ctrl-S and Ctrl-R work as always, other keys do nothing. The box is not
+shown while the menu is up or the pane is hidden, and comes back after. The instance's icon is ❓
+meanwhile. A freeze leaves the box up, and an answer thaws. When the box goes, claude is made to
+redraw (one column narrower, then the real size, as after a thaw with a resize). So that claude
+waits for the answer as long as it takes, its MCP tool calls (of every server) neither move to
+the background nor end for lack of progress.
+
 Claude starts with --continue (the last conversation in this directory) when
 there is one (a transcript in ~/.claude/projects/<dir>). When claude exits, nothing happens
 until a key: Enter restarts it with --continue, n starts a new conversation, q quits. If the
@@ -165,6 +184,9 @@ SUBCOMMANDS = {"auth", "auto-mode", "doctor", "gateway", "import", "mcp", "plugi
 
 home = Path.home().resolve()
 CLAUDE_BIN = str(home / "local" / "bin" / "claude-bin")
+# The access broker's package (access-broker/ in the sources), not visible in the sandbox;
+# imported only for a run that has a broker (start_broker): the MCP SDK takes a while to load
+BROKER_DIR = home / ".claude-code" / "access-broker"
 cwd = Path.cwd().resolve()
 
 
@@ -493,8 +515,12 @@ events_path = None
 clipboard_path = None
 
 
-def build_cmd(args):
-    """The sandbox command line, running claude-bin with *args*."""
+def build_cmd(args, mcp_config=None):
+    """The sandbox command line, running claude-bin with *args*; with *mcp_config*, Claude
+    Code's MCP configuration (JSON) that names the access broker, when one runs for it."""
+    if mcp_config:
+        # Last: the option takes all arguments up to the next option
+        args = [*args, "--mcp-config", mcp_config]
     if has_explicit_target:
         claude_cmd = " ".join([shlex.quote(CLAUDE_BIN),
                                *(shlex.quote(arg) for arg in args)])
@@ -515,10 +541,16 @@ def build_cmd(args):
         f"--env=TMPDIR={jail_tmp}",
         f"--whitelist={from_host}",
         f"--read-only={from_host}",
+        *([f"--whitelist={broker_socket}"] if mcp_config else []),
         *([f"--env=CLAUDE_LAUNCHER_EVENTS={events_path}"] if events_path else []),
         *([f"--env=CLAUDE_LAUNCHER_CLIPBOARD={clipboard_path}"] if clipboard_path else []),
         # Full-screen mode always: without it, a start can fall back to the classic one
         "--env=CLAUDE_CODE_NO_FLICKER=1",
+        # A tool call of the access broker waits for the user's answer, however long: no move
+        # to the background (after 2 minutes), no end without progress (after 30). The
+        # settings are Claude Code's, so they hold for the calls of every MCP server
+        *(["--env=CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0",
+           "--env=CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0"] if mcp_config else []),
         "--",
         *tail,
     ]
@@ -564,6 +596,13 @@ events_fd = os.open(events_path, os.O_RDWR | os.O_NONBLOCK)
 clipboard_path = from_host / f"{jail_name}.clipboard-image"
 tmux_pane = os.environ.get("TMUX_PANE")
 keylog = os.environ.get("CLAUDE_KEYLOG") == "1"
+# The access broker: its socket, which this sandbox connects to, outside TMPDIR so that the
+# other instances' sandboxes do not see it (a short name: a socket's path is limited); Claude
+# Code's MCP configuration naming it, given on its command line. The response bodies it gives
+# as files go to TMPDIR.
+broker_socket = Path("/tmp") / f"{jail_name}.sock"
+broker_mcp_config = json.dumps({"mcpServers": {"access-broker": {
+    "type": "stdio", "command": "socat", "args": ["STDIO", f"UNIX-CONNECT:{broker_socket}"]}}})
 
 # DEC private modes in claude's output: ESC [ ? n ; ... h|l
 MODE_RE = re.compile(rb"\x1b\[\?([0-9;]*)([hl])")
@@ -660,6 +699,52 @@ def message(text):
 
 def winsize():
     return fcntl.ioctl(in_fd, termios.TIOCGWINSZ, b"\0" * 8)
+
+
+def term_size():
+    """The terminal's (rows, columns)."""
+    rows, cols = (int.from_bytes(winsize()[i:i + 2], "little") for i in (0, 2))
+    return rows or 24, cols or 80
+
+
+# The access broker running in this launcher (start_broker), if any, and its package's
+# modules, once imported
+broker = None
+broker_box = broker_service = None
+
+
+def start_broker():
+    """The access broker for the next run of claude, and Claude Code's MCP configuration that
+    names it: the one running, or a new one when none runs (the first run, or the one before
+    ended). (None, None) without one (not installed, or it does not start), which a line on
+    the terminal says."""
+    global broker, broker_box, broker_service
+    if not broker_service:
+        sys.path.append(str(BROKER_DIR))
+        try:
+            from access_broker import box as broker_box, service as broker_service
+        except Exception as e:  # not installed (whole), the MCP SDK missing or of another version
+            sys.path.remove(str(BROKER_DIR))
+            broker_box = broker_service = None
+            message(f"no access broker in this run: it cannot be loaded from {BROKER_DIR} "
+                    f"({type(e).__name__}: {e})")
+            return None, None
+    if broker and broker.thread.is_alive():
+        return broker, broker_mcp_config
+    if broker:
+        message(f"the access broker had ended ({broker.error or 'no reason given'}); "
+                f"starting it again")
+        broker.stop()
+        broker = None
+    try:
+        broker = broker_service.Service(broker_socket, work_dir, jail_tmp,
+                                        log=lambda text: log(f"access broker: {text}"))
+    except (broker_service.StartError, OSError) as e:
+        log(f"access broker: not started: {e}")
+        message(f"no access broker in this run: {e}")
+        return None, None
+    log("access broker: started")
+    return broker, broker_mcp_config
 
 
 def systemctl(*args):
@@ -834,6 +919,8 @@ PANE_PENDING = "@claude-pending"
 # The icon for each hook event, as hook_event_name gives it; for PreToolUse, by tool_name
 PENDING_ICONS = {"Stop": "💡", "StopFailure": "❗", "PermissionRequest": "❓",
                  "AskUserQuestion": "❓"}
+# And while the access broker asks the user
+BROKER_ICON = "❓"
 # One icon per instance, for the session name in the terminal title and the status bar: the
 # pending-review one, else "⏰" for the autonomous agent, else "🗿" when more than one runs
 MARKS = "#{W:#{P:#{?#{" + PANE_MARK + "},x,}}}"
@@ -1093,7 +1180,10 @@ signal.signal(signal.SIGHUP, on_term)
 class Run:
     """One run of the sandbox, on its own pty."""
 
-    def __init__(self, cmd):
+    def __init__(self, cmd, broker=None):
+        """Run the sandbox command *cmd*; *broker* is the access broker it reaches, if
+        any."""
+        self.broker = broker
         self.master, slave = pty.openpty()
         fcntl.ioctl(self.master, termios.TIOCSWINSZ, winsize())
 
@@ -1124,6 +1214,7 @@ class Run:
         self.next_check = 0
         self.events = bytearray()   # the hooks' input, up to an incomplete line
         self.pending = None         # this instance's pending-review icon
+        self.icon = None            # the icon shown: that one, or the access broker's
         self.hook_freeze = None     # (when, rule) after a hook that freezes (HOOK_DELAY + HOOK_QUIET)
         self.hook_icon = None       # the icon hook_freeze shows
         self.hook_watch = 0         # from then on, output cancels hook_freeze
@@ -1131,6 +1222,10 @@ class Run:
         self.resets = {"input": 0, "output": 0}  # QUIET timer resets not logged yet
         self.resets_logged = 0      # when they were last logged
         self.credit = None          # autonomous credit time left (autonomous agent: menu a)
+        # Draws the box of the access broker's prompt into claude's output, and holds the
+        # prompt
+        self.overlay = broker_box.Overlay(term_size) if broker else None
+        self.box_seen = False       # the box was up, the last time track_box looked
         self.set_credit(None)
         log(f"started pid {self.proc.pid}")
 
@@ -1165,12 +1260,19 @@ class Run:
             if self.dropped or len(self.held) + len(data) > HIDDEN_HOLD:
                 self.dropped = True
                 self.held.clear()
+                if self.overlay:
+                    self.overlay.forget_stream()
             else:
                 self.held += data
         elif self.covered or self.menu:
             self.held += data
         else:
-            term_write(data)
+            self.show_output(data)
+
+    def show_output(self, data):
+        """Claude's output to the terminal: all of it goes through here, in order, so that
+        the access broker's box stays over it."""
+        term_write(self.overlay.feed(data) if self.overlay else data)
 
     def read_output(self):
         """Pass on what claude wrote. False when the pty is closed (claude is gone)."""
@@ -1248,8 +1350,15 @@ class Run:
             log(f"quiet rule {'off' if on else 'on again'}: {reason}")
 
     def set_pending(self, icon):
-        if icon != self.pending:
-            self.pending = icon
+        self.pending = icon
+        self.show_icon()
+
+    def show_icon(self):
+        """Show this instance's icon: the access broker's while its prompt waits (whatever the
+        hooks report meanwhile, and Ctrl-R), else the pending-review one."""
+        icon = BROKER_ICON if self.prompt else self.pending
+        if icon != self.icon:
+            self.icon = icon
             mark_pending(icon)
 
     # --- input ----------------------------------------------------------------
@@ -1274,14 +1383,10 @@ class Run:
             self.open_menu()
         if self.menu:
             return self.menu_key(data)
-        if self.frozen and data in MENU_KEYS:
-            self.menu_due = time.monotonic() + MENU_WAIT  # Ctrl-E does not thaw
+        if self.prompt and not self.hidden:
+            self.launcher_key(data) or self.box_key(data)
             return None
-        if self.frozen and data in COPY_KEYS:
-            copy_buffer()  # Ctrl-S does not thaw
-            return None
-        if self.frozen and data in READ_KEYS:
-            self.set_pending(None)  # Ctrl-R does not thaw
+        if self.frozen and self.launcher_key(data):  # these do not thaw
             return None
         if self.frozen:
             self.thaw(f"input {bytes(data[:16])!r}")  # then the key is passed on as usual,
@@ -1337,6 +1442,86 @@ class Run:
             return
         del self.to_child[:n]
 
+    def launcher_key(self, data):
+        """Act on *data* when it is Ctrl-E, Ctrl-S or Ctrl-R, the launcher's keys that work
+        while keys do not reach claude (frozen, the access broker's box up); whether it was."""
+        if data in MENU_KEYS:
+            self.menu_due = time.monotonic() + MENU_WAIT
+        elif data in COPY_KEYS:
+            copy_buffer()
+        elif data in READ_KEYS:
+            self.set_pending(None)
+        else:
+            return False
+        return True
+
+    # --- access broker --------------------------------------------------------
+
+    @property
+    def prompt(self):
+        """The access broker's prompt for the user, which the box shows (None: none)."""
+        return self.overlay.prompt if self.overlay else None
+
+    def read_broker(self):
+        """Take the prompts that came from the broker; False when it has ended (it is started
+        again with the next run)."""
+        prompts, alive = self.broker.read()
+        for prompt in prompts:
+            self.set_prompt(prompt)
+        if not alive:
+            log(f"access broker: ended ({self.broker.error})")
+        return alive
+
+    def set_prompt(self, prompt):
+        """The broker's prompt for the user changed (None: it has none any more)."""
+        if prompt and (not self.prompt or prompt["id"] != self.prompt["id"]):
+            log(f"access request {prompt['id']}: {prompt['title']}"
+                + "".join(f" {field['text']}" for field in prompt["fields"][:1]))
+        ended = self.prompt and (not prompt or prompt["id"] != self.prompt["id"])
+        self.overlay.prompt = prompt
+        if ended and self.frozen:
+            # Not by an answer here: claude has to take the result, and to redraw under the box
+            self.thaw("access request ended")
+        self.show_icon()
+        self.sync_box()
+
+    def track_box(self):
+        """Notice the box coming up again (after the menu, a hidden pane): no key typed
+        meanwhile answers it. Called before each look at the keys."""
+        seen = bool(self.prompt) and not self.menu and not self.hidden
+        if seen and not self.box_seen:
+            self.overlay.restart_quiet()
+        self.box_seen = seen
+
+    def sync_box(self):
+        """Bring the screen in line with the prompt: draw its box, and make claude redraw
+        what a box that is gone, or was higher, leaves behind. Not while the menu is up or
+        the pane is hidden: called again after."""
+        if not self.overlay or self.menu or self.hidden:
+            return
+        term_write(self.overlay.paint())
+        if self.overlay.take_remains():
+            if self.frozen:
+                self.resized = True  # the thaw makes it redraw
+            else:
+                self.nudge()
+
+    def box_key(self, data):
+        """A key while the box is up: an answer to the prompt; any other does nothing."""
+        key = self.overlay.answer_key(bytes(data))
+        if not key:
+            return
+        if self.frozen:
+            self.thaw("access request answered")
+        log(f"access request {self.prompt['id']}: answer {key}")
+        self.broker.answer(self.prompt["id"], key)
+
+    def forget_prompt(self):
+        """Claude ends: the requests it made end with it, the box goes."""
+        if self.overlay:
+            self.overlay.prompt = None
+            self.show_icon()
+
     # --- freeze ---------------------------------------------------------------
 
     def draw_cover(self):
@@ -1387,7 +1572,7 @@ class Run:
             return  # when the pane shows
         held, self.held = bytes(self.held), bytearray()
         if held:
-            term_write(held)
+            self.show_output(held)
 
     def uncover(self):
         if self.covered and not self.menu:  # with the menu up: when it closes
@@ -1396,6 +1581,7 @@ class Run:
             self.saved = None
             term_write(b"\x1b[%d;1H\x1b[0m\x1b[2K%s\x1b[0m\x1b[%d;%dH" % (y + 1, line, y + 1, x + 1))
             self.flush_held()
+            self.sync_box()
 
     # --- menu -----------------------------------------------------------------
 
@@ -1490,6 +1676,7 @@ class Run:
             self.draw_cover()  # again, in case the window was resized meanwhile
         else:
             self.uncover()  # thawed from outside while the menu was up
+        self.sync_box()
 
     def set_credit(self, credit):
         """The autonomous credit time (None: the autonomous agent is off, the rules are QUIET and
@@ -1640,6 +1827,7 @@ class Run:
             self.draw_cover()
         if self.menu:
             self.draw_menu()
+        self.sync_box()
 
     def show_held(self):
         """The pane shows again: what claude wrote while it was hidden, then the FROZEN line if
@@ -1681,7 +1869,10 @@ class Run:
         """Run until claude exits ("exit"), the menu restarts it ("restart", "new": without
         resuming) or quits ("quit")."""
         open_ = True
+        broker_fd = self.broker.fileno() if self.broker else None
         while True:
+            if self.overlay:
+                self.track_box()
             now = time.monotonic()
             if self.frozen:
                 due = self.next_check
@@ -1692,7 +1883,8 @@ class Run:
                 due = None if d is None or self.menu_due else d[0]
             due = min([t for t in (due, self.menu_due, self.resize_due) if t], default=None)
             timeout = None if due is None else max(0, due - now)
-            rlist = [in_fd, wake_r, events_fd] + ([self.master] if open_ else [])
+            rlist = [in_fd, wake_r, events_fd] + ([self.master] if open_ else []) \
+                + ([broker_fd] if broker_fd is not None else [])
             wlist = [self.master] if open_ and self.to_child and not self.frozen else []
             r, w, _ = select.select(rlist, wlist, [], 1 if not open_ else timeout)
             if wake_r in r:
@@ -1708,9 +1900,13 @@ class Run:
                 self.draw_menu()  # the status came in
             if events_fd in r:
                 self.read_events()
+            if broker_fd in r and not self.read_broker():
+                broker_fd = None
             if self.master in r and not self.read_output():
                 open_ = False
             if in_fd in r:
+                if self.overlay:
+                    self.track_box()  # the menu or the pane may have changed since the top
                 data = os.read(in_fd, 65536)
                 if not data:  # the terminal is gone
                     raise SystemExit(0)
@@ -1754,6 +1950,7 @@ class Run:
                 log("did not stop on SIGTERM: killing the scope")
                 systemctl("kill", "--signal=KILL", unit)
                 self.proc.wait(STOP_TIMEOUT)
+        self.forget_prompt()  # first: claude's last output gets no box
         self.read_output()
         os.close(self.master)
 
@@ -1800,7 +1997,10 @@ try:
                f"buffer to X, Ctrl-R: mark as read\r\n")
     args = first_args
     while True:
-        run = Run(build_cmd(args))
+        # The broker first: claude connects to it when it starts, and is told of it only
+        # when it listens
+        run_broker, mcp_config = start_broker()
+        run = Run(build_cmd(args, mcp_config), run_broker)
         refresh_access()  # each start is a new sandbox
         action = run.loop()
         others = stop_others() if action == "quit" else []  # they stop while this one does
@@ -1842,6 +2042,8 @@ finally:
     if run is not None:
         run.stop()
         run.reset_terminal()
+    if broker:
+        broker.stop(STOP_TIMEOUT)
     termios.tcsetattr(in_fd, termios.TCSADRAIN, old_tty)
     mark_pane(False)
 if close_pane and tmux_pane:

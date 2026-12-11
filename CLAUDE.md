@@ -10,6 +10,22 @@ instead of proposing changes.
   jail-bin/ (utilities only the jail uses, installed to ~/.claude-code/bin, read-only in the jail and first in its PATH via claude-bin; xclip: serves the image the launcher saves on Ctrl-V), claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), claude-global.md, statusline-command.sh, grafana-dashboard-rules.md (installed to ~/.claude), install-settings (+ automode.json: auto mode
   classifier sections, permissions.json: permission rules, settings.json: other settings, all
   installed into ~/.claude/settings.json).
+- Access broker in `access-broker/`: the MCP server on the host through which the agent asks for
+  access to what is outside the sandbox, and the user approves in a box the launcher draws over
+  claude's screen. SPEC.md has the Brief of the whole and the Spec of each part built so far;
+  the package access_broker/ is installed to ~/.claude-code/access-broker (each file listed
+  in the FILES table of install-claude.sh).
+  The settings are ~/.claude-code/access.json (global; access.json here is its first content,
+  installed by the SEEDS table only where there is none; the user adds the tokens) and
+  ~/.claude-code/projects/<project path, / as _>.json, each with the resources (with their
+  tokens) and the rules; no sandbox sees them, and the broker writes the rules the user
+  approves into them. The launcher (`claude`) imports the installed package and runs the
+  broker in a thread of its own (service.py), one per launcher, its socket /tmp/<jail
+  name>.sock seen only by that launcher's sandbox; box.py draws the dialog box. Tests:
+  `python3 -m pytest` in `access-broker/`; what the launcher itself does with them (keys held
+  back, the menu, freeze, the socket in the sandbox) is checked by hand. It needs the
+  MCP Python SDK 2.x and jsonschema on the host (Arch: python-mcp, python-jsonschema), and socat
+  in the sandbox.
 - Claude desktop app in `desktop/`: install-claude-desktop.sh (also run by the home install-claude.sh)
   unpacks the official .deb pinned in `version` into ~/claude-desktop/install/<version>, with a
   `current` symlink; `--bump` re-pins from the signed apt index (key.asc). It also installs

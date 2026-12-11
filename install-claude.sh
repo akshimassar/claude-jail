@@ -11,6 +11,8 @@
 # in hosts-cache.ini (untracked, next to this script) and used for a host that does not
 # resolve (e.g. a printer switched off); if the render fails (a host neither resolves nor is
 # saved, a variable is missing), that file is skipped.
+# Files of the user's own that programs also write (SEEDS) are installed only where there is
+# none yet, never replaced.
 # Files no longer installed (OBSOLETE) are removed after asking, kept as a backup.
 # Then install automode.json, permissions.json and settings.json (those that exist) into
 # ~/.claude/settings.json (install-settings: diff, ask, backup; asks before deleting permission
@@ -50,6 +52,14 @@ non-local.net         $FJ_DIR  644
 non-local-and-ha.net.in $FJ_DIR 644 non-local-and-ha.net
 non-local6.net        $FJ_DIR  644
 dynamic-hosts         $HOME/.config/claude-access 644
+access-broker/access_broker/__init__.py $HOME/.claude-code/access-broker/access_broker 644 __init__.py
+access-broker/access_broker/rules.py $HOME/.claude-code/access-broker/access_broker 644 rules.py
+access-broker/access_broker/settings.py $HOME/.claude-code/access-broker/access_broker 644 settings.py
+access-broker/access_broker/curl.py $HOME/.claude-code/access-broker/access_broker 644 curl.py
+access-broker/access_broker/broker.py $HOME/.claude-code/access-broker/access_broker 644 broker.py
+access-broker/access_broker/server.py $HOME/.claude-code/access-broker/access_broker 644 server.py
+access-broker/access_broker/service.py $HOME/.claude-code/access-broker/access_broker 644 service.py
+access-broker/access_broker/box.py $HOME/.claude-code/access-broker/access_broker 644 box.py
 claude-global.md      $HOME/.claude 644 CLAUDE.md
 statusline-command.sh $HOME/.claude 644
 grafana-dashboard-rules.md $HOME/.claude 644
@@ -153,6 +163,26 @@ while read -r name dir mode dest <&3; do
   install_one "$name" "$dir" "$mode" $dest
 done 3<<EOF
 $FILES
+EOF
+
+# name  destination dir  mode  [installed name]: the user's own files, which programs also
+# write: installed only where there is none yet, never replaced
+SEEDS="
+access-broker/access.json $HOME/.claude-code 600 access.json
+"
+
+while read -r name dir mode dest <&3; do
+  [ -n "$name" ] || continue
+  dst="$dir/${dest:-$name}"
+  if [ -e "$dst" ]; then
+    echo "kept       $dst (yours)"
+  else
+    mkdir -p "$dir"
+    install -m "$mode" "$SRC/$name" "$dst"
+    echo "installed  $dst"
+  fi
+done 3<<EOF
+$SEEDS
 EOF
 
 # name  directory: files an earlier version installed, no longer used
