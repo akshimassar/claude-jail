@@ -115,8 +115,9 @@ Claude starts with --continue (the last conversation in this directory) when
 there is one (a transcript in ~/.claude/projects/<dir>). When claude exits, nothing happens
 until a key: Enter restarts it with --continue, n starts a new conversation, q quits. If the
 command line already has -c/--continue or -r/--resume, it is used unchanged. Events and claude's
-screen mode switches are logged to TMPDIR/launcher.log; with CLAUDE_KEYLOG=1 in the environment,
-every input chunk too (all that is typed, so off by default).
+screen mode switches are logged to ~/.claude-code/logs/<jail name>.log, which no sandbox sees (in
+TMPDIR the sandbox could put a link there and have the log written into a host file); with
+CLAUDE_KEYLOG=1 in the environment, every input chunk too (all that is typed, so off by default).
 
 Claude Code subcommands (SUBCOMMANDS, as the first argument: claude mcp list, ...) run in a
 sandbox of their own (ai-<name>-cmd), in the foreground, without tmux, keys or restarts. A
@@ -586,7 +587,8 @@ if not sys.stdin.isatty() or not sys.stdout.isatty():
 # ---------------------------------------------------------------------------
 unit = f"{jail_name}.scope"
 in_fd, out_fd = sys.stdin.fileno(), sys.stdout.fileno()
-log_path = jail_tmp / "launcher.log"
+log_path = home / ".claude-code" / "logs" / f"{jail_name}.log"
+log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 # The hooks' named pipe, made anew at each start. Opened read-write, so it never
 # reads end-of-file and a hook's open never waits.
 events_path = jail_tmp / f"{jail_name}.events"
