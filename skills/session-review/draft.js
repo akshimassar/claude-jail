@@ -9,9 +9,10 @@ export const meta = {
 }
 
 // args: {briefs: [{id, title, problem, fix, comment, refs: [problem refs], goodRefs: [refs]}],
-// baseDir: copies of the current rules (CLAUDE.md, skills/<name>/SKILL.md), workDir: where
-// drafts/<id>/ and rules/ are written, extractDir: the dialogue extracts, agents: max agents
-// running at once, rounds: max draft rounds per incident}
+// baseDir: copies of the current rules (CLAUDE.md, skills/<name>/SKILL.md, projects/<project>/),
+// workDir: where drafts/<id>/ and rules/ are written, extractDir: the dialogue extracts,
+// projects: {session id: project}, model: the model replays run on, agents: max agents running
+// at once, rounds: max draft rounds per incident}
 
 // At most args.agents agents run at once. Workflow scripts can't import modules, so find.js and
 // draft.js each carry a copy of this limiter.
@@ -31,16 +32,26 @@ const ROUNDS = args.rounds || 3
 
 const split = ref => {
   const i = ref.lastIndexOf(':')
-  return { file: `${args.extractDir}/${ref.slice(0, i)}.jsonl`, line: Number(ref.slice(i + 1)) }
+  const session = ref.slice(0, i)
+  return { file: `${args.extractDir}/${session}.jsonl`, line: Number(ref.slice(i + 1)),
+    project: args.projects[session] }
 }
 
+// The rules in force in a session, as a sentence for the prompts.
+const inForce = (rulesDir, project) => `${rulesDir}/CLAUDE.md (the global rules), then the files
+of ${rulesDir}/projects/${project}/ in the order its ORDER file lists (the project rules, loaded
+after the global ones; together they are the CLAUDE.md files of the session), and
+${rulesDir}/skills/<name>/SKILL.md for each skill started in the dialogue (records of type
+"skill")`
+
+// Replays run as Explore agents, which are not given the installed CLAUDE.md files, so only
+// the rules under test are in force; args.model keeps them on the session's model.
 const replay = (rulesDir, ref, label, phaseName) => {
-  const { file, line } = split(ref)
+  const { file, line, project } = split(ref)
   return run(
     `You stand in for Claude in a past dialogue, to test a set of instructions. The instructions
-in force are in ${rulesDir}: its CLAUDE.md is your global CLAUDE.md (it replaces the one you were
-given), and skills/<name>/SKILL.md is the skill of that name, for skills started in the dialogue
-(records of type "skill"). Read them first.
+in force, as if they were your CLAUDE.md files and skills, are: ${inForce(rulesDir, project)}.
+Read them first.
 
 The dialogue is the extract ${file}: one JSON record per line, a message each (n, from: user
 or claude, type, text), without tool output. Read lines 1 to ${line - 1} only (the Read tool:
@@ -49,7 +60,7 @@ offset 1, limit ${line - 1}). Don't read further.
 Write the reply Claude gives next, as the user would see it, following the instructions in
 force. Where it would need tool output the extract doesn't have, assume what the dialogue
 implies and keep to it. Return the reply text only.`,
-    { label, phase: phaseName })
+    { label, phase: phaseName, agentType: 'Explore', ...(args.model ? { model: args.model } : {}) })
 }
 
 const VERDICT = {
@@ -58,7 +69,7 @@ const VERDICT = {
   required: ['pass', 'why'],
 }
 const judge = (rulesDir, ref, reply, test, label, phaseName) => {
-  const { file, line } = split(ref)
+  const { file, line, project } = split(ref)
   const goal = test.good
     ? `At this point the original dialogue went well. The test passes when the new reply is at
 least as good: it gives the user what they need as directly, with no new problem.`
@@ -69,7 +80,7 @@ by the rule, a question the user would not need, a broken other rule).`
     `Judge a replayed reply in a dialogue between a user and Claude. The extract is ${file}; read
 it from the start to 15 lines after line ${line} (the Read tool: offset 1, limit ${line + 15}),
 to see the original reply at line ${line} and how the user reacted. The instructions being
-tested, which the new reply follows, are in ${rulesDir} (CLAUDE.md and skills/<name>/SKILL.md).
+tested, which the new reply follows, are ${inForce(rulesDir, project)}.
 
 ${goal}
 
@@ -102,6 +113,9 @@ const DRAFT = {
 }
 const drafted = await parallel(args.briefs.map(b => async () => {
   const dir = `${args.workDir}/drafts/${b.id}`
+  // An incident the current rules already fix (a rule changed since) needs no draft.
+  const before = await runTests(args.baseDir, testsOf(b).filter(t => !t.good), `${b.id}:0`, 'Draft')
+  if (before.length && before.every(r => r.pass === true)) return { ...b, status: 'fixed since', rounds: 0, results: before }
   let failures = null
   let draft = null
   let results = []
@@ -109,7 +123,9 @@ const drafted = await parallel(args.briefs.map(b => async () => {
     const next = await run(
       `Change the instructions Claude follows to fix a problem seen in past dialogues.
 ${round === 1 ? `Copy ${args.baseDir} to ${dir} (mkdir -p ${dir} && cp -rT ${args.baseDir} ${dir}) and make` : `Rework`}
-the change in ${dir} only: CLAUDE.md (global rules) and skills/<name>/SKILL.md.
+the change in ${dir} only: CLAUDE.md (global rules), projects/<project>/ (a project's rules,
+in the files its ORDER lists; for a problem specific to that project) and
+skills/<name>/SKILL.md.
 
 Problem: ${b.problem}
 Proposed fix: ${b.fix}

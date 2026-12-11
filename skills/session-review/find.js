@@ -9,7 +9,8 @@ export const meta = {
 }
 
 // args: {batches: [[extract file, ...], ...], extractDir: their directory, rulesDir: dir with
-// copies of the rules (CLAUDE.md, skills/<name>/SKILL.md), agents: max agents running at once}
+// copies of the rules (CLAUDE.md, skills/<name>/SKILL.md, projects/<project>/), agents: max
+// agents running at once}
 
 // At most args.agents agents run at once. Workflow scripts can't import modules, so find.js and
 // draft.js each carry a copy of this limiter.
@@ -68,7 +69,10 @@ phase('Find')
 const found = await parallel(args.batches.map((files, b) => () => run(
   `You review saved dialogues between a user and Claude (Claude Code) to find where the
 instructions Claude follows fell short. The instructions are in ${args.rulesDir}: CLAUDE.md
-(global rules) and skills/<name>/SKILL.md; read them first. The dialogues are these extracts,
+(global rules), skills/<name>/SKILL.md, and projects/<project>/ with the project rules of each
+project, loaded after the global rules in the order its ORDER file lists (the project of each
+session is in ${args.extractDir}/manifest.json). Read the global rules and those of the
+projects in your extracts first. The dialogues are these extracts,
 one JSON record per line: n (the line number), from (user or claude), type (text; skill: a
 skill being started; tool: a tool call; asks: a question with options; denied: a tool call the user
 or a permission rule denied) and text:
@@ -87,7 +91,8 @@ Find incidents, places where the dialogue went badly:
 - rule-ignored: Claude broke one of the rules and the user had to correct it.
 - other: any other point where the user had to steer Claude back.
 Each incident points at the claude lines that went wrong (refs), and names the rule that should
-have prevented it, or null when no rule covers it. One incident per occurrence; don't merge
+have prevented it (its file, global or project, and a short quote), or null when no rule
+covers it. One incident per occurrence; don't merge
 occurrences from different places.
 
 Also record goodCases: places where a rule clearly made the dialogue go well (the user got what
@@ -147,7 +152,8 @@ refs as needed. The instructions Claude followed are in ${args.rulesDir}.
 
 Merge them into one incident and simplify it: what the problem is, and the change to the
 instructions that would fix it, each in one or two sentences. Prefer sharpening an existing
-rule to adding a new one; when a rule already covers it, say why it did not work.
+rule to adding a new one; when a rule already covers it, say why it did not work. A problem
+specific to one project goes into that project's rules, not the global ones.
 
 Then judge whether it is worth changing, by: how often it happened, how much it cost the user
 (confusion, extra rounds, frustration), and whether a change to the instructions is likely to
