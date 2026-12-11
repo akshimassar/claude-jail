@@ -1,4 +1,4 @@
-"""The broker's prompt as a box at the top centre of the terminal, kept over the screen of a
+"""The broker's prompt as a box at the centre of the terminal, kept over the screen of a
 full-screen program (claude) that does not know about it and keeps drawing.
 
 The box is drawn again at the end of each frame the program draws (synchronized update, mode
@@ -139,57 +139,166 @@ def width_of(text: str) -> int:
 
 
 def wrap(text: str, width: int, rows: int | None = None) -> list[str]:
-    """*text* in rows of exactly *width* cells (at least 1): as many as it takes, at least
-    one; with *rows* given at most that many, the last one cut with "…" when the text is
-    longer."""
-    out = []
-    while True:
-        if rows is not None and len(out) == rows - 1:
-            return out + [fit(text, width)]
-        row, text = take_cells(text, width)
-        if not row.strip() and text:  # a character wider than the row
-            row, text = fit(text, width), ""
-        out.append(row)
-        if not text:
-            return out
+    """*text* in rows of exactly *width* cells (at least 1), broken between words (a word
+    longer than a row is broken inside): as many rows as it takes, at least one; with *rows*
+    given at most that many, the last one cut with "…" when the text is longer."""
+    width = max(width, 1)
+    lines, line = [], ""
+    for word in text.split(" "):
+        joined = f"{line} {word}" if line else word
+        if width_of(joined) <= width:
+            line = joined
+            continue
+        if line:
+            lines.append(line)
+        while width_of(word) > width:
+            part, word = take_cells(word, width)
+            if not part.strip():  # a character wider than the row
+                part, word = fit(word, width), ""
+            lines.append(part)
+        line = word
+    lines.append(line)
+    if rows is not None and len(lines) > rows:
+        lines = lines[:rows - 1] + [fit(" ".join(lines[rows - 1:]), width)]
+    return [take_cells(line, width)[0] for line in lines]
+
+
+# A line of a panel: its parts, each (what it is, its text); what a part is chooses its style
+Line = list[tuple[str, str]]
+# The styles by what a part is, on top of STYLE
+STYLES = {"text": b"", "frame": b"", "title": b"\x1b[1m", "label": b"\x1b[2m",
+          "key": b"\x1b[1;38;5;220m"}
+# The gap between the columns of the answers and of a table
+GAP = "   "
+# How many rows a table gets that need not be shown whole
+TABLE_ROWS = 6
+
+
+def line_width(line: Line) -> int:
+    return sum(width_of(text) for _, text in line)
+
+
+def plain(line: Line) -> str:
+    """The text of *line*, without its styles."""
+    return "".join(text for _, text in line)
+
+
+def styled(line: Line) -> bytes:
+    """*line* as the terminal draws it."""
+    return b"".join(STYLE + STYLES[kind] + text.encode() for kind, text in line)
+
+
+def padded(line: Line, width: int) -> Line:
+    """*line* in exactly *width* cells: padded, or cut with "…"."""
+    if line_width(line) <= width:
+        return line + [("text", " " * (width - line_width(line)))]
+    out, used = [], 0
+    for kind, text in line:
+        room = width - 1 - used
+        if width_of(text) > room:
+            return out + [(kind, take_cells(text, room)[0] + "…")]
+        out.append((kind, text))
+        used += width_of(text)
+    return out
+
+
+def panel(title: str, right: str, lines: list[Line], width: int) -> list[Line]:
+    """*lines* in a frame *width* cells wide, *title* in its top edge and *right* (if any) at
+    the top edge's right end."""
+    inner = width - 4
+    head = [("frame", "┌─ "), ("title", title), ("frame", " ")]
+    tail = [("frame", f" {right} ─┐" if right else "─┐")]
+    if line_width(head) + line_width(tail) > width:
+        tail = [("frame", "─┐")]  # the count goes first
+    fill = width - line_width(head) - line_width(tail)
+    top = (head + [("frame", "─" * fill)] + tail if fill >= 0
+           else padded(head, width - 1) + [("frame", "┐")])
+    return ([top] + [[("frame", "│ ")] + padded(line, inner) + [("frame", " │")]
+                     for line in lines]
+            + [[("frame", "└" + "─" * (width - 2) + "┘")]])
+
+
+def key_items(rows: list[list[tuple[str, str]]]) -> list[Line]:
+    """Rows of (key, label) as lines of "[key] label" items, in columns where a row has
+    more than one."""
+    items = [[[("key", f"[{key}]"), ("text", f" {label}")] for key, label in row]
+             for row in rows]
+    columns = {}
+    for row in items:
+        if len(row) > 1:
+            for n, item in enumerate(row[:-1]):
+                columns[n] = max(columns.get(n, 0), line_width(item))
+    lines = []
+    for row in items:
+        line = []
+        for n, item in enumerate(row):
+            line += item if n == len(row) - 1 else (padded(item, columns[n])
+                                                     + [("text", GAP)])
+        lines.append(line)
+    return lines
+
+
+def table_lines(table: list[list[str]], width: int, whole: bool) -> list[Line]:
+    """*table*'s rows as lines in columns; not *whole*: at most TABLE_ROWS of them, the last
+    saying how many more there are."""
+    if not whole and len(table) > TABLE_ROWS:
+        table = table[:TABLE_ROWS - 1] + [[f"… and {len(table) - TABLE_ROWS + 1} more"]]
+    columns = {}
+    for row in table:
+        for n, cell in enumerate(row[:-1]):
+            columns[n] = max(columns.get(n, 0), width_of(cell))
+    return [[("text", "".join(cell + " " * (columns[n] - width_of(cell)) + GAP
+                              for n, cell in enumerate(row[:-1])) + row[-1])]
+            for row in table]
+
+
+def prompt_lines(prompt: dict, inner: int) -> list[Line]:
+    """The lines of the box of *prompt* (as Broker gives it), *inner* cells wide."""
+    labels = max((width_of(field["label"]) for field in prompt["fields"]), default=0) + 3
+    lines = [[]]
+    for field in prompt["fields"]:
+        if "table" in field:
+            texts = table_lines(field["table"], inner - labels, field["whole"])
+        else:
+            texts = [[("text", text.rstrip())] for text in wrap(
+                field["text"], inner - labels, None if field["whole"] else CUT_ROWS)]
+        lines += [[("label", field["label"].ljust(labels) if n == 0 else " " * labels)] + text
+                  for n, text in enumerate(texts)]
+    return lines + [[]] + key_items([[(answer["key"], answer["label"]) for answer in row]
+                                     for row in prompt["answers"]])
+
+
+def box_lines(prompt: dict, rows: int, cols: int) -> tuple[list[Line], bool]:
+    """The lines of the box for *prompt* (as Broker gives it) on a terminal of *rows* by
+    *cols*, each as wide as the box, and whether the box is the prompt's: with its answers,
+    and all the user has to see to answer. On a terminal too small for that, the box only
+    says so (in what room there is), and is nothing to answer. The box is as wide as its
+    content needs, up to WIDTH."""
+    right = f"1 of {prompt['waiting']}" if prompt["waiting"] > 1 else ""
+    full = prompt_lines(prompt, 1 << 20)  # each line as long as it would be unwrapped
+    natural = max([line_width(line) for line in full]
+                  + [width_of(prompt["title"]) + width_of(right) + 4]) + 4
+    width = min(WIDTH, cols, natural)
+    if width < 5 or rows < 1:
+        return [], False
+    lines = prompt_lines(prompt, width - 4)
+    if len(lines) + 2 <= rows and all(line_width(line) <= width - 4 for line in lines):
+        return panel(prompt["title"], right, lines, width), True
+    # The narrowest box that would show it (the answers and the tables are not wrapped), and
+    # how tall the prompt is in it
+    enough = next((w for w in range(5, min(natural, WIDTH) + 1)
+                   if all(line_width(line) <= w - 4 for line in prompt_lines(prompt, w - 4))),
+                  min(natural, WIDTH))
+    notes = wrap(f"A window of {enough} columns by {len(prompt_lines(prompt, enough - 4)) + 2}"
+                 " rows shows the request: enlarge it to answer.", width - 4)
+    return panel(prompt["title"], right, [[("text", note)] for note in notes],
+                 width)[:rows], False
 
 
 def box_rows(prompt: dict, rows: int, cols: int) -> tuple[list[str], bool]:
-    """The rows of the box for *prompt* (as Broker gives it) on a terminal of *rows* by
-    *cols*, each as wide as the box, and whether the box is the prompt's: with its answers,
-    and all the user has to see to answer. On a terminal too small for that, the box only
-    says so (in what room there is), and is nothing to answer."""
-    width = min(WIDTH, cols)
-    inner = width - 4
-    if inner < 1 or rows < 1:
-        return [], False
-    head = f"┌ {prompt['title']} "
-    tail = (f" 1 of {prompt['waiting']} ┐" if prompt["waiting"] > 1 else "┐")
-    top = fit(head + "─" * (width - width_of(head) - width_of(tail)) + tail, width)
-    bottom = "└" + "─" * (width - 2) + "┘"
-    labels = max((width_of(field["label"]) for field in prompt["fields"]), default=0) + 2
-    answers = ["   ".join(f"{answer['key']} {answer['label']}" for answer in row)
-               for row in prompt["answers"]]
-
-    def lines_in(inner: int) -> list[str]:
-        """The prompt's lines in a box with *inner* cells for them."""
-        lines = []
-        for field in prompt["fields"]:
-            texts = wrap(field["text"], max(inner - labels, 1),
-                         None if field["whole"] else CUT_ROWS)
-            label = field["label"] + ":"
-            lines += [(label + " " * (labels - width_of(label)) if n == 0 else " " * labels)
-                      + text for n, text in enumerate(texts)]
-        return lines + ["", *answers]
-
-    lines = lines_in(inner)
-    if len(lines) + 2 <= rows and all(width_of(line) <= inner for line in lines):
-        return [top] + ["│ " + fit(line, inner) + " │" for line in lines] + [bottom], True
-    # The smallest box with room for the answers and a cell of each field, or this width
-    enough = max(inner, min(max([labels + 1, *map(width_of, answers)]), WIDTH - 4))
-    notes = wrap(f"A window of {enough + 4} columns by {len(lines_in(enough)) + 2} rows shows"
-                 " the request: enlarge it to answer.", inner)
-    return ([top] + ["│ " + note + " │" for note in notes] + [bottom])[:rows], False
+    """box_lines, the lines as plain text."""
+    lines, whole = box_lines(prompt, rows, cols)
+    return [plain(line) for line in lines], whole
 
 
 def answer_key(prompt: dict, data: bytes) -> str | None:
@@ -215,7 +324,9 @@ class Overlay:
         self.clock = clock       # the time now, seconds
         self._prompt = None
         self.quiet_from = 0.0    # when the box of the prompt appeared, or the last key since
-        self.remains = 0         # rows of the program's screen a box was drawn over
+        # The part of the program's screen boxes were drawn over: (top, left, bottom, right)
+        # rows and columns from 1, inclusive; None: none
+        self.covered = None
         self.forget_stream()
 
     @property
@@ -235,17 +346,31 @@ class Overlay:
         self.in_frame = False    # the program has synchronized update on
         self.own_sync = False    # we turned it on, for output outside a frame
 
+    def _place(self) -> tuple[list[Line], tuple[int, int, int, int] | None]:
+        """The box's lines, and where they go: the centre of the terminal."""
+        rows, cols = self.size()
+        lines, _ = box_lines(self.prompt, rows, cols) if self.prompt else ([], False)
+        if not lines:
+            return lines, None
+        top = (rows - len(lines)) // 2 + 1
+        left = (cols - line_width(lines[0])) // 2 + 1
+        return lines, (top, left, top + len(lines) - 1, left + line_width(lines[0]) - 1)
+
     def _box(self) -> bytes:
-        """The box at the top centre; the cursor and the text attributes end as they were.
+        """The box at the centre; the cursor and the text attributes end as they were.
         That takes the terminal's one saved cursor (DECSC), on the assumption that the
         program does not keep a cursor saved there across the end of a frame."""
-        rows, cols = self.size()
-        lines, _ = box_rows(self.prompt, rows, cols)
-        self.remains = max(self.remains, len(lines))
-        left = (cols - min(WIDTH, cols)) // 2 + 1
-        return (b"\x1b7" + STYLE
-                + b"".join(f"\x1b[{y + 1};{left}H{line}".encode()
-                           for y, line in enumerate(lines)) + b"\x1b8")
+        lines, place = self._place()
+        if not place:
+            return b""
+        top, left, bottom, right = place
+        if self.covered:
+            self.covered = (min(self.covered[0], top), min(self.covered[1], left),
+                            max(self.covered[2], bottom), max(self.covered[3], right))
+        else:
+            self.covered = place
+        return (b"\x1b7" + b"".join(f"\x1b[{top + y};{left}H".encode() + styled(line)
+                                    for y, line in enumerate(lines)) + b"\x1b[0m\x1b8")
 
     def feed(self, data: bytes) -> bytes:
         """The program's output *data* as it goes to the terminal: with the box drawn again
@@ -300,10 +425,14 @@ class Overlay:
         return answer_key(self.prompt, data)
 
     def take_remains(self) -> bool:
-        """Whether the program's screen has rows of a box that the box of the prompt now does
-        not cover (there is none any more, or a lower one): the program then has to redraw.
-        Asking counts as that being done."""
-        now = len(box_rows(self.prompt, *self.size())[0]) if self.prompt else 0
-        stale = self.remains > now
-        self.remains = min(self.remains, now)
+        """Whether the program's screen has parts of a box that the box of the prompt now does
+        not cover (there is none any more, or a smaller one, or one elsewhere): the program
+        then has to redraw. Asking counts as that being done."""
+        _, now = self._place()
+        if not self.covered:
+            return False
+        stale = not now or not (now[0] <= self.covered[0] and now[1] <= self.covered[1]
+                                and self.covered[2] <= now[2] and self.covered[3] <= now[3])
+        if stale:
+            self.covered = now  # the rest is redrawn; this box is (or is about to be) drawn
         return stale

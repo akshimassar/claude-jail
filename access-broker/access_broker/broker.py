@@ -24,8 +24,8 @@ ANSWERS = {
     # a call an ask rule decides on
     "call": [[("a", "allow this once", ("call",)), ("x", "deny", ("end", "user_denied"))]],
     # a rule the agent asks for
-    "rule": [[("p", "allow in this project (workdir)", ("add", "allow", "project")),
-              ("g", "allow globally", ("add", "allow", "global")),
+    "rule": [[("p", "allow in this project (workdir)", ("add", "allow", "project"))],
+             [("g", "allow globally", ("add", "allow", "global")),
               ("a", "ask each time", ("add", "ask", "global"))],
              [("x", "deny", ("end", "user_denied")),
               ("c", "correction needed", ("end", "correction_needed"))]],
@@ -85,10 +85,10 @@ class Broker:
     waits any more. The prompt says what to show and which answers there are, not how:
       {"id": its number, a new one for each request (so an answer is never taken for a
              question the user did not see),
-       "title": the resource and what is asked,
+       "title": what is asked, as a question naming the resource,
        "waiting": how many requests wait, this one included,
-       "fields": [{"label", "text", "whole": whether the user has to see the text whole
-                   to answer (else it can be cut)}],
+       "fields": [{"label", "text" or "table" (rows of cells), "whole": whether the user has
+                   to see it whole to answer (else it can be cut)}],
        "answers": rows of {"key": one small letter, "label"}}
     All its texts are safe to show: no control characters. The answer, one of the keys, comes
     back through answer().
@@ -296,7 +296,8 @@ class Broker:
 
     def _prompt(self, entry: Waiting, rules: list[Rule]) -> dict:
         """The prompt (see Broker) for the request *entry*, *rules* those of its resource."""
-        in_effect = ", ".join(f"{r.pattern} ({r.kind}, {r.scope})" for r in rules) or "none yet"
+        in_effect = ({"table": [[str(r.pattern), f"{r.kind}, {r.scope}"] for r in rules]}
+                     if rules else {"text": "none yet"})
         resource = plain_text(entry.resource)
         if entry.call is not None:
             title = f"Allow a call to {resource}?"
@@ -310,7 +311,7 @@ class Broker:
             "waiting": len(self.waiting),
             "fields": [*asked,
                        {"label": "Reason", "text": entry.reason, "whole": False},
-                       {"label": "Rules", "text": in_effect, "whole": False}],
+                       {"label": "Rules", **in_effect, "whole": False}],
             "answers": [[{"key": key, "label": label} for key, label, _ in row]
                         for row in ANSWERS[entry.asking]]}
 

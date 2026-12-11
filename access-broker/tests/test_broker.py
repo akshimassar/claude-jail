@@ -83,7 +83,7 @@ async def test_ask_rule_asks_about_the_call(setup, service):
     assert field(prompt, "Call") == "DELETE /api/cards/1"
     assert field(prompt, "Rule") == "DELETE /api/cards/*: ask each time"
     assert field(prompt, "Reason") == "remove the duplicate"
-    assert "GET /api/boards/* (allow, global)" in field(prompt, "Rules")
+    assert "GET /api/boards/* | allow, global" in field(prompt, "Rules").split("\n")
     assert prompt["waiting"] == 1
     assert setup.stored("global")["rules"] == {
         "planka": {"GET /api/boards/*": "allow", "DELETE /api/cards/*": "ask"}}
@@ -188,7 +188,7 @@ async def test_rule_prompt_shows_the_request(setup, service):
     assert keys(prompt) == RULE_KEYS and prompt["title"] == "Add a rule for planka?"
     assert field(prompt, "Rule") == "PATCH /api/cards/*"
     assert field(prompt, "Reason") == "move cards between lists"
-    assert "GET /api/boards/* (allow, global)" in field(prompt, "Rules")
+    assert "GET /api/boards/* | allow, global" in field(prompt, "Rules").split("\n")
     assert prompt["waiting"] == 1
 
 

@@ -185,12 +185,15 @@ with the next run of Claude Code, and says so in a line on the terminal.
 ### Approval menu
 
 When the user has to be asked, the menu opens at once in the pane of that instance: a box at
-the top centre, drawn over Claude's screen. Claude's screen keeps its size and keeps updating
-under and around the box.
+the centre of the screen, as wide as its content needs (up to 76 columns), drawn over
+Claude's screen. Claude's screen keeps its size and keeps updating under and around the box.
 
-- The box shows the resource and what is asked: for a call, its method and path and the ask
-  rule that decides on it; for a new rule, its pattern. With it, the reason in the agent's
-  words, and the rules in effect for the resource. The call and the pattern are always
+- The box's header asks the question ("Add a rule for planka?", "Allow a call to planka?"),
+  with the number of waiting requests at its right end when there is more than one. The box
+  shows what is asked: for a call, its method and path and the ask rule that decides on it;
+  for a new rule, its pattern. With it, the reason in the agent's words (wrapped between
+  words), and the rules in effect for the resource, one per row; the answers are listed with
+  their keys. The call and the pattern are always
   shown whole, on as many rows as they take. In a pane too small for that or for the
   answers, the box only says how large the pane has to be, and takes no answer until it is.
   Text that comes from the agent is shown as text only: control characters are removed; of

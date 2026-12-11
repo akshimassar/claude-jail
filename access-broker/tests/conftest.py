@@ -152,9 +152,12 @@ RULE_KEYS, CALL_KEYS = "pgaxc", "ax"
 
 
 def field(prompt, label):
-    """The text of the prompt's field *label*."""
-    (text,) = [f["text"] for f in prompt["fields"] if f["label"] == label]
-    return text
+    """The text of the prompt's field *label*; a table as its rows, cells joined by " | ",
+    rows by "\\n"."""
+    (found,) = [f for f in prompt["fields"] if f["label"] == label]
+    if "table" in found:
+        return "\n".join(" | ".join(row) for row in found["table"])
+    return found["text"]
 
 
 def keys(prompt):
