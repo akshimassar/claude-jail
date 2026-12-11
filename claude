@@ -83,7 +83,9 @@ CLAUDE_LAUNCHER_EVENTS). Each is logged (the reply text, last_assistant_message,
 as REDACTED), and the instance's icon becomes the last event's (PENDING_ICONS: 💡 claude
 finished, ❗ the turn ended on an API error, ❓ it asks for permission or asks a question; not for
 a question from an agent, with agent_id, such as the hidden one that suggests the next prompt)
-until a key is passed on to claude or Ctrl-R marks it as read.
+until a key is passed on to claude or Ctrl-R marks it as read. Stop's 💡 and StopFailure's ❗ show
+only when their own freeze (below) comes, as only then the reply is final; when it does not come,
+claude goes on (a queued message, background tasks) and the next hook brings the icon.
 Stop and StopFailure also freeze HOOK_DELAY + HOOK_QUIET later, unless a key is passed on to
 claude first or claude writes anything after HOOK_DELAY (e.g. a message queued during the reply,
 which Claude Code starts as a new turn right after the Stop; the event does not show it);
@@ -1123,6 +1125,7 @@ class Run:
         self.events = bytearray()   # the hooks' input, up to an incomplete line
         self.pending = None         # this instance's pending-review icon
         self.hook_freeze = None     # (when, rule) after a hook that freezes (HOOK_DELAY + HOOK_QUIET)
+        self.hook_icon = None       # the icon hook_freeze shows
         self.hook_watch = 0         # from then on, output cancels hook_freeze
         self.working = False        # a prompt was submitted: no QUIET until a freeze, Esc, Ctrl-C
         self.resets = {"input": 0, "output": 0}  # QUIET timer resets not logged yet
@@ -1207,7 +1210,7 @@ class Run:
                 icon = None if "agent_id" in data else PENDING_ICONS.get(data.get("tool_name"))
             else:
                 icon = PENDING_ICONS.get(event)
-            if icon:
+            if icon and event not in ("Stop", "StopFailure"):
                 self.set_pending(icon)
             if event == "UserPromptSubmit":
                 self.set_working(True, "prompt submitted")
@@ -1215,6 +1218,7 @@ class Run:
                 self.hook_watch = time.monotonic() + HOOK_DELAY
                 self.hook_freeze = ((self.hook_watch + HOOK_QUIET, f"hook {event}")
                                     if self.hook_freezes(event, data) else None)
+                self.hook_icon = icon
 
     @staticmethod
     def hook_freezes(event, data):
@@ -1349,6 +1353,8 @@ class Run:
             self.last_in = time.monotonic()  # try again after the next interval
             return
         self.frozen = (rule, time.time())
+        if self.hook_freeze and rule == self.hook_freeze[1]:
+            self.set_pending(self.hook_icon)
         self.hook_freeze = None
         self.set_working(False, "freeze")
         if self.autonomous():
