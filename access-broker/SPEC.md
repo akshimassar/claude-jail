@@ -320,6 +320,7 @@ only.
 ### Out of scope
 
 Other kinds of access, the work setup, the desktop app, removing `planka-curl`, rules for the
-session only, a view of the settings other than the user's editor, removing or changing a
-resource other than by editing, instructions that tell the agent how to use the broker,
-request bodies other than JSON, and showing the request body in the menu.
+session only (later: deciding when a session ends, probably through a hook), a view of the
+settings other than the user's editor, removing or changing a resource other than by
+editing, instructions that tell the agent how to use the broker, request bodies other than
+JSON, and showing the request body in the menu.
