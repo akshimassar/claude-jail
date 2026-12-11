@@ -8,7 +8,8 @@ export const meta = {
   ],
 }
 
-// args: {briefs: [{id, title, problem, fix, comment, refs: [problem refs], goodRefs: [refs]}],
+// args: {briefs: [{id, title, problem, fix, comment, important, refs: [problem refs],
+// goodRefs: [refs]}] (important: the user marked the brief as important),
 // baseDir: copies of the current rules (CLAUDE.md, skills/<name>/SKILL.md, projects/<project>/),
 // workDir: where drafts/<id>/ and rules/ are written, extractDir: the dialogue extracts,
 // projects: {session id: project}, model: the model replays run on, agents: max agents running
@@ -111,15 +112,28 @@ const DRAFT = {
   },
   required: ['files', 'summary'],
 }
+const REVIEW = {
+  type: 'object',
+  properties: {
+    changed: { type: 'boolean', description: 'whether the review reworked the draft' },
+    notes: { type: 'string', description: 'what the review found and changed' },
+  },
+  required: ['changed', 'notes'],
+}
 const drafted = await parallel(args.briefs.map(b => async () => {
   const dir = `${args.workDir}/drafts/${b.id}`
+  // An important brief gets one more round and, once its replays pass, one review that may
+  // rework the draft; a reworked draft is tested again.
+  const rounds = ROUNDS + (b.important ? 1 : 0)
+  let reviewed = !b.important
+  let review = null
   // An incident the current rules already fix (a rule changed since) needs no draft.
   const before = await runTests(args.baseDir, testsOf(b).filter(t => !t.good), `${b.id}:0`, 'Draft')
   if (before.length && before.every(r => r.pass === true)) return { ...b, status: 'fixed since', rounds: 0, results: before }
   let failures = null
   let draft = null
   let results = []
-  for (let round = 1; round <= ROUNDS; round++) {
+  for (let round = 1; round <= rounds; round++) {
     const next = await run(
       `Change the instructions Claude follows to fix a problem seen in past dialogues.
 ${round === 1 ? `Copy ${args.baseDir} to ${dir} (mkdir -p ${dir} && cp -rT ${args.baseDir} ${dir}) and make` : `Rework`}
@@ -129,21 +143,41 @@ skills/<name>/SKILL.md.
 
 Problem: ${b.problem}
 Proposed fix: ${b.fix}
-${b.comment ? `The user's comment on it: ${b.comment}\n` : ''}Dialogues it happened in (extracts in ${args.extractDir}, <session-id>.jsonl): ${b.refs.join(', ')}
+${b.comment ? `The user's comment on it, which takes precedence over the proposed fix: ${b.comment}\n` : ''}${b.important ? `The user marked this change as important to them: get it right.\n` : ''}Dialogues it happened in (extracts in ${args.extractDir}, <session-id>.jsonl): ${b.refs.join(', ')}
 ${failures ? `\nThe last draft failed these replay tests; rework it so they pass:\n${failures}\n` : ''}
 Make the smallest change that fixes it, in the voice and style of the file around it: sharpen
 an existing rule before adding one; no examples or special cases a general rule covers. Keep
 everything else as it is.`,
       { label: `draft:${b.id}:${round}`, phase: 'Draft', schema: DRAFT })
     // A failed rework keeps the last draft written, with its test results.
-    if (!next) return { ...b, status: 'draft failed', rounds: round, draft, results }
+    if (!next) return { ...b, status: 'draft failed', rounds: round, draft, results, review }
     draft = next
     results = await runTests(dir, testsOf(b), `${b.id}:${round}`, 'Draft')
-    const failed = results.filter(r => r.pass === false)
-    if (!failed.length) return { ...b, status: 'passed', rounds: round, draft, results }
+    let failed = results.filter(r => r.pass === false)
+    if (!failed.length && !reviewed) {
+      reviewed = true
+      review = await run(
+        `Review a drafted change to the instructions Claude follows; the user marked it as important.
+The current rules are in ${args.baseDir}, the draft in ${dir} (diff -ru ${args.baseDir} ${dir}).
+
+Problem it fixes: ${b.problem}
+Proposed fix: ${b.fix}
+${b.comment ? `The user's comment, which takes precedence over the proposed fix: ${b.comment}\n` : ''}Dialogues it happened in (extracts in ${args.extractDir}, <session-id>.jsonl): ${b.refs.join(', ')}
+
+Check that the drafted rule fixes the problem as the user's comment asks, reads clearly on its
+own, fits the voice of the file and the rules around it without overlapping or contradicting
+them, and asks no more than the problem needs. Rework the draft in ${dir} where it falls short;
+leave it as it is when it doesn't.`,
+        { label: `review:${b.id}`, phase: 'Draft', schema: REVIEW })
+      if (review && review.changed) {
+        results = await runTests(dir, testsOf(b), `${b.id}:${round}r`, 'Draft')
+        failed = results.filter(r => r.pass === false)
+      }
+    }
+    if (!failed.length) return { ...b, status: 'passed', rounds: round, draft, results, review }
     failures = failed.map(r => `${r.ref} (${r.good ? 'went well before' : 'the problem'}): ${r.why}`).join('\n')
   }
-  return { ...b, status: 'replay failed', rounds: ROUNDS, draft, results }
+  return { ...b, status: 'replay failed', rounds, draft, results, review }
 }))
 
 phase('Merge')
@@ -160,7 +194,7 @@ const MERGE = {
 const merge = await run(
   `Merge drafted changes to the instructions Claude follows into one set. The current rules are in
 ${args.baseDir}; each draft is a full copy with one change, see diff -ru ${args.baseDir} <draft>:
-${done.map(d => `${args.workDir}/drafts/${d.id}: ${d.title}: ${d.draft.summary}${d.status === 'passed' ? '' : ` (${d.status})`}`).join('\n')}
+${done.map(d => `${args.workDir}/drafts/${d.id}: ${d.title}: ${d.draft.summary}${d.status === 'passed' ? '' : ` (${d.status})`}${d.important ? ' (important to the user)' : ''}`).join('\n')}
 
 Copy ${args.baseDir} to ${args.workDir}/rules (mkdir -p ${args.workDir}/rules && cp -rT
 ${args.baseDir} ${args.workDir}/rules) and apply every change there, including those that
@@ -169,7 +203,8 @@ and against the rest of the rules:
 - excessive: a rule that asks more than its problem needs, or makes answers longer for no gain;
 - overlapping: two rules, new or old, that say the same thing: keep one;
 - conflicting: rules that ask opposite things: resolve it, or note it for the user.
-Trim and merge where it keeps each change's effect. Don't change rules no draft touched, except
+Trim and merge where it keeps each change's effect; where they compete, the changes marked
+important to the user keep theirs first. Don't change rules no draft touched, except
 to remove what a new rule now duplicates.`,
   { label: 'merge', phase: 'Merge', schema: MERGE })
 

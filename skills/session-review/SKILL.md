@@ -12,9 +12,10 @@ by replaying the dialogues it came from. The result is written to the working di
 skill does not change the installed instructions or their sources.
 
 The work runs in two workflows (Workflow tool, with `scriptPath`), shipped next to this file:
-find.js and draft.js. Starting this skill is the user's opt-in to them, and the user's say-so to
-read the saved sessions they name in step 1, and only those, and the CLAUDE.md files of their
-projects.
+find.js and draft.js. The Workflow tool takes a `scriptPath` only under the working directory,
+so step 1 copies them into the work directory and they run from there. Starting this skill is
+the user's opt-in to them, and the user's say-so to read the saved sessions they name in step
+1, and only those, and the CLAUDE.md files of their projects.
 
 ## Arguments
 
@@ -29,7 +30,8 @@ projects.
 1. List the session files in scope (`~/.claude/projects/<project>/*.jsonl`, by modification
    time for a date range). Leave out the current session.
 2. Set up the directories, with `<date>` today's date:
-   1. The work directory `session-review-<date>` in the working directory.
+   1. The work directory `session-review-<date>` in the working directory, with copies of
+      find.js and draft.js from this skill's directory.
    2. The extract directory `$TMPDIR/session-review-<date>`.
 3. Extract the dialogues and copy the current rules: `python3 -I <this skill's
    dir>/extract.py <extract dir> --rules <work>/base --exclude <current session id> <session
@@ -44,8 +46,8 @@ projects.
 
 ### Step 2: Find, group, merge
 
-Run find.js with args `{batches, extractDir, rulesDir: <work>/base, agents}`. It finds the
-incidents per batch, groups duplicates and related ones, merges each group into one brief
+Run `<work>/find.js` with args `{batches, extractDir, rulesDir: <work>/base, agents}`. It finds
+the incidents per batch, groups duplicates and related ones, merges each group into one brief
 (problem and fix, a sentence or two each), and drops those not worth a change: rare, cheap for
 the user, or not fixable by a rule. Write its result to `<work>/find.json`.
 
@@ -55,28 +57,33 @@ Show the briefs in the terminal as a numbered list (B1, B2, ...), each with its 
 incidents it merges, the problem and the proposed fix. Below them, the skipped ones in a
 shorter list (S1, S2, ...) with the reason, and the batches or groups that failed, if any. The
 user replies by number: comments, corrections, context on how the change should be shaped,
-briefs to drop, skipped ones to bring back. Ask about a reply only where it is unclear.
+briefs to drop, skipped ones to bring back, and which briefs are important to them. Ask about
+a reply only where it is unclear.
 
 ### Step 4: Draft, replay, merge
 
-Run draft.js with args `{briefs, baseDir: <work>/base, workDir: <work>, extractDir, projects,
-model, agents, rounds: 3}`: each brief as `{id, title, problem, fix, comment, refs, goodRefs}`
-with the user's comment, `projects` as `{session id: project}` from the manifest, and `model`
-the alias of the model this session runs on (e.g. opus). Replays run as Explore agents, which
-are not given the installed CLAUDE.md files, so only the rules under test are in force; the
-model keeps them on this session's model rather than the Explore default.
+Run `<work>/draft.js` with args `{briefs, baseDir: <work>/base, workDir: <work>, extractDir,
+projects, model, agents, rounds: 3}`: each brief as `{id, title, problem, fix, comment,
+important, refs, goodRefs}` with the user's comment (it takes precedence over the proposed fix)
+and `important` true for the briefs the user marked as important, `projects` as `{session id:
+project}` from the manifest, and `model` the alias of the model this session runs on (e.g.
+opus). Replays run as Explore agents, which are not given the installed CLAUDE.md files, so
+only the rules under test are in force; the model keeps them on this session's model rather
+than the Explore default.
 
 For each brief it first replays the brief's references with the current rules: when all pass, a
 rule changed since has fixed it, and it is marked "fixed since". Otherwise it drafts the change
 in `<work>/drafts/<id>/` and tests it: a fresh agent replays Claude's reply at each of the
-brief's references with the drafted rules (one reply, not the rest of the dialogue), and another
-judges whether the problem is gone; the good cases (goodRefs) are replayed too and must not get
-worse. A draft that fails is reworked, up to 3 rounds, and kept marked as failed after that; a
-test whose replay or judge failed to run counts as not run, not as failed. Then all drafts are
-merged into `<work>/rules` and trimmed for excessive, overlapping and conflicting rules, and
-every test is replayed once more against the merged rules. Write its result to
-`<work>/draft.json`, and the diff to `<work>/rules.patch` (`diff -ru base rules`, run in
-`<work>`).
+brief's references with the drafted rules (one reply, not the rest of the dialogue), and
+another judges whether the problem is gone; the good cases (goodRefs) are replayed too and must
+not get worse. A draft that fails is reworked, up to 3 rounds, and kept marked as failed after
+that; a test whose replay or judge failed to run counts as not run, not as failed. An important
+brief gets one more round, and once its replays pass, a review of the drafted rule (wording,
+fit with the rules around it, the user's comment) that may rework it, after which it is tested
+again. Then all drafts are merged into `<work>/rules` and trimmed for excessive, overlapping
+and conflicting rules, keeping the important changes' effect first, and every test is replayed
+once more against the merged rules. Write its result to `<work>/draft.json`, and the diff to
+`<work>/rules.patch` (`diff -ru base rules`, run in `<work>`).
 
 ### Step 5: Report
 
