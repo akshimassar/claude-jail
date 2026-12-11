@@ -21,7 +21,9 @@ instead of proposing changes.
   tokens) and the rules; no sandbox sees them, and the broker writes the rules the user
   approves into them. The launcher (`claude`) imports the installed package and runs the
   broker in a thread of its own (service.py), one per launcher, its socket /tmp/<jail
-  name>.sock seen only by that launcher's sandbox; box.py draws the dialog box. Tests:
+  name>.sock seen only by that launcher's sandbox; box.py draws the dialog box, and panel.py
+  (loaded at the launcher's start) the frames of it and of the Ctrl-E menu, whose b opens the
+  broker's menu for editing the settings. Tests:
   `python3 -m pytest` in `access-broker/`; what the launcher itself does with them (keys held
   back, the menu, freeze, the socket in the sandbox) is checked by hand. It needs the
   MCP Python SDK 2.x and jsonschema on the host (Arch: python-mcp, python-jsonschema), and socat

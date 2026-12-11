@@ -615,6 +615,12 @@ broker_mcp_config = json.dumps({"mcpServers": {"access-broker": {
 # DEC private modes in claude's output: ESC [ ? n ; ... h|l
 MODE_RE = re.compile(rb"\x1b\[\?([0-9;]*)([hl])")
 ALT_MODES = (b"1049", b"1047", b"47")
+# Modes that change what the terminal sends: mouse, focus events, bracketed paste
+INPUT_MODES = (b"1000", b"1002", b"1003", b"1006", b"1004", b"2004")
+# The keyboard protocols: modifyOtherKeys (CSI > 4 ; n m), and the kitty flags (CSI > n u
+# pushes them, CSI = n ; m u sets them, CSI < u pops them)
+OTHER_KEYS_RE = re.compile(rb"\x1b\[>4(?:;\d*)?m")
+KITTY_RE = re.compile(rb"\x1b\[([>=<])(\d*)(?:;\d*)?u")
 PASTE_START, PASTE_END = b"\x1b[200~", b"\x1b[201~"
 # Focus events, sent while claude has them on (?1004h)
 FOCUS_IN, FOCUS_OUT = b"\x1b[I", b"\x1b[O"
@@ -1162,7 +1168,11 @@ MENU = [
     (b"f", "freeze now", "freeze"),
     (b"a", "autonomous agent: N quarter hours of autonomous credit time", "autonomous"),
 ] + ([(b"d", "network: refresh dynamic access (all sandboxes)", lambda: access_cmd("dynamic"))]
-     if dynamic_hosts() else [])
+     if dynamic_hosts() else []) + (
+    [(b"b", "access broker: edit its settings", "broker")] if panel else [])
+# The access broker's menu (b in the Ctrl-E menu): key, label, the settings file it edits
+BROKER_MENU = [(b"g", "edit the global settings", "global"),
+               (b"p", "edit this project's settings (workdir)", "project")]
 
 
 # SIGWINCH and SIGCHLD wake the select loop through this pipe, and so does the menu's status
@@ -1204,6 +1214,9 @@ class Run:
         self.to_child = bytearray()
         self.alt = False            # claude is on the alternate screen
         self.cursor_hidden = False  # claude hid the cursor
+        self.input_modes = {}       # INPUT_MODES claude set: on or off
+        self.other_keys = None      # claude's last modifyOtherKeys sequence
+        self.kitty_flags = None     # the kitty keyboard flags claude has on (as text)
         self.tail = b""             # end of the last output, for sequences split across reads
         self.paste = False          # inside a bracketed paste: the prefix does not count
         self.frozen = None          # (rule, wall-clock time) while frozen
@@ -1251,7 +1264,23 @@ class Run:
                     self.alt = on
                 elif p == b"25":
                     self.cursor_hidden = not on
+                elif p in INPUT_MODES:
+                    self.input_modes[p] = on
+        for m in OTHER_KEYS_RE.finditer(buf):
+            if m.end() > len(self.tail):
+                self.other_keys = m[0]
+        for m in KITTY_RE.finditer(buf):
+            if m.end() > len(self.tail):
+                self.kitty_flags = None if m[1] == b"<" else m[2] or b"0"
         self.tail = buf[-32:]
+
+    def input_modes_again(self):
+        """What sets the input modes claude has on again (bracketed paste, focus events, the
+        mouse, the keyboard protocols): another program on the terminal (the editor) may have
+        turned them off."""
+        return (b"".join(b"\x1b[?%sh" % p for p, on in self.input_modes.items() if on)
+                + (self.other_keys or b"")
+                + (b"\x1b[=%s;1u" % self.kitty_flags if self.kitty_flags else b""))
 
     def on_output(self, data):
         self.last_out = time.monotonic()
@@ -1624,6 +1653,13 @@ class Run:
     def draw_menu(self):
         rows, cols = (int.from_bytes(winsize()[i:i + 2], "little") for i in (0, 2))
         rows, cols = rows or 24, cols or 80
+        if self.menu.get("broker"):
+            keys = [(key.decode(), label) for key, label, _ in BROKER_MENU]
+            keys.append(("Esc", "back to the launcher's menu"))
+            output = [("text", line) for line in self.menu["output"]]
+            term_write(b"\x1b[0m\x1b[2J\x1b[?25l"
+                       + self.menu_panel("Access broker", keys, output, [], rows, cols))
+            return
         running = " ".join(f"[{n}]" if n == instance else str(n)
                            for n in self.menu["instances"])
         keys = [(key.decode(), label + (self.autonomous_note() if action == "autonomous" else ""))
@@ -1751,6 +1787,8 @@ class Run:
 
     def menu_key(self, data):
         """A key in the menu. Returns "restart", "new", "quit" or None."""
+        if self.menu.get("broker"):
+            return self.broker_menu_key(data)
         if self.menu.pop("ask", False) and self.autonomous_key(data):
             return None
         if data in QUIT_KEYS:
@@ -1782,6 +1820,11 @@ class Run:
                 if not self.frozen:
                     self.freeze("menu")
                 return None
+            if action == "broker":
+                self.menu["broker"] = True
+                self.menu["output"] = []
+                self.draw_menu()
+                return None
             if action == "autonomous" and self.autonomous():
                 self.set_credit(None)
                 self.close_menu()
@@ -1804,6 +1847,68 @@ class Run:
             return None
         term_write(b"\a")
         return None
+
+    def broker_menu_key(self, data):
+        """A key in the access broker's menu: edit a settings file, or back to the
+        launcher's menu."""
+        if data in (b"\x1b", b"\r", b"\n"):
+            self.menu["broker"] = False
+            self.menu["output"] = []
+            self.draw_menu()
+            return None
+        for key, label, scope in BROKER_MENU:
+            if data.lower() == key:
+                self.menu["output"] = self.edit_settings(scope)
+                self.draw_menu()
+                return None
+        term_write(b"\a")
+        return None
+
+    def edit_settings(self, scope):
+        """Open the access broker's settings file of *scope* ("global" or "project") in the
+        user's editor ($VISUAL, $EDITOR or vi), on this terminal; claude's output waits
+        meanwhile. A file that is not there yet is made first, with empty sections and
+        readable by the user only (it is to hold tokens). Returns what to say after: whether
+        the settings read."""
+        from access_broker import settings
+        path = (settings.GLOBAL_FILE if scope == "global"
+                else settings.project_file(settings.GLOBAL_FILE, work_dir))
+        try:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with open(fd, "w") as f:
+                f.write('{\n  "resources": {},\n  "rules": {}\n}\n')
+        except FileExistsError:
+            pass
+        except OSError as e:
+            return [f"{path}: {e.strerror}"]
+        editor = shlex.split(os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi")
+        log(f"access broker: editing {path} with {editor[0]}")
+        try:
+            before = path.read_bytes()
+        except OSError:
+            before = None
+        termios.tcsetattr(in_fd, termios.TCSADRAIN, old_tty)
+        try:
+            subprocess.run([*editor, str(path)])
+        except OSError as e:
+            return [f"the editor {editor[0]} could not be run: {e.strerror}"]
+        finally:
+            tty.setraw(in_fd)
+            # The menu's screen again, and claude's input modes: the editor may have left the
+            # one and turned the others off
+            term_write(b"\x1b[?1049h" + self.input_modes_again())
+        try:
+            changed = path.read_bytes() != before
+        except OSError:
+            changed = True
+        try:
+            settings.SettingsStore(settings.GLOBAL_FILE, work_dir).load()
+        except settings.SettingsError as e:
+            return ["The settings cannot be read now:", str(e),
+                    "Edit again (g, p), or leave it (Esc): until it is fixed, the broker serves",
+                    "no request and does not start."]
+        return [f"{'Changed' if changed else 'Not changed'}: {path}", "The settings read fine."]
 
     def thaw(self, reason):
         if self.frozen is None:

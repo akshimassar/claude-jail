@@ -280,6 +280,13 @@ only.
   until it is fixed, and the waiting ones wait on.
 - A rule is written into the file in place: a broker that ends in the middle of writing
   (the launcher killed) can leave the file empty or cut off, to be repaired by hand.
+- The user edits the files from the launcher: Ctrl-E, then `b` opens the broker's menu, in
+  the dialog box's style; there `g` opens the global file and `p` this project's in the
+  user's editor (`$VISUAL`, else `$EDITOR`, else `vi`), on the terminal; Claude's output
+  waits meanwhile, and Esc goes back to the launcher's menu. A settings file that is not
+  there yet is made first, with empty sections, readable by the user only. After the editor
+  ends, the menu says whether the settings read, and why not. A rule a broker writes into
+  the file while it is open in the editor is lost when the editor saves.
 
 ### Out of scope
 
