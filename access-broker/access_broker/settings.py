@@ -6,12 +6,13 @@ import fcntl
 import json
 import os
 import re
+import unicodedata
 from contextlib import contextmanager
 from urllib.parse import urlsplit
 from dataclasses import dataclass
 from pathlib import Path
 
-from .rules import KINDS, Pattern, Rule
+from .rules import KINDS, Call, Pattern, Rule
 
 GLOBAL_FILE = Path.home() / ".claude-code" / "access.json"
 # The projects' files: in this directory next to the global file
@@ -31,6 +32,10 @@ class SettingsError(Exception):
     files clash."""
 
 
+class ResourceExists(SettingsError):
+    """A resource to be added is defined already."""
+
+
 @dataclass(frozen=True)
 class Resource:
     """A service the broker gives access to."""
@@ -45,12 +50,19 @@ class Resource:
 
 @dataclass(frozen=True)
 class Settings:
-    """The settings in effect: the resources by name, and the rules for each by name."""
+    """The settings in effect: the resources by name, and the rules filed for each name,
+    defined or not."""
     resources: dict[str, Resource]
     rules: dict[str, list[Rule]]
 
     def rules_of(self, resource: str) -> list[Rule]:
-        return self.rules.get(resource, [])
+        """The rules of *resource*: none while it is not defined."""
+        return self.rules.get(resource, []) if resource in self.resources else []
+
+    def filed_for(self, name: str) -> list[Rule]:
+        """The rules filed under *name*, which apply once a resource of that name is
+        defined."""
+        return self.rules.get(name, [])
 
 
 def _read_json(path: Path) -> dict:
@@ -88,9 +100,18 @@ def _resources(path: Path, data: dict, scope: str) -> dict[str, Resource]:
                                 f"{', '.join(fields)}, type and auth")
         if entry.get("type", "http") != "http":
             raise SettingsError(f"{path}: resource {name}: the type can only be \"http\"")
-        if not entry["path_prefix"].startswith("/") or not entry["path_prefix"].endswith("/"):
-            raise SettingsError(f"{path}: resource {name}: path_prefix has to start and end "
-                                "with /")
+        prefix = entry["path_prefix"]
+        try:
+            if not prefix.startswith("/") or not prefix.endswith("/"):
+                raise ValueError("it does not start and end with /")
+            if prefix != "/":
+                Call.parse("GET", prefix[:-1])  # its segments are as a call's path
+        except ValueError as e:
+            raise SettingsError(f"{path}: resource {name}: path_prefix {prefix!r}: {e}") \
+                from None
+        if any(unicodedata.category(c)[0] in "CZ" for c in entry["url"]):
+            raise SettingsError(f"{path}: resource {name}: url has a space or a control "
+                                "character")
         url = urlsplit(entry["url"])
         try:
             url.port  # a port that is no number is an error
@@ -140,7 +161,7 @@ def _rules(path: Path, data: dict, scope: str) -> dict[str, dict[Pattern, Rule]]
 
 class SettingsStore:
     """The two settings files of one project: read anew each time, and written when the user
-    adds a rule."""
+    adds a rule or a resource."""
 
     def __init__(self, global_file: Path, directory: Path):
         self.files = {"global": Path(global_file),
@@ -183,22 +204,49 @@ class SettingsStore:
         for resource, patterns in _rules(self.files["project"], data["project"],
                                          "project").items():
             rules.setdefault(resource, {}).update(patterns)
-        return Settings(resources, {name: list(patterns.values())  # of resources defined
-                                    for name, patterns in rules.items() if name in resources})
+        return Settings(resources, {name: list(patterns.values())
+                                    for name, patterns in rules.items()})
 
     def add(self, resource: str, rule: Rule) -> None:
         """Write *rule* for *resource* to the file of its scope, in place of a rule with the
         same pattern there. SettingsError when that fails."""
-        path = self.files[rule.scope]
+        def change(data):
+            patterns = data.setdefault("rules", {}).setdefault(resource, {})
+            for text in [t for t in patterns if Pattern.parse(t) == rule.pattern]:
+                del patterns[text]  # however it was written ("POST,GET" for "GET,POST")
+            patterns[str(rule.pattern)] = rule.kind
+        self._change(rule.scope, change)
+
+    @staticmethod
+    def check_resource(name: str, entry: dict) -> None:
+        """SettingsError when the resource *name*, defined by *entry* (as in the files), would
+        not read."""
+        _resources(Path("the proposal"), {"resources": {name: entry}}, "project")
+
+    def add_resource(self, scope: str, name: str, entry: dict) -> None:
+        """Write the resource *name*, defined by *entry* (as in the files), to the file of
+        *scope*. SettingsError when that fails, or when either file defines that name."""
+        _resources(self.files[scope], {"resources": {name: entry}}, scope)  # it reads
+        other = self.files["global" if scope == "project" else "project"]
+
+        def change(data):
+            if name in data.get("resources", {}) or name in _read_json(other).get(
+                    "resources", {}):
+                raise ResourceExists(f"the resource {name} is defined already")
+            data.setdefault("resources", {})[name] = entry
+        self._change(scope, change)
+
+    def _change(self, scope: str, change) -> None:
+        """Apply *change* (a function changing the data in place) to the file of *scope*,
+        which has to read as settings before (what is added is checked by the caller).
+        SettingsError when that fails."""
+        path = self.files[scope]
         try:
             with self._locked(fcntl.LOCK_EX):  # each write on what the one before left
                 data = _read_json(path)
-                _resources(path, data, rule.scope)  # the whole file reads as settings
-                _rules(path, data, rule.scope)
-                patterns = data.setdefault("rules", {}).setdefault(resource, {})
-                for text in [t for t in patterns if Pattern.parse(t) == rule.pattern]:
-                    del patterns[text]  # however it was written ("POST,GET" for "GET,POST")
-                patterns[str(rule.pattern)] = rule.kind
+                _resources(path, data, scope)  # the whole file reads as settings
+                _rules(path, data, scope)
+                change(data)
                 # In place (the readers wait for the lock); private: it holds tokens
                 path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 with open(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "w",

@@ -2,6 +2,7 @@
 import asyncio
 import itertools
 import os
+import re
 import secrets
 import unicodedata
 from collections.abc import Callable
@@ -10,7 +11,7 @@ from pathlib import Path
 
 from .curl import CallFailed, perform
 from .rules import Call, Pattern, Rule, deciding
-from .settings import SettingsError, SettingsStore
+from .settings import ResourceExists, SettingsError, SettingsStore
 
 # A response body longer than this goes to a file
 BODY_INLINE_MAX = 20000
@@ -29,7 +30,17 @@ ANSWERS = {
               ("a", "ask each time", ("add", "ask", "global"))],
              [("x", "deny", ("end", "user_denied")),
               ("c", "correction needed", ("end", "correction_needed"))]],
+    # a resource the agent proposes; ("define", scope): it is written to the file of scope
+    "resource": [[("p", "add to this project (workdir)", ("define", "project"))],
+                 [("g", "add globally", ("define", "global"))],
+                 [("x", "deny", ("end", "user_denied")),
+                  ("c", "correction needed", ("end", "correction_needed"))]],
 }
+# A resource's name, as the agent may propose it
+NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
+# How long a proposed resource's description, and each of its other fields, can be: the
+# prompt shows them whole
+DESCRIPTION_MAX, PROPOSED_MAX = 200, 100
 # How much of the agent's reason the prompt carries
 REASON_MAX = 300
 # How long a call's path and a pattern can be: the prompt shows them whole
@@ -70,11 +81,12 @@ class Waiting:
     asking: str                 # what it asks the user (a key of ANSWERS)
     resource: str
     call: Call | None           # the call to make, when it asks about one
-    pattern: Pattern            # the pattern of the ask rule that decides on the call, or of
+    pattern: Pattern | None     # the pattern of the ask rule that decides on the call, or of
                                 # the rule asked for
     reason: str
     # Resolved with what becomes of the request: (an outcome, its detail or None)
     verdict: asyncio.Future
+    proposal: dict | None = None  # the resource's definition, when it proposes one
 
 
 class Broker:
@@ -85,20 +97,25 @@ class Broker:
     waits any more. The prompt says what to show and which answers there are, not how:
       {"id": its number, a new one for each request (so an answer is never taken for a
              question the user did not see),
-       "title": what is asked, as a question naming the resource,
+       "title": what is asked, as a question (naming the resource, where there is one),
        "waiting": how many requests wait, this one included,
        "fields": [{"label", "text" or "table" (rows of cells), "whole": whether the user has
                    to see it whole to answer (else it can be cut)}],
        "answers": rows of {"key": one small letter, "label"}}
     All its texts are safe to show: no control characters. The answer, one of the keys, comes
     back through answer().
+
+    *on_token* is called with the path of the settings file a resource was just written to
+    that needs a token: the user is to put it in there.
     """
 
     def __init__(self, global_file: Path, directory: Path, files_dir: Path,
-                 on_prompt: Callable[[dict | None], None]):
+                 on_prompt: Callable[[dict | None], None],
+                 on_token: Callable[[Path], None] = lambda path: None):
         self.files_dir = Path(files_dir)
         self.store = SettingsStore(global_file, directory)
         self.on_prompt = on_prompt
+        self.on_token = on_token
         self.waiting: list[Waiting] = []
         self.shown = None                  # the prompt last given to on_prompt
         self.settings = None               # the settings last read
@@ -177,6 +194,45 @@ class Broker:
             return e.result
         return self._ended(*await self._ask("rule", resource, None, asked, reason))
 
+    async def add_resource(self, name: str, description: str, url: str, path_prefix: str,
+                           reason: str, auth_header: str | None = None) -> dict:
+        """The tool add_resource: its result, as SPEC.md gives it ({"outcome": ...})."""
+        entry = {"type": "http", "description": description, "url": url,
+                 "path_prefix": path_prefix}
+        if auth_header is not None:
+            entry["auth"] = {"header": auth_header, "value": ""}  # the user puts the token in
+        try:
+            settings = self.store.load()
+        except SettingsError as e:
+            return failed("broker_fail", "settings_unreadable", str(e))
+        too_long = [f"{field} longer than {limit} characters"
+                    for field, value, limit in (("description", description, DESCRIPTION_MAX),
+                                                ("url", url, PROPOSED_MAX),
+                                                ("path_prefix", path_prefix, PROPOSED_MAX),
+                                                ("auth_header", auth_header or "", PROPOSED_MAX))
+                    if len(value) > limit]
+        problem = None
+        if not NAME_RE.fullmatch(name):
+            problem = (f"the name {name!r} is not a small letter, then up to 39 small letters, "
+                       "digits, - and _")
+        elif not description.strip():
+            problem = "the description is empty"
+        elif name in settings.resources:
+            problem = f"the resource {name} is defined already"
+        elif too_long:
+            problem = ", ".join(too_long)
+        elif plain_text(description) != description:  # shown, and stored, as proposed
+            problem = "the description has control characters, line breaks or runs of spaces"
+        else:
+            try:
+                self.store.check_resource(name, entry)
+            except SettingsError as e:
+                problem = str(e)
+        if problem:
+            return {"outcome": "bad_request", "message": problem}
+        return self._ended(*await self._ask("resource", name, None, None, reason,
+                                            proposal=entry))
+
     async def list_resources(self, resource: str | None = None) -> dict:
         """The tool list_resources: its result, as SPEC.md gives it ({"outcome": "done",
         "resources": [{"name", "description", "defined", "rules"}]} or another outcome)."""
@@ -220,7 +276,8 @@ class Broker:
             return {"outcome": outcome, "rules": [r.as_dict() for r in detail],
                     "message": "no rule covers this call"}
         if outcome == "added":
-            return {"outcome": outcome, "rule": detail.as_dict()}
+            return ({"outcome": outcome, "rule": detail.as_dict()} if isinstance(detail, Rule)
+                    else {"outcome": outcome, "resource": detail})
         if outcome == "broker_fail":
             return failed(outcome, *detail)
         return {"outcome": outcome, **({"message": detail} if detail else {})}
@@ -245,11 +302,12 @@ class Broker:
 
     # --- the requests waiting for the user ------------------------------------------
 
-    async def _ask(self, asking: str, resource: str, call: Call | None, pattern: Pattern,
-                   reason: str):
+    async def _ask(self, asking: str, resource: str, call: Call | None, pattern: Pattern | None,
+                   reason: str, proposal: dict | None = None):
         """Wait for the user's answer on the request; what becomes of it (Waiting.verdict)."""
         entry = Waiting(next(self.ids), asking, resource, call, pattern,
-                        plain_text(reason)[:REASON_MAX], asyncio.get_running_loop().create_future())
+                        plain_text(reason)[:REASON_MAX], asyncio.get_running_loop().create_future(),
+                        proposal)
         self.waiting.append(entry)
         self._refresh()
         try:
@@ -273,7 +331,12 @@ class Broker:
         except SettingsError:
             settings = None  # the requests wait on, until it reads again (a file being saved)
         for entry in list(self.waiting if settings else []):
-            if entry.resource not in settings.resources:
+            if entry.asking == "resource":
+                if entry.resource in settings.resources:
+                    self._resolve(entry, "broker_fail",
+                                  ("resource_changed", f"the resource {entry.resource!r} has "
+                                                       "been defined meanwhile"))
+            elif entry.resource not in settings.resources:
                 self._resolve(entry, "broker_fail",
                               ("resource_changed", f"the resource {entry.resource!r} is no "
                                                    "longer defined"))
@@ -288,7 +351,9 @@ class Broker:
         if self.waiting:
             front = self.waiting[0]
             known = settings or self.settings  # the rules last read, when they cannot be now
-            prompt = self._prompt(front, known.rules_of(front.resource) if known else [])
+            rules = ([] if not known else known.filed_for(front.resource)
+                     if front.asking == "resource" else known.rules_of(front.resource))
+            prompt = self._prompt(front, rules)
         if prompt != self.shown:
             self.shown = prompt
             self.on_prompt(prompt)
@@ -299,22 +364,37 @@ class Broker:
         in_effect = ({"table": [[str(r.pattern), f"{r.kind}, {r.scope}"] for r in rules]}
                      if rules else {"text": "none yet"})
         resource = plain_text(entry.resource)
-        if entry.call is not None:
-            title = f"Allow a call to {resource}?"
-            asked = [{"label": "Call", "text": str(entry.call), "whole": True},
-                     {"label": "Rule", "text": f"{entry.pattern}: ask each time", "whole": True}]
+        if entry.asking == "resource":
+            title = "Add a resource?"
+            proposal = entry.proposal
+            auth = proposal.get("auth")
+            asked = [{"label": "Name", "text": resource, "whole": True},
+                     {"label": "Description", "text": proposal["description"], "whole": True},
+                     {"label": "Address", "text": proposal["url"], "whole": True},
+                     {"label": "Paths", "text": proposal["path_prefix"], "whole": True},
+                     {"label": "Token in",
+                      "text": f"the {auth['header']} header (you put it in after)" if auth
+                      else "none", "whole": True},
+                     {"label": "Reason", "text": entry.reason, "whole": False},
+                     {"label": "Rules", **in_effect, "whole": False}]  # filed: they apply
         else:
-            title = f"Add a rule for {resource}?"
-            methods = entry.pattern.method_text
-            asked = [{"label": "Methods", "text": "any" if methods == "*" else
-                      methods.replace(",", ", "), "whole": True},
-                     {"label": "Path", "text": entry.pattern.path, "whole": True}]
+            if entry.call is not None:
+                title = f"Allow a call to {resource}?"
+                asked = [{"label": "Call", "text": str(entry.call), "whole": True},
+                         {"label": "Rule", "text": f"{entry.pattern}: ask each time",
+                          "whole": True}]
+            else:
+                title = f"Add a rule for {resource}?"
+                methods = entry.pattern.method_text
+                asked = [{"label": "Methods", "text": "any" if methods == "*" else
+                          methods.replace(",", ", "), "whole": True},
+                         {"label": "Path", "text": entry.pattern.path, "whole": True}]
+            asked += [{"label": "Reason", "text": entry.reason, "whole": False},
+                      {"label": "Rules", **in_effect, "whole": False}]
         return {
             "id": entry.id, "title": title,
             "waiting": len(self.waiting),
-            "fields": [*asked,
-                       {"label": "Reason", "text": entry.reason, "whole": False},
-                       {"label": "Rules", **in_effect, "whole": False}],
+            "fields": asked,
             "answers": [[{"key": key, "label": label} for key, label, _ in row]
                         for row in ANSWERS[entry.asking]]}
 
@@ -344,6 +424,20 @@ class Broker:
             self._resolve(front, *details)
         elif action == "call":
             self._resolve(front, "call")
+        elif action == "define":
+            (scope,) = details
+            try:
+                self.store.add_resource(scope, front.resource, front.proposal)
+            except ResourceExists as e:  # by someone else, just now
+                self._resolve(front, "broker_fail", ("resource_changed", str(e)))
+            except SettingsError as e:
+                self._resolve(front, "broker_fail", ("settings_not_written", str(e)))
+            else:
+                header = front.proposal.get("auth", {}).get("header")
+                self._resolve(front, "added", {
+                    "name": front.resource, "scope": scope, "token_header": header})
+                if header:
+                    self.on_token(self.store.files[scope])
         else:
             kind, scope = details
             rule = Rule(front.pattern, kind, scope)

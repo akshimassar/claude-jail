@@ -1245,6 +1245,7 @@ class Run:
         # prompt
         self.overlay = broker_box.Overlay(term_size) if broker else None
         self.box_seen = False       # the box was up, the last time track_box looked
+        self.token_edits = []       # settings files to open for a token, once nothing is in the way
         self.set_credit(None)
         log(f"started pid {self.proc.pid}")
 
@@ -1498,11 +1499,13 @@ class Run:
         return self.overlay.prompt if self.overlay else None
 
     def read_broker(self):
-        """Take the prompts that came from the broker; False when it has ended (it is started
-        again with the next run)."""
+        """Take the prompts that came from the broker, and the settings files it wrote a
+        resource to that needs a token, to open in the editor (edit_for_token); False when it
+        has ended (it is started again with the next run)."""
         prompts, alive = self.broker.read()
         for prompt in prompts:
             self.set_prompt(prompt)
+        self.token_edits += self.broker.token_files()
         if not alive:
             log(f"access broker: ended ({self.broker.error})")
         return alive
@@ -1882,6 +1885,13 @@ class Run:
             pass
         except OSError as e:
             return [f"{path}: {e.strerror}"]
+        return self.run_editor(path)[0]
+
+    def run_editor(self, path):
+        """Open the settings file *path* in the user's editor ($VISUAL, $EDITOR or vi), on
+        this terminal; claude's output waits meanwhile. Returns what to say after (whether
+        the settings read), and whether all went well: the editor ran and they read."""
+        from access_broker import settings
         editor = shlex.split(os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi")
         log(f"access broker: editing {path} with {editor[0]}")
         try:
@@ -1892,12 +1902,13 @@ class Run:
         try:
             subprocess.run([*editor, str(path)])
         except OSError as e:
-            return [f"the editor {editor[0]} could not be run: {e.strerror}"]
+            return [f"the editor {editor[0]} could not be run: {e.strerror}"], False
         finally:
             tty.setraw(in_fd)
-            # The menu's screen again, and claude's input modes: the editor may have left the
-            # one and turned the others off
-            term_write(b"\x1b[?1049h" + self.input_modes_again())
+            # The screen it was on again (the menu's, or claude's alternate one), and claude's
+            # input modes: the editor may have left the one and turned the others off
+            term_write((b"\x1b[?1049h" if self.menu or self.alt else b"")
+                       + self.input_modes_again())
         try:
             changed = path.read_bytes() != before
         except OSError:
@@ -1907,8 +1918,28 @@ class Run:
         except settings.SettingsError as e:
             return ["The settings cannot be read now:", str(e),
                     "Edit again (g, p), or leave it (Esc): until it is fixed, the broker serves",
-                    "no request and does not start."]
-        return [f"{'Changed' if changed else 'Not changed'}: {path}", "The settings read fine."]
+                    "no request and does not start."], False
+        return [f"{'Changed' if changed else 'Not changed'}: {path}",
+                "The settings read fine."], True
+
+    def edit_for_token(self, path):
+        """After the user added a resource that needs a token: open the settings file
+        *path*, where the broker wrote it, in the editor, to put the token in. Only while
+        the menu is closed and the pane shows. Back to claude after, which redraws; if the
+        editor could not run or the settings do not read, the broker's menu says so."""
+        said, fine = self.run_editor(path)
+        self.overlay.forget_stream()  # claude's screen is redrawn whole
+        self.nudge()
+        self.sync_box()
+        if not fine:
+            self.open_menu()
+            if self.menu:
+                self.menu["broker"] = True
+                self.menu["output"] = said
+                self.draw_menu()
+            else:  # the menu cannot open (no screen to restore): the log, and a bell
+                log(f"access broker: after editing {path}: {' '.join(said)}")
+                term_write(b"\a")
 
     def thaw(self, reason):
         if self.frozen is None:
@@ -2006,6 +2037,8 @@ class Run:
         open_ = True
         broker_fd = self.broker.fileno() if self.broker else None
         while True:
+            if self.token_edits and not self.menu and not self.hidden:
+                self.edit_for_token(self.token_edits.pop(0))
             if self.overlay:
                 self.track_box()
             now = time.monotonic()

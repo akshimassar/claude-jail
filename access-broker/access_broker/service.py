@@ -69,11 +69,13 @@ class Service:
         self.error = None            # why it ended, when it ended on its own
         self.ended = False           # its thread is done
         self.prompts = []            # the prompts the launcher has not read yet
+        self.token_paths = []        # settings files with a resource written that needs a token
         self.lock = threading.Lock()
         if len(os.fsencode(self.socket_path)) > SOCKET_PATH_MAX:
             raise StartError(f"the socket's path {socket_path} is longer than "
                              f"{SOCKET_PATH_MAX} bytes")
-        self.broker = Broker(global_file, directory, files_dir, self._on_prompt)
+        self.broker = Broker(global_file, directory, files_dir, self._on_prompt,
+                             self._on_token)
         try:
             self.broker.store.load()
         except SettingsError as e:
@@ -124,6 +126,13 @@ class Service:
             prompts.append(None)
         return prompts, alive
 
+    def token_files(self) -> list[Path]:
+        """The settings files a resource that needs a token was written to, since the last
+        call of this (read() wakes the launcher for them): the user is to put it in."""
+        with self.lock:
+            paths, self.token_paths = self.token_paths, []
+        return paths
+
     def answer(self, prompt_id: int, key: str) -> None:
         """The user's answer *key* to the prompt *prompt_id*."""
         if self.loop and not self.ended:
@@ -150,6 +159,11 @@ class Service:
             self.wake_r = self.wake_w = -1
 
     # --- the broker's thread ---------------------------------------------------------
+
+    def _on_token(self, path: Path) -> None:
+        with self.lock:
+            self.token_paths.append(path)
+        self._wake()
 
     def _on_prompt(self, prompt: dict | None) -> None:
         with self.lock:

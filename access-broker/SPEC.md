@@ -130,6 +130,27 @@ methods and this path pattern.
   again); `correction_needed` (the user wants the rule different: the agent works out with
   the user how).
 
+`add_resource(name, description, url, path_prefix, reason, auth_header?)`: asks the user to
+add a resource (an HTTP service).
+
+- `name`: a small letter, then up to 39 small letters, digits, `-` and `_`; not defined in
+  either file. `description`: what it is, at most 200 characters, text only (no control
+  characters, line breaks or runs of spaces). `url`: `http(s)://host[:port]`, nothing more.
+  `path_prefix`: the paths of its calls lie under it; it starts and ends with `/`, and its
+  segments are as a path's. `auth_header`: the header that carries its token, if it needs
+  one. `url`, `path_prefix` and `auth_header` are at most 100 characters each. The agent
+  never gives the token.
+- The user adds it to this project or globally, denies it, or says it needs a correction. It
+  is written to the settings file of its scope with its token empty; the broker adds no rules
+  for it (rules already in the files under that name apply to it). When it needs a token and
+  has been written, the launcher then opens that file in the user's editor (once its menu is
+  closed and the pane shows), so that they put the token in; if the editor cannot run or the
+  file does not read after, the broker's menu says so. Until the token is in, calls to it end
+  with `broker_fail`, `token_not_set`.
+- Outcomes: `added` with the `resource` (`name`, `scope`, and `token_header`, the header the
+  user puts the token in for, or `null`); `user_denied`; `correction_needed`. A request
+  whose name gets defined while it waits ends with `broker_fail`, `resource_changed`.
+
 Guarantees:
 
 1. The tokens are added on the host. They are in no tool result, no sandbox sees the files
@@ -220,6 +241,12 @@ Claude's screen. Claude's screen keeps its size and keeps updating under and aro
   | x | deny | none | `user_denied` |
   | c | correction needed | none | `correction_needed` |
 
+- For a new resource ("Add a resource?"), the box shows its name, description, address, path
+  prefix, the header its token goes in (or none), the reason, and the rules already filed
+  under its name (they apply once it is added); all but the reason and the rules whole.
+  Answers: p adds it to this project, g globally (`added`; then the editor, as said under
+  `add_resource`); x denies it (`user_denied`); c says it needs a correction
+  (`correction_needed`). The box takes no typed text: the token goes in in the editor.
 - Several requests wait in the order they came, one box at a time; the box says how many.
   A waiting call follows the settings: when a rule added meanwhile (by an answer, in
   another launcher, or by hand) decides on it other than ask, it is done with as that rule
@@ -261,7 +288,8 @@ only.
 ```
 
 - `resources`: for each name, `description`, `url` (the service's address:
-  `http(s)://host[:port]`, nothing more) and `path_prefix`; optionally `auth`, the header
+  `http(s)://host[:port]`, nothing more, no spaces or control characters) and `path_prefix`
+  (starting and ending with `/`, its segments as a path's); optionally `auth`, the header
   that carries the token on every call (`header`: its name; `value`: its text, on one line),
   and `type`, the kind of access, of which `"http"` is the only one so far and the default.
   A project's own resources are available in that project only. The user puts a token in by
@@ -278,19 +306,20 @@ only.
   When a file cannot be read as the above, or the files clash, the broker does not start;
   when that happens later, no new request is served (`broker_fail`, `settings_unreadable`)
   until it is fixed, and the waiting ones wait on.
-- A rule is written into the file in place: a broker that ends in the middle of writing
-  (the launcher killed) can leave the file empty or cut off, to be repaired by hand.
+- A rule or a resource is written into the file in place: a broker that ends in the middle
+  of writing (the launcher killed) can leave the file empty or cut off, to be repaired by
+  hand.
 - The user edits the files from the launcher: Ctrl-E, then `b` opens the broker's menu, in
   the dialog box's style; there `g` opens the global file and `p` this project's in the
   user's editor (`$VISUAL`, else `$EDITOR`, else `vi`), on the terminal; Claude's output
   waits meanwhile, and Esc goes back to the launcher's menu. A settings file that is not
   there yet is made first, with empty sections, readable by the user only. After the editor
-  ends, the menu says whether the settings read, and why not. A rule a broker writes into
-  the file while it is open in the editor is lost when the editor saves.
+  ends, the menu says whether the settings read, and why not. A rule or resource a broker
+  writes into the file while it is open in the editor is lost when the editor saves.
 
 ### Out of scope
 
 Other kinds of access, the work setup, the desktop app, removing `planka-curl`, rules for the
-session only, an interface for viewing and changing the settings, instructions that tell the
-agent how to use the broker, request bodies other than JSON, and showing the request body in
-the menu.
+session only, a view of the settings other than the user's editor, removing or changing a
+resource other than by editing, instructions that tell the agent how to use the broker,
+request bodies other than JSON, and showing the request body in the menu.

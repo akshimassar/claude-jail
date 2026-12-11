@@ -76,9 +76,40 @@ LIST_RESOURCES = types.Tool(
         "additionalProperties": False,
     })
 
+ADD_RESOURCE = types.Tool(
+    name="add_resource",
+    description="Ask the user to add a resource (an HTTP service); the call waits for the "
+                "answer. Its token, if it needs one, the user puts in themselves. Returns "
+                "{outcome: added | user_denied | correction_needed | bad_request | broker_fail, "
+                "...}.",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "name": {"type": "string",
+                     "description": "Its name: a small letter, then up to 39 small letters, "
+                                    "digits, - and _, e.g. grafana"},
+            "description": {"type": "string",
+                            "description": "What it is, in a sentence (at most 200 "
+                                           "characters)"},
+            "url": {"type": "string",
+                    "description": "Its address: http(s)://host[:port], nothing more"},
+            "path_prefix": {"type": "string",
+                            "description": "The paths of its calls lie under this, e.g. /api/ "
+                                           "(starts and ends with /)"},
+            "auth_header": {"type": "string",
+                            "description": "The header that carries its token, e.g. "
+                                           "Authorization; left out when it needs none"},
+            "reason": {"type": "string",
+                       "description": "One sentence on what it is needed for; the user sees it"},
+        },
+        "required": ["name", "description", "url", "path_prefix", "reason"],
+        "additionalProperties": False,
+    })
+
 # The tools by name, with what runs them
 TOOLS = {ACCESS_RESOURCE.name: (ACCESS_RESOURCE, Broker.access_resource),
          ADD_RESOURCE_RULE.name: (ADD_RESOURCE_RULE, Broker.add_resource_rule),
+         ADD_RESOURCE.name: (ADD_RESOURCE, Broker.add_resource),
          LIST_RESOURCES.name: (LIST_RESOURCES, Broker.list_resources)}
 
 

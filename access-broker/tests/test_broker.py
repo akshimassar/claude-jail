@@ -639,6 +639,10 @@ async def test_null_body_is_no_body(setup, service):
                   ' "path_prefix": "/a/"}}}'),
     ("project", '{"resources": {"x": {"description": "d", "url": "file:///etc",'
                   ' "path_prefix": "/a/"}}}'),
+    ("project", '{"resources": {"x": {"description": "d", "url": "http://h",'
+                  ' "path_prefix": "/a/../"}}}'),
+    ("project", '{"resources": {"x": {"description": "d", "url": "http://h\\u001bc",'
+                  ' "path_prefix": "/a/"}}}'),
 ])
 async def test_unreadable_settings_make_no_call(setup, service, scope, text):
     setup.rules(ALL)
@@ -795,7 +799,8 @@ async def test_the_server_has_the_tools_and_no_instructions(setup, service):
     async with client:
         tools = await client.list_tools()
         instructions = client.instructions
-    assert {t.name for t in tools.tools} == {"list_resources", "access_resource", "add_resource_rule"}
+    assert {t.name for t in tools.tools} == {"list_resources", "access_resource",
+                                         "add_resource_rule", "add_resource"}
     assert not instructions
 
 
@@ -887,3 +892,152 @@ async def test_a_waiting_call_follows_its_resource(setup, service, tmp_path):
             other.close()
     assert other.calls() == ["GET /api/cards/1"] and service.requests == []
     assert result["outcome"] == "broker_fail" and "no longer defined" in result["message"]
+
+
+# --- add_resource -----------------------------------------------------------------
+
+
+def proposal(**change):
+    """add_resource's arguments, for a resource "tracker" with a token."""
+    return {"name": "tracker", "description": "Another task tracker", "url": "http://h:8080",
+            "path_prefix": "/api/", "auth_header": "X-Api-Key", "reason": "testing", **change}
+
+
+async def add_resource(client, **change):
+    result = await client.call_tool("add_resource", proposal(**change))
+    assert not result.is_error, result.content
+    return result.structured_content
+
+
+async def test_resource_prompt_shows_the_proposal(setup, service):
+    client, user = setup.session("x")
+    async with client:
+        result = await add_resource(client, reason="to check the tasks there")
+    (prompt,) = user.prompts
+    assert result["outcome"] == "user_denied" and prompt["title"] == "Add a resource?"
+    assert keys(prompt) == "pgxc"
+    assert field(prompt, "Description") == "Another task tracker"
+    assert (field(prompt, "Name"), field(prompt, "Address"), field(prompt, "Paths")) == (
+        "tracker", "http://h:8080", "/api/")
+    assert "X-Api-Key" in field(prompt, "Token in")
+    assert field(prompt, "Reason") == "to check the tasks there"
+    assert all(f["whole"] for f in prompt["fields"] if f["label"] not in ("Reason", "Rules"))
+
+
+async def test_correction_needed_adds_nothing(setup, service):
+    client, user = setup.session("c")
+    async with client:
+        assert (await add_resource(client))["outcome"] == "correction_needed"
+    assert not setup.path("project").exists() and "tracker" not in setup.stored("global")[
+        "resources"]
+
+
+@pytest.mark.parametrize("key, scope", [("p", "project"), ("g", "global")])
+async def test_an_added_resource_is_written_with_an_empty_token(setup, service, key, scope):
+    client, user = setup.session(key)
+    tokens = []
+    user.broker.on_token = tokens.append  # the launcher opens that file in the editor
+    async with client:
+        result = await add_resource(client)
+        listed = (await client.call_tool("list_resources", {"resource": "tracker"}))
+        call = (await client.call_tool("access_resource", {
+            "resource": "tracker", "method": "GET", "path": "/api/x",
+            "reason": "testing"})).structured_content
+    assert result == {"outcome": "added", "resource": {
+        "name": "tracker", "scope": scope, "token_header": "X-Api-Key"}}
+    assert setup.stored(scope)["resources"]["tracker"] == {
+        "type": "http", "description": "Another task tracker", "url": "http://h:8080",
+        "path_prefix": "/api/", "auth": {"header": "X-Api-Key", "value": ""}}
+    assert listed.structured_content["resources"][0]["defined"] == scope
+    assert call["outcome"] == "broker_fail" and call["reason"] == "token_not_set"
+    assert tokens == [setup.path(scope)]
+
+
+async def test_a_resource_without_a_token_is_added_without_auth(setup, service):
+    client, user = setup.session("p")
+    tokens = []
+    user.broker.on_token = tokens.append
+    async with client:
+        args = proposal(url=service.url, name="t" + "x" * 39)  # the longest name
+        del args["auth_header"]
+        result = (await client.call_tool("add_resource", args)).structured_content
+    assert result["resource"]["token_header"] is None
+    assert "auth" not in setup.stored("project")["resources"]["t" + "x" * 39]
+    assert tokens == []  # no file to put a token in
+
+
+async def test_rules_filed_under_the_name_apply_to_the_added_resource(setup, service):
+    setup.rules({"tracker": {"GET /api/**": "allow"}})
+    client, user = setup.session("p")
+    async with client:
+        before = rules_of(await client.call_tool("list_resources", {}), "planka")
+        args = proposal(url=service.url)
+        del args["auth_header"]
+        assert (await client.call_tool("add_resource", args)).structured_content[
+            "outcome"] == "added"
+        after = rules_of(await client.call_tool("list_resources", {}), "tracker")
+        call = await client.call_tool("access_resource", {
+            "resource": "tracker", "method": "GET", "path": "/api/x", "reason": "testing"})
+    assert before == set() and after == {("GET /api/**", "allow", "global")}
+    assert call.structured_content["outcome"] == "done"
+    assert "GET /api/** | allow, global" in field(user.prompts[0], "Rules")  # shown
+
+
+async def test_a_resource_that_cannot_be_written_opens_no_editor(setup, service):
+    client, user = setup.session("g")
+    tokens = []
+    user.broker.on_token = tokens.append
+    setup.global_file.parent.chmod(0o555)  # also where the writes are locked
+    try:
+        async with client:
+            result = await add_resource(client)
+    finally:
+        setup.global_file.parent.chmod(0o755)
+    assert result["outcome"] == "broker_fail" and result["reason"] == "settings_not_written"
+    assert tokens == []
+
+
+@pytest.mark.parametrize("change", [
+    {"name": "planka"},                 # defined already
+    {"name": "Tracker"},
+    {"name": "a" * 41},
+    {"name": "x/y"},
+    {"url": "http://h/path"},
+    {"url": "file:///etc"},
+    {"path_prefix": "api/"},
+    {"path_prefix": "/api"},
+    {"path_prefix": "/a/../"},
+    {"path_prefix": "/*/"},
+    {"path_prefix": "/a/**/"},
+    {"description": ""},
+    {"auth_header": "X Y"},
+    {"auth_header": "X" * 101},
+    {"url": "http://" + "h" * 100},
+    {"path_prefix": "/" + "a" * 100 + "/"},
+    {"description": "d" * 201},
+    {"description": "fine\x1b[2J"},
+    {"description": "two  spaces"},
+    {"url": "http://h\x1bc:80"},
+    {"url": "http://h\x07x"},
+    {"url": "http://h‮:80"},
+    {"reason": None},
+    {"token": "secret"},
+])
+async def test_invalid_resource_proposals(setup, service, change):
+    client, user = setup.session("p")
+    args = {name: value for name, value in proposal(**change).items() if value is not None}
+    async with client:
+        result = (await client.call_tool("add_resource", args)).structured_content
+    assert result["outcome"] == "bad_request" and result["message"]
+    assert user.prompts == [] and not setup.path("project").exists()
+
+
+async def test_a_name_defined_while_waiting_ends_the_proposal(setup, service):
+    client, user = setup.session()
+    async with client:
+        task = asyncio.ensure_future(add_resource(client))
+        await wait_for(lambda: user.current)
+        setup.write("project", {"resources": {"tracker": setup.resource()}})
+        user.broker.recheck()
+        result = await task
+    assert result["outcome"] == "broker_fail" and result["reason"] == "resource_changed"
