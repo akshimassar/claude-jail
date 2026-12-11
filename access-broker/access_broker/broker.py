@@ -297,15 +297,16 @@ class Broker:
     def _prompt(self, entry: Waiting, rules: list[Rule]) -> dict:
         """The prompt (see Broker) for the request *entry*, *rules* those of its resource."""
         in_effect = ", ".join(f"{r.pattern} ({r.kind}, {r.scope})" for r in rules) or "none yet"
+        resource = plain_text(entry.resource)
         if entry.call is not None:
-            title = "call"
+            title = f"Allow a call to {resource}?"
             asked = [{"label": "Call", "text": str(entry.call), "whole": True},
                      {"label": "Rule", "text": f"{entry.pattern}: ask each time", "whole": True}]
         else:
-            title = "new rule"
+            title = f"Add a rule for {resource}?"
             asked = [{"label": "Rule", "text": str(entry.pattern), "whole": True}]
         return {
-            "id": entry.id, "title": f"{plain_text(entry.resource)} · {title}",
+            "id": entry.id, "title": title,
             "waiting": len(self.waiting),
             "fields": [*asked,
                        {"label": "Reason", "text": entry.reason, "whole": False},

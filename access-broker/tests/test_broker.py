@@ -79,7 +79,7 @@ async def test_ask_rule_asks_about_the_call(setup, service):
     assert allowed["outcome"] == "done" and denied["outcome"] == "user_denied"
     assert service.calls() == ["DELETE /api/cards/1"]
     prompt = user.prompts[0]
-    assert keys(prompt) == CALL_KEYS and prompt["title"] == "planka · call"
+    assert keys(prompt) == CALL_KEYS and prompt["title"] == "Allow a call to planka?"
     assert field(prompt, "Call") == "DELETE /api/cards/1"
     assert field(prompt, "Rule") == "DELETE /api/cards/*: ask each time"
     assert field(prompt, "Reason") == "remove the duplicate"
@@ -185,7 +185,7 @@ async def test_rule_prompt_shows_the_request(setup, service):
     async with client:
         await ask_rule(client, "PATCH /api/cards/*", reason="move cards between lists")
     (prompt,) = user.prompts
-    assert keys(prompt) == RULE_KEYS and prompt["title"] == "planka · new rule"
+    assert keys(prompt) == RULE_KEYS and prompt["title"] == "Add a rule for planka?"
     assert field(prompt, "Rule") == "PATCH /api/cards/*"
     assert field(prompt, "Reason") == "move cards between lists"
     assert "GET /api/boards/* (allow, global)" in field(prompt, "Rules")
@@ -616,7 +616,7 @@ async def test_requests_wait_in_order_one_at_a_time(setup, service):
         await wait_for(lambda: user.current["waiting"] == 2)
         assert field(user.current, "Call") == "GET /api/cards/1"
         user.answer("x")
-        await wait_for(lambda: user.current and user.current["title"] == "planka · new rule")
+        await wait_for(lambda: user.current and user.current["title"] == "Add a rule for planka?")
         assert user.current["waiting"] == 1 and not second.done()
         user.answer("p")
         assert (await first)["outcome"] == "user_denied" and (await second)["outcome"] == "added"
@@ -679,7 +679,7 @@ async def test_an_answer_to_a_prompt_no_longer_shown_is_no_answer(setup, service
         setup.rules({})
         user.answer("a")  # to the call, which by now needs a rule: no answer to the next prompt
         assert (await gone)["outcome"] == "rule_not_found"
-        await wait_for(lambda: user.current and user.current["title"] == "planka · new rule")
+        await wait_for(lambda: user.current and user.current["title"] == "Add a rule for planka?")
         assert user.current["id"] != asked  # so the launcher's key cannot reach it
         user.broker.answer(asked, "a")
         await asyncio.sleep(0.1)

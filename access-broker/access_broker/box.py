@@ -163,9 +163,8 @@ def box_rows(prompt: dict, rows: int, cols: int) -> tuple[list[str], bool]:
     inner = width - 4
     if inner < 1 or rows < 1:
         return [], False
-    head = "┌ Access request "
-    tail = (f" {prompt['title']}"
-            + (f" · 1 of {prompt['waiting']}" if prompt["waiting"] > 1 else "") + " ┐")
+    head = f"┌ {prompt['title']} "
+    tail = (f" 1 of {prompt['waiting']} ┐" if prompt["waiting"] > 1 else "┐")
     top = fit(head + "─" * (width - width_of(head) - width_of(tail)) + tail, width)
     bottom = "└" + "─" * (width - 2) + "┘"
     labels = max((width_of(field["label"]) for field in prompt["fields"]), default=0) + 2
