@@ -212,6 +212,10 @@ install_file() {
 # name  directory: files an earlier version installed, no longer used
 OBSOLETE="
 SKILL.md              $HOME/claude-desktop/home/.claude/skills/write-report
+SKILL.md              $HOME/claude-desktop/home/.claude/skills/session-review
+extract.py            $HOME/claude-desktop/home/.claude/skills/session-review
+find.js               $HOME/claude-desktop/home/.claude/skills/session-review
+draft.js              $HOME/claude-desktop/home/.claude/skills/session-review
 "
 
 # Same as remove_one in install-claude.sh

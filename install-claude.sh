@@ -192,6 +192,10 @@ OBSOLETE="
 claude-new            $BIN_DIR
 SKILL.md              $HOME/.claude/skills/change-workflow
 SKILL.md              $HOME/.claude/skills/write-report
+SKILL.md              $HOME/.claude/skills/session-review
+extract.py            $HOME/.claude/skills/session-review
+find.js               $HOME/.claude/skills/session-review
+draft.js              $HOME/.claude/skills/session-review
 "
 
 remove_one() {
