@@ -9,8 +9,8 @@ export const meta = {
 }
 
 // args: {batches: [[extract file, ...], ...], extractDir: their directory, rulesDir: dir with
-// copies of the rules (CLAUDE.md, skills/<name>/SKILL.md, projects/<project>/), agents: max
-// agents running at once}
+// copies of the rules (CLAUDE.md, skills/<name>/SKILL.md, projects/<project>/), notes: [{path,
+// problem}] written by the self-improvement-note skill, agents: max agents running at once}
 
 // At most args.agents agents run at once. Workflow scripts can't import modules, so find.js and
 // draft.js each carry a copy of this limiter.
@@ -102,6 +102,9 @@ they needed at once in a situation where it easily goes wrong). A few per extrac
 Report only what the dialogue shows; an empty list is a fine result.`,
   { label: `find:${b + 1}`, phase: 'Find', schema: FIND })))
 const incidents = found.filter(Boolean).flatMap(r => r.incidents).map((x, i) => ({ id: `F${i + 1}`, ...x }))
+// Notes are incidents the user flagged at the time; they go into grouping like the others.
+;(args.notes || []).forEach((n, i) => incidents.push({ id: `N${i + 1}`, kind: 'noted', refs: [],
+  skill: null, rule: null, problem: n.problem, evidence: `note ${n.path}`, note: n.path }))
 const goodCases = found.filter(Boolean).flatMap(r => r.goodCases)
 const lost = found.filter(r => !r).length
 if (lost) log(`${lost} of ${args.batches.length} batches failed and were not searched`)
@@ -140,8 +143,9 @@ const BRIEF = {
     fix: { type: 'string', description: 'the proposed change in one or two sentences: which file, what it says' },
     why: { type: 'string', description: 'why it is worth changing, or why it is skipped' },
     goodRefs: { type: 'array', items: REF, description: 'up to 2 good cases the change must not spoil' },
+    noteRefs: { type: 'array', items: REF, description: 'for noted incidents: the claude lines the note is about, where its session is among the extracts' },
   },
-  required: ['worth', 'title', 'problem', 'fix', 'why', 'goodRefs'],
+  required: ['worth', 'title', 'problem', 'fix', 'why', 'goodRefs', 'noteRefs'],
 }
 const merged = await parallel(groups.map((g, i) => () => {
   const items = incidents.filter(x => g.includes(x.id))
@@ -149,7 +153,10 @@ const merged = await parallel(groups.map((g, i) => () => {
     `These incidents from dialogues between a user and Claude share a cause:
 ${JSON.stringify(items, null, 1)}
 The dialogue extracts are ${args.extractDir}/<session-id>.jsonl; read around the
-refs as needed. The instructions Claude followed are in ${args.rulesDir}.
+refs as needed. The instructions Claude followed are in ${args.rulesDir}. An incident of kind
+noted is a note written when the user gave the feedback (read it at its path): the user
+flagged it, so it counts as costly. When its session is among the extracts, find the user's
+message it names and give the claude lines it is about as noteRefs.
 
 Merge them into one incident and simplify it: what the problem is, and the change to the
 instructions that would fix it, each in one or two sentences. Prefer sharpening an existing
@@ -166,7 +173,8 @@ Last, pick up to 2 of these good cases (places where the rules worked well) that
 could spoil, as goodRefs; none when none is close:
 ${goodCases.map(c => `${c.ref}: ${c.rule}: ${c.why}`).join('\n') || '(none)'}`,
     { label: `merge:${i + 1}`, phase: 'Merge', schema: BRIEF })
-    .then(r => r && { ...r, ids: g, refs: items.flatMap(x => x.refs), rules: [...new Set(items.map(x => x.rule).filter(Boolean))] })
+    .then(r => r && { ...r, ids: g, refs: [...items.flatMap(x => x.refs), ...(r.noteRefs || [])],
+      notes: items.map(x => x.note).filter(Boolean), rules: [...new Set(items.map(x => x.rule).filter(Boolean))] })
 }))
 // Briefs that merge more incidents come first: the user reviews them by how often they happened.
 const briefs = merged.filter(r => r && r.worth).sort((a, b) => b.ids.length - a.ids.length)

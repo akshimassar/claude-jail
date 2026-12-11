@@ -15,7 +15,7 @@ The work runs in two workflows (Workflow tool, with `scriptPath`), shipped next 
 find.js and draft.js. The Workflow tool takes a `scriptPath` only under the working directory,
 so step 1 copies them into the work directory and they run from there. Starting this skill is
 the user's opt-in to them, and the user's say-so to read the saved sessions they name in step
-1, and only those, and the CLAUDE.md files of their projects.
+1, and only those, the CLAUDE.md files of their projects, and the notes of those projects.
 
 ## Arguments
 
@@ -40,17 +40,22 @@ the user's opt-in to them, and the user's say-so to read the saved sessions they
    project and the batches, one Find agent each. Into `<work>/base` it copies the global
    CLAUDE.md, the skills, and per project the CLAUDE.md files that load in its working
    directory (`projects/<project>/`, in load order in its `ORDER` file).
-4. Tell the user in one line how many sessions and batches there are, and the projects whose
+4. List the notes in scope: `~/.claude/self-review/<project>/*.md` of the projects in scope
+   (by the date their name starts with, for a date range), left by the self-improvement-note
+   skill when the user gave feedback; not those under `reviewed/`. Read each and sum up its
+   problem in one sentence.
+5. Tell the user in one line how many sessions, batches and notes there are, and the projects whose
    directory no longer exists (`ORDER` says "missing"; their sessions are reviewed against
    the global rules only), and go on.
 
 ### Step 2: Find, group, merge
 
-Run `<work>/find.js` with args `{batches, extractDir, rulesDir: <work>/base, agents}`. It finds
-the incidents per batch, groups duplicates and related ones, merges each group into one brief
-(problem and fix, a sentence or two each), and keeps only those worth a change: recurring
-(two or more sessions or incidents) or clearly costly, and fixable by a rule. The briefs come
-sorted by how many incidents they merge. Write its result to `<work>/find.json`.
+Run `<work>/find.js` with args `{batches, extractDir, rulesDir: <work>/base, notes, agents}`,
+`notes` as `[{path, problem}]`. It finds the incidents per batch, groups duplicates and related
+ones, merges each group into one brief (problem and fix, a sentence or two each), and keeps
+only those worth a change: recurring (two or more sessions or incidents) or clearly costly, and
+fixable by a rule. The briefs come sorted by how many incidents they merge. Write its result to
+`<work>/find.json`.
 
 ### Step 3: The user's review
 
@@ -107,7 +112,9 @@ merged rules. Write its result to `<work>/draft.json`, and the diff to `<work>/r
 2. What the merge trimmed, merged or left as a conflict.
 3. Where the result is: `<work>/rules` and `<work>/rules.patch`, and the diff command.
 4. What was not covered: batches or groups that failed, replays that failed to run.
-5. The cost: per workflow, the agents and subagent tokens its completion notice reports, and
+5. The notes it used, which are then moved into `reviewed/` next to them, so the next review
+   doesn't take them again.
+6. The cost: per workflow, the agents and subagent tokens its completion notice reports, and
    the total, so the skill's scope and settings can be adjusted to it.
 
 The extracts in TMPDIR are deleted after the report.
