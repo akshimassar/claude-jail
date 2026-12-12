@@ -72,7 +72,8 @@
     unrelated information. Give a brief description of what the script does.
 
 25. Lists: items carry their own mark rather than bullets, so any can be named in a reply;
-    ordinary lists are numbered (1, 2, 3), sub-lists are marked a, b, c.
+    ordinary lists are numbered (1, 2, 3), sub-lists are marked a, b, c. A list is complete:
+    it names every item of its kind, or says that some are not listed.
 
 26. Division is written with a slash (a / b), never the ÷ sign: it reads like a plus sign.
 

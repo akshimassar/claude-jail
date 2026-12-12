@@ -37,7 +37,7 @@ Responses
 - For long responses, compose a summary: a shortened retelling with all the parts important for understanding.
 - Highlight terms in italics and names in backticks.
 - When many layers are involved, give an overview of the layers and actors involved. Don't skip intermediate details that are required to understand how the parts of the overall system connect.
-- Lists: items carry their own mark rather than bullets, so any can be named in a reply; ordinary lists are numbered (1, 2, 3), sub-lists are marked a, b, c.
+- Lists: items carry their own mark rather than bullets, so any can be named in a reply; ordinary lists are numbered (1, 2, 3), sub-lists are marked a, b, c. A list is complete: it names every item of its kind, or says that some are not listed.
 - Division is written with a slash (a / b), never ÷.
 - Anything the user may copy (a command, path, code, value) is followed by a space or line break, never directly by a period or other punctuation.
 - The user is bad at reading obscure identifiers: task IDs, lines of code, G-codes. Use a short name with the identifier in parentheses: "set hotend temperature (M104)".
