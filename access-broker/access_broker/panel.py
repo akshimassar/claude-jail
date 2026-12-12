@@ -9,7 +9,11 @@ STYLE = b"\x1b[0;38;5;255;48;5;236m"
 Line = list[tuple[str, str]]
 # The styles by what a part is, on top of STYLE
 STYLES = {"text": b"", "frame": b"", "title": b"\x1b[1m", "label": b"\x1b[2m",
-          "key": b"\x1b[1;38;5;220m"}
+          "key": b"\x1b[1;38;5;220m", "chosen": b"\x1b[7m"}
+# The keys that move the highlight over a list of items: up (or left), down (or right); plain,
+# or in the cursor keys' application mode
+PREVIOUS_KEYS = (b"\x1b[A", b"\x1bOA", b"\x1b[D", b"\x1bOD")
+NEXT_KEYS = (b"\x1b[B", b"\x1bOB", b"\x1b[C", b"\x1bOC")
 # The gap between columns
 GAP = "   "
 
@@ -115,10 +119,12 @@ def panel(title: str, right: str, lines: list[Line], width: int) -> list[Line]:
             + [[("frame", "└" + "─" * (width - 2) + "┘")]])
 
 
-def key_items(rows: list[list[tuple[str, str]]]) -> list[Line]:
+def key_items(rows: list[list[tuple[str, str]]], chosen: int | None = None) -> list[Line]:
     """Rows of (key, label) as lines of "[key] label" items, in columns where a row has
-    more than one."""
-    items = [[[("key", f"[{key}]"), ("text", f" {label}")] for key, label in row]
+    more than one; the item *chosen* (counted across the rows) highlighted."""
+    numbers = iter(range(sum(len(row) for row in rows)))
+    items = [[[("key", f"[{key}]"), ("text", f" {label}")] if next(numbers) != chosen
+              else [("chosen", f"[{key}] {label}")] for key, label in row]
              for row in rows]
     columns = {}
     for row in items:
@@ -133,6 +139,16 @@ def key_items(rows: list[list[tuple[str, str]]]) -> list[Line]:
                                                      + [("text", GAP)])
         lines.append(line)
     return lines
+
+
+def moved(chosen: int, count: int, data: bytes) -> int | None:
+    """Where the highlight over *count* items goes from the item *chosen* on the key *data*;
+    None when *data* is no key that moves it. It stops at either end."""
+    if data in PREVIOUS_KEYS:
+        return max(chosen - 1, 0)
+    if data in NEXT_KEYS:
+        return min(chosen + 1, count - 1)
+    return None
 
 
 def centred(lines: list[Line], rows: int, cols: int) -> bytes:

@@ -237,10 +237,12 @@ Claude's screen. Claude's screen keeps its size and keeps updating under and aro
   and takes no answer until it is. Text that comes from the agent is shown as text only:
   control characters are removed.
 - While the box is open, the cursor is hidden and keys do not reach Claude. Only the
-  answers below are taken, as small letters; other keys do nothing. An answer counts only
-  after half a second without a key since the box appeared, so that what is being typed to
-  Claude as the box comes up is no answer; the same holds when the box appears again, or
-  what it asks changes. The launcher's own keys (Ctrl-E, Ctrl-S, Ctrl-R) work as always;
+  answers below are taken, as small letters; the arrow keys move a highlight over them (the
+  first one at the start), Enter answers with the one highlighted, and Esc denies (x); other
+  keys do nothing. A key counts only after half a second without a key since the box
+  appeared, so that what is being typed to Claude as the box comes up is no answer; the same
+  holds when the box appears again, or what it asks changes. Once a key that moves the
+  highlight or types a secret has counted, the next ones count at once. The launcher's own keys (Ctrl-E, Ctrl-S, Ctrl-R) work as always;
   while the launcher's menu is up, or the pane is hidden behind another instance, the box is
   not shown and comes back after it.
 - A call an ask rule decides on: the box shows the call (method and path) and the ask rule,
@@ -345,10 +347,11 @@ only.
 - The user edits the files from the launcher: Ctrl-E, then `b` opens the broker's menu, in
   the dialog box's style; there `g` opens the global file and `p` this project's in the
   user's editor (`$VISUAL`, else `$EDITOR`, else `vi`), on the terminal; Claude's output
-  waits meanwhile, and Esc goes back to the launcher's menu. A settings file that is not
-  there yet is made first, with no resources, readable by the user only. After the editor
-  ends, the menu says whether the settings read, and why not. A change a broker writes into
-  the file while it is open in the editor is lost when the editor saves.
+  waits meanwhile (the arrow keys and Enter pick an item too), and Esc goes back to the
+  launcher's menu. A settings file that is not there yet is made first, with no resources,
+  readable by the user only. After the editor ends, the menu says whether the settings read,
+  and why not. A change a broker writes into the file while it is open in the editor is lost
+  when the editor saves.
 
 ### Out of scope
 

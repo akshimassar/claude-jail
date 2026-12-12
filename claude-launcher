@@ -9,7 +9,9 @@ Keys (claude does not get them):
           Auto freeze does, below), d refreshes the dynamic access (claude-access dynamic, all
           sandboxes; only when ~/.config/claude-access/dynamic-hosts lists hosts), e starts a
           new instance, 1-4 switch to that instance, Ctrl-E again goes to the previous instance
-          (below), Ctrl-Q quits the whole tmux session (below), Esc or Enter goes back. Under
+          (below), Ctrl-Q quits the whole tmux session (below), Esc goes back. The arrow keys
+          move a highlight over the first items (r to b), and Enter picks the one highlighted,
+          the first at the start; the broker's menu (b) takes them too. Under
           it, the status (STATUS): claude-freeze report, and claude-access status when hosts are
           listed. Claude's screen comes back unchanged (the terminal's alternate screen, or a
           tmux capture-pane copy when claude is on it).
@@ -129,9 +131,11 @@ sees them. When the broker has a request for the user, its prompt shows as a box
 over claude's screen, which keeps its size and keeps updating (the box is drawn into claude's
 output: all of it passes through the box's Overlay). While the box is up, the cursor is hidden
 and keys do not reach claude: the answers are small letters (the box lists them; none counts
-within half a second of the box appearing, again too, or of another key); where the box asks
-for a secret, the keys type it in instead (Enter saves it, Esc declines). Ctrl-E, Ctrl-S and
-Ctrl-R work as always, other keys do nothing. The box is not
+within half a second of the box appearing, again too, or of another key), and the arrow keys
+move a highlight over them (the first at the start), Enter answers with it, Esc denies; where
+the box asks for a secret, the keys type it in instead (Enter saves it, Esc declines). Once a
+key that moves the highlight or types has counted, the next ones count at once. Ctrl-E,
+Ctrl-S and Ctrl-R work as always, other keys do nothing. The box is not
 shown while the menu is up or the pane is hidden, and comes back after. The instance's icon is ❓
 meanwhile. A freeze leaves the box up, and an answer thaws. When the box goes, claude is made to
 redraw (one column narrower, then the real size, as after a thaw with a resize). So that claude
@@ -1919,7 +1923,7 @@ class Run:
         else:
             saved = None
             term_write(b"\x1b[?1049h")
-        self.menu = {"saved": saved, "output": [], "status": None,
+        self.menu = {"saved": saved, "output": [], "status": None, "chosen": 0,
                      "instances": (instance_names() if tmux_pane
                                    else {instance: self.session_name})}
         self.draw_menu()
@@ -1957,7 +1961,8 @@ class Run:
             keys.append(("Esc", "back to the launcher's menu"))
             output = [("text", line) for line in self.menu["output"]]
             term_write(b"\x1b[0m\x1b[2J\x1b[?25l"
-                       + self.menu_panel("Access broker", keys, output, [], rows, cols))
+                       + self.menu_panel("Access broker", keys, output, [], rows, cols,
+                                         self.menu["chosen"]))
             return
         keys = [(key.decode(), label + (self.autonomous_note() if action == "autonomous" else ""))
                 for key, label, action in MENU]
@@ -1969,28 +1974,31 @@ class Run:
                  ("^Q", "quit: stop all instances, close this tmux session"),
                  ("^S", "(outside the menu) copy the tmux buffer to the X clipboard"),
                  ("^R", "(outside the menu) mark as read: clear the pending-review icon"),
-                 ("Esc", "back to claude (or Enter)")]
+                 ("Esc", "back to claude")]
         # The output of what was chosen; the question for the quarter hours stands out
         output = [("key" if self.menu.get("ask") else "text", line)
                   for line in self.menu["output"]]
         status = self.status_lines(cols - 4 if panel else cols)  # a panel's frame takes 4
         term_write(f"\x1b[0m\x1b[2J\x1b[?25l".encode() + (
-            self.menu_panel("claude launcher", keys, output, status, rows, cols) if panel
-            else self.menu_plain("claude launcher", keys, output, status, rows, cols)))
+            self.menu_panel("claude launcher", keys, output, status, rows, cols,
+                            self.menu["chosen"]) if panel
+            else self.menu_plain("claude launcher", keys, output, status, rows, cols,
+                                 self.menu["chosen"])))
 
     @staticmethod
-    def menu_panel(title, keys, output, status, rows, cols):
+    def menu_panel(title, keys, output, status, rows, cols, chosen):
         """A menu in the access broker's style (panel): a box at the centre with *title*, the
-        *keys* ((key, label) each, or (None, text, kind): a row under the one before, with the
-        labels, in a kind of panel.STYLES) and the *output* and *status* lines ((kind, text)
-        each), drawn on a terminal of *rows* by *cols*."""
+        *keys* ((key, label) each, the one *chosen* highlighted, or (None, text, kind): a row
+        under the one before, with the labels, in a kind of panel.STYLES) and the *output* and
+        *status* lines ((kind, text) each), drawn on a terminal of *rows* by *cols*."""
         longest = max(len(key) for key, *_ in keys if key)  # the labels in one column
         lines = [[]]
-        for key, label, *kind in keys:
+        for n, (key, label, *kind) in enumerate(keys):
             if key is None:  # under the labels: "[key] " takes the key's length and 3
                 lines.append([("text", " " * (longest + 3)), (kind[0], label)])
             else:
-                lines += panel.key_items([[(key, " " * (longest - len(key)) + label)]])
+                lines += panel.key_items([[(key, " " * (longest - len(key)) + label)]],
+                                         0 if n == chosen else None)
         if output:
             lines += [[]] + [[line] for line in output]
         if status:
@@ -1999,12 +2007,13 @@ class Run:
         return panel.centred(panel.panel(title, "", lines, width), rows, cols)
 
     @staticmethod
-    def menu_plain(title, keys, output, status, rows, cols):
+    def menu_plain(title, keys, output, status, rows, cols, chosen):
         """menu_panel without the access broker's package: the lines from the top left."""
         styles = {"text": "", "title": "\x1b[1m", "label": "\x1b[2m", "key": "\x1b[1;7m"}
         lines = [("\x1b[1;7m", f" {title} "), ("", "")]
         lines += [(styles[kind[0]], f"{'':7}{label}") if key is None
-                  else ("", f"  {key:<4} {label}") for key, label, *kind in keys]
+                  else ("\x1b[7m" if n == chosen else "", f"  {key:<4} {label}")
+                  for n, (key, label, *kind) in enumerate(keys)]
         lines += ([("", "")] + [(styles[kind], text) for kind, text in output] if output else [])
         lines += ([("", "")] + [(styles[kind], text) for kind, text in status] if status else [])
         return "".join(f"\x1b[{n + 1};1H{style}{text[:cols]}\x1b[0m"
@@ -2111,9 +2120,13 @@ class Run:
             self.close_menu()
             self.switch(int(data))
             return None
-        if data in (b"\x1b", b"\r", b"\n"):
+        if data == b"\x1b":
             self.close_menu()
             return None
+        if self.menu_moved(len(MENU), data) is not None:
+            return None
+        if data in (b"\r", b"\n"):
+            data = MENU[self.menu["chosen"]][0]
         for key, label, action in MENU:
             if data.lower() != key:
                 continue
@@ -2128,6 +2141,7 @@ class Run:
             if action == "broker":
                 self.menu["broker"] = True
                 self.menu["output"] = []
+                self.menu["chosen"] = 0
                 self.draw_menu()
                 return None
             if action == "autonomous" and self.autonomous():
@@ -2153,14 +2167,29 @@ class Run:
         term_write(b"\a")
         return None
 
+    def menu_moved(self, count, data):
+        """Move the menu's highlight over its first *count* items on an arrow key *data*, and
+        draw it; where it went, or None for another key (and without the access broker's
+        package, which knows the keys)."""
+        step = panel.moved(self.menu["chosen"], count, data) if panel else None
+        if step is not None:
+            self.menu["chosen"] = step
+            self.draw_menu()
+        return step
+
     def broker_menu_key(self, data):
         """A key in the access broker's menu: edit a settings file, or back to the
         launcher's menu."""
-        if data in (b"\x1b", b"\r", b"\n"):
+        if data == b"\x1b":
             self.menu["broker"] = False
             self.menu["output"] = []
+            self.menu["chosen"] = 0
             self.draw_menu()
             return None
+        if self.menu_moved(len(BROKER_MENU), data) is not None:
+            return None
+        if data in (b"\r", b"\n"):
+            data = BROKER_MENU[self.menu["chosen"]][0]
         for key, label, scope in BROKER_MENU:
             if data.lower() == key:
                 self.menu["output"] = self.edit_settings(scope)

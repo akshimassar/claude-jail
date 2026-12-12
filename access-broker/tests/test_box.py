@@ -379,6 +379,46 @@ def test_typing_counts_at_once_after_the_first_key_and_starts_anew_with_another_
     assert out.typed == "" and out.answer_key(b"c") is None and out.typed == ""
 
 
+# --- the highlight, Enter and Esc ---------------------------------------------------
+
+
+def test_enter_answers_with_the_first_answer_highlighted_at_first():
+    out = overlay()
+    assert "\x1b[7m[p] allow in this project" in out.paint().decode()
+    assert out.answer_key(b"\r") == ("p", None)
+
+
+def test_the_arrow_keys_move_the_highlight_and_stop_at_the_ends():
+    out = overlay()  # answers p g a x c
+    for data in (b"\x1b[B", b"\x1b[C", b"\x1bOB", b"\x1b[A"):  # down, right, down, up
+        assert out.answer_key(data) is None
+    assert out.answer_key(b"\r") == ("a", None)
+    out = overlay()
+    assert out.answer_key(b"\x1b[A") is None and out.answer_key(b"\r") == ("p", None)
+    out = overlay(CALL)
+    for _ in range(5):
+        out.answer_key(b"\x1b[B")
+    assert "\x1b[7m[x] deny" in out.paint().decode() and out.answer_key(b"\r") == ("x", None)
+
+
+def test_esc_denies():
+    assert overlay().answer_key(b"\x1b") == ("x", None)
+    assert overlay(CALL).answer_key(b"\x1b[27u") == ("x", None)
+
+
+def test_moving_the_highlight_lets_the_next_key_count_at_once():
+    now = [100.0]
+    out = Overlay(lambda: (40, 120), lambda: now[0])
+    out.prompt = RULE
+    now[0] += QUIET * 1.1
+    assert out.answer_key(b"\x1b[B") is None
+    assert out.answer_key(b"\r") == ("g", None)  # right after
+    out.prompt = CALL  # another question: from the first answer again, after a wait
+    assert out.answer_key(b"\r") is None
+    now[0] += QUIET * 1.1
+    assert out.answer_key(b"\r") == ("a", None)
+
+
 def test_a_long_secret_typed_is_cut_and_the_keys_still_work():
     out = overlay(SECRET_PROMPT, (24, 80))
     out.answer_key(b"s" * 2000)

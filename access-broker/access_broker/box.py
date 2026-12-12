@@ -10,7 +10,8 @@ from collections.abc import Callable
 
 from .broker import ENTER, ESC, question
 from .settings import SECRET_MAX
-from .panel import GAP, Line, fit, key_items, line_width, panel, plain, styled, width_of, wrap
+from .panel import (GAP, Line, fit, key_items, line_width, moved, panel, plain, styled,
+                    width_of, wrap)
 
 # Synchronized update: what is drawn between them reaches the screen at once
 SYNC_ON, SYNC_OFF = b"\x1b[?2026h", b"\x1b[?2026l"
@@ -154,7 +155,7 @@ def prompt_lines(prompt: dict, inner: int | None) -> list[Line]:
         lines += [[("label", field["label"].ljust(labels) if n == 0 else " " * labels)] + text
                   for n, text in enumerate(texts)]
     return lines + [[]] + key_items([[(answer["key"], answer["label"]) for answer in row]
-                                     for row in prompt["answers"]])
+                                     for row in prompt["answers"]], prompt.get("chosen"))
 
 
 def box_lines(prompt: dict, rows: int, cols: int) -> tuple[list[Line], bool]:
@@ -213,7 +214,9 @@ class Overlay:
         self.clock = clock       # the time now, seconds
         self._prompt = None
         self.typed = ""          # the text typed, on a prompt that takes one
-        self.typing = False      # a key typed into it has counted: the next ones count at once
+        self.chosen = 0          # the answer highlighted (counted across the rows), on another
+        self.engaged = False     # a key that answers nothing yet (one typed, one that moves the
+        #                          highlight) has counted: the next ones count at once
         self.quiet_from = 0.0    # when the box of the prompt appeared, or the last key since
         # The part of the program's screen boxes were drawn over: (top, left, bottom, right)
         # rows and columns from 1, inclusive; None: none
@@ -228,15 +231,18 @@ class Overlay:
     @prompt.setter
     def prompt(self, prompt: dict | None) -> None:
         if question(prompt) != question(self._prompt):
-            self.typed, self.typing = "", False
+            self.typed, self.chosen, self.engaged = "", 0, False
             if prompt:  # another question: the keys under way are not for it
                 self.quiet_from = self.clock()
         self._prompt = prompt
 
     def shown(self) -> dict | None:
-        """The prompt as the box shows it: with the text typed, on one that takes a text."""
-        if not self.prompt or not self.prompt.get("entry"):
-            return self.prompt
+        """The prompt as the box shows it: with the text typed, on one that takes a text, else
+        with the answer highlighted."""
+        if not self.prompt:
+            return None
+        if not self.prompt.get("entry"):
+            return {**self.prompt, "chosen": self.chosen}
         return {**self.prompt, "fields": [*self.prompt["fields"], {
             "label": self.prompt["entry"], "text": self.typed, "whole": False,
             "rows": TYPED_ROWS}]}
@@ -319,20 +325,30 @@ class Overlay:
 
     def answer_key(self, data: bytes) -> tuple[str, str | None] | None:
         """The user's key *data* while the box is up: the answer to the prompt it is the key
-        of, if any, with the text typed (on a prompt that takes one, else None). None while
-        the box does not show the prompt whole (the terminal is too small), and for a key
-        that comes less than QUIET after the box appeared or after the key before it (once a
-        key typed into a text has counted, the next ones count at once). On a prompt that
-        takes a text, the other keys type into it: what is printable of a key or a paste is
-        added, ERASE_KEYS take the last character away."""
+        of, if any, with the text typed (on a prompt that takes one, else None): Enter
+        answers with the one highlighted, the arrow keys move the highlight, and Esc denies
+        (x). None while the box does not show the prompt whole (the terminal is too small),
+        and for a key that comes less than QUIET after the box appeared or after the key
+        before it (once a key that answers nothing yet has counted, the next ones count at
+        once). On a prompt that takes a text, the other keys type into it: what is printable
+        of a key or a paste is added, ERASE_KEYS take the last character away."""
         since, self.quiet_from = self.quiet_from, self.clock()
-        if not self.prompt or self.quiet_from - since < QUIET and not self.typing \
+        if not self.prompt or self.quiet_from - since < QUIET and not self.engaged \
                 or not box_rows(self.shown(), *self.size())[1]:
             return None
         if not self.prompt.get("entry"):
+            keys = [answer["key"] for row in self.prompt["answers"] for answer in row]
+            step = moved(self.chosen, len(keys), data)
+            if step is not None:
+                self.chosen, self.engaged = step, True
+                return None
+            if data in ENTER_KEYS:
+                return keys[self.chosen], None
+            if data in ESC_KEYS:
+                return ("x", None) if "x" in keys else None
             key = answer_key(self.prompt, data)
             return (key, None) if key else None
-        self.typing = True
+        self.engaged = True
         if data in ENTER_KEYS:
             return (ENTER, self.typed) if self.typed.strip() else None
         if data in ESC_KEYS:
