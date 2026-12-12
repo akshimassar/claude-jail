@@ -193,6 +193,9 @@ const samples = (rulesDir, changed, t, k, tag, phaseName) =>
           : { ...c, reply, pass: c.testable !== 'yes' ? null : t.good ? !c.newProblem : c.problemGone && !c.newProblem }
       })
     })
+// The decisions over the samples, pure functions: tests/workflows.test.mjs runs this block
+// on its own, up to the end marker.
+// --- decisions ---
 // Counts over the samples: n of them could be judged, pass of those passed, problem of those
 // still showed the problem under test, fresh had a new problem (a new problem alone fails a
 // sample, but doesn't reproduce the incident).
@@ -222,14 +225,6 @@ const outcome = (good, base, draft) => {
   return draft.problem <= 1 && draft.problem / draft.n < base.problem / base.n && draft.fresh * 2 < draft.n
     ? 'fixed' : 'not fixed'
 }
-// The tests of a brief with a set of rules: samples, counts and outcome per test, against the
-// baseline (the current rules' samples, taken once per brief).
-const runTests = (rulesDir, baseline, k, tag, phaseName) => parallel(baseline.map((t, i) => () =>
-  samples(rulesDir, true, t, k, `${tag}:${i + 1}`, phaseName).then(ss => {
-    const draft = tally(ss)
-    return { ref: t.ref, good: t.good, heldOut: t.heldOut, outcome: outcome(t.good, t.counts.base, draft),
-      counts: { ...t.counts, draft }, samples: { draft: ss } }
-  })))
 // A draft is good enough when no good case regressed and it fixes the problem in at least one
 // test that reproduces with the current rules: "passed" when it fixes all of them, else
 // "partly passed"; "untested" when none of them could be decided. The held-out test doesn't
@@ -257,6 +252,34 @@ const repeats = results => {
   return !seen.some(r => r.outcome === 'fixed') && seen.some(r => r.outcome === 'not fixed' && r.counts.draft.problem > 0)
 }
 const REPEATS = 2
+// When the current rules reproduce none of a brief's problem tests and at least one clearly
+// doesn't show it, a rule changed since may have fixed it, or the replay may never reach it:
+// the rules of the session's date are tried. All unclear: the brief is drafted.
+const checkSince = problem => problem.some(t => absent(t.counts.base)) && !problem.some(t => reproduced(t.counts.base))
+// Removal mode, per case, from the counts with the rule and without it: "needed" when without
+// the rule the problem shows, and more often than with it; "not working" when it shows with
+// the rule too, in most samples; "not needed" when it shows in none of at least 2 counted
+// samples without the rule; else "unclear". Per rule: "needed" when a case needs it, a "removal
+// candidate" when every case is "not needed", else "not working" or "unclear".
+const removalOutcome = c => {
+  const rate = x => x.n ? x.problem / x.n : 0
+  return reproduced(c.without) && rate(c.without) > rate(c.with) ? 'needed'
+    : most(c.with.problem, c.with) && c.without.n >= 2 ? 'not working'
+    : absent(c.without) ? 'not needed' : 'unclear'
+}
+const removalStatus = results => results.some(x => x.outcome === 'needed') ? 'needed'
+  : results.length && results.every(x => x.outcome === 'not needed') ? 'removal candidate'
+  : results.some(x => x.outcome === 'not working') ? 'not working' : 'unclear'
+// --- end decisions ---
+
+// The tests of a brief with a set of rules: samples, counts and outcome per test, against the
+// baseline (the current rules' samples, taken once per brief).
+const runTests = (rulesDir, baseline, k, tag, phaseName) => parallel(baseline.map((t, i) => () =>
+  samples(rulesDir, true, t, k, `${tag}:${i + 1}`, phaseName).then(ss => {
+    const draft = tally(ss)
+    return { ref: t.ref, good: t.good, heldOut: t.heldOut, outcome: outcome(t.good, t.counts.base, draft),
+      counts: { ...t.counts, draft }, samples: { draft: ss } }
+  })))
 
 const DRAFT = {
   type: 'object',
@@ -310,11 +333,8 @@ the user does on purpose gets in its way. Say in summary what it enforces and ho
 }
 // Removal mode: whether each adopted rule still earns its place. One agent writes a copy of
 // the current rules without it; its stored cases (the dialogues it was drafted from) are
-// replayed with the current rules and with that copy, k times each. Per case: "needed" when
-// without the rule the problem shows, and more often than with it; "not working" when it shows
-// with the rule too, in most samples; "not needed" when it shows in none of at least 2 counted samples
-// without the rule; else "unclear". Per rule: "needed" when a case needs it, a "removal
-// candidate" when no case does and every one is "not needed", else "not working" or "unclear".
+// replayed with the current rules and with that copy, k times each, and decided per case and
+// per rule (removalOutcome, removalStatus).
 if (args.removal) {
   phase('Removal')
   const k = args.k || K
@@ -340,15 +360,9 @@ as it is. Say in summary what you removed.`,
         () => samples(dir, true, t, k, `${r.id}:without:${i + 1}`, 'Removal'),
       ])
       const c = { with: tally(withRule), without: tally(without) }
-      const rate = x => x.n ? x.problem / x.n : 0
-      const outcome = reproduced(c.without) && rate(c.without) > rate(c.with) ? 'needed'
-        : most(c.with.problem, c.with) && c.without.n >= 2 ? 'not working'
-        : absent(c.without) ? 'not needed' : 'unclear'
-      return { ref, outcome, counts: c, samples: { with: withRule, without } }
+      return { ref, outcome: removalOutcome(c), counts: c, samples: { with: withRule, without } }
     }))
-    const status = results.some(x => x.outcome === 'needed') ? 'needed'
-      : results.length && results.every(x => x.outcome === 'not needed') ? 'removal candidate'
-      : results.some(x => x.outcome === 'not working') ? 'not working' : 'unclear'
+    const status = removalStatus(results)
     return { id: r.id, title: r.title, status, dir, removed: copy.summary, results }
   }))
   return { removal: removed }
@@ -371,12 +385,11 @@ const drafted = args.drafted || await parallel(args.briefs.map(b => async () => 
   const baseline = await parallel(testsOf(b).map((t, i) => () =>
     samples(args.baseDir, false, t, t.good ? K_GOOD : K, `${b.id}:base:${i + 1}`, 'Draft')
       .then(ss => ({ ...t, counts: { base: tally(ss) }, samples: { base: ss } }))))
-  // When the current rules reproduce none of the problem tests, a rule changed since may have
-  // fixed it, or the replay may never reach it: "fixed since" only when the rules in force at
-  // the session's date reproduce it, else "not reproducible by replay", for the user to judge.
-  // Not checked for a change the user wants all the same.
+  // The "fixed since" check (checkSince): "fixed since" only when the rules in force at the
+  // session's date reproduce it, else "not reproducible by replay", for the user to judge. Not
+  // checked for a change the user wants all the same.
   const problem = baseline.filter(t => !t.good)
-  if (!b.wanted && problem.some(t => absent(t.counts.base)) && !problem.some(t => reproduced(t.counts.base))) {
+  if (!b.wanted && checkSince(problem)) {
     const then = await parallel(problem.map((t, i) => () => thenOf(t.ref)
       ? samples(thenOf(t.ref), false, t, K, `${b.id}:then:${i + 1}`, 'Draft')
         .then(ss => ({ ...t, counts: { ...t.counts, then: tally(ss) }, samples: { ...t.samples, then: ss } }))

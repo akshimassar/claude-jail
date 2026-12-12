@@ -142,19 +142,46 @@ const incidents = found.flatMap((r, j) => r ? r.incidents.map(x => jobs[j].open 
 ;(args.notes || []).forEach((n, i) => incidents.push({ id: `N${i + 1}`, kind: 'noted', cause: null,
   refs: [], skill: null, rule: null, problem: n.problem, evidence: `note ${n.path}`, note: n.path,
   recurs: null }))
+// Occurrences and recurrences, pure functions: tests/workflows.test.mjs runs this block on its
+// own, up to the end marker.
+// --- occurrences ---
 // One occurrence is one Claude turn (a note: itself). The open readings read sessions a batch
 // reads too, so they may find an incident again: an incident at the turn of an earlier one gets
 // same, that one's id. Counts are of occurrences, so a slip found twice doesn't recur.
 const sessionOf = x => x.refs.length ? x.refs[0].slice(0, x.refs[0].lastIndexOf(':')) : null
 const occurrenceOf = x => x.note ? x.note : x.refs.length
   ? `${sessionOf(x)}:${Number.isInteger(x.turn) ? x.turn : x.refs[0].slice(x.refs[0].lastIndexOf(':') + 1)}` : x.id
-const firstAt = new Map()
-incidents.forEach(x => {
-  const k = occurrenceOf(x)
-  if (firstAt.has(k)) x.same = firstAt.get(k)
-  else firstAt.set(k, x.id)
-})
 const distinct = xs => xs.filter((x, i) => xs.findIndex(y => occurrenceOf(y) === occurrenceOf(x)) === i)
+const markSame = incidents => {
+  const firstAt = new Map()
+  incidents.forEach(x => {
+    const k = occurrenceOf(x)
+    if (firstAt.has(k)) x.same = firstAt.get(k)
+    else firstAt.set(k, x.id)
+  })
+}
+// Recurrences per earlier change, most first, in occurrences: an incident counts only when it
+// came after the change: in a session started after since (the start of the last session the
+// recording review covered; its install came later still), or in a note written on a later day
+// than since's (a note's file name has its date only, so one of the same day is left out).
+// Those before are kept apart, as earlier. A since with no time (recorded by an older
+// applied.py) is a day: a session counts from the day after it.
+const noteDate = path => (/^\d{4}-\d{2}-\d{2}/.exec(path.split('/').pop()) || [null])[0]
+const isAfter = (x, since, starts) => {
+  const day = since.slice(0, 10)
+  if (x.note) return (noteDate(x.note) || '') > day
+  const t = starts[sessionOf(x)]
+  if (!t) return false
+  return since.length <= 10 ? t.slice(0, 10) > day : Date.parse(t) > Date.parse(since)
+}
+const recurrencesOf = (incidents, applied, starts) => applied.map(a => {
+  const tagged = distinct(incidents.filter(x => x.recurs === a.id))
+  const after = tagged.filter(x => isAfter(x, a.since, starts))
+  return { id: a.id, title: a.title, since: a.since, incidents: after.map(x => x.id),
+    sessions: [...new Set(after.map(x => sessionOf(x) || x.note))], earlier: tagged.filter(x => !after.includes(x)).map(x => x.id) }
+}).filter(r => r.incidents.length || r.earlier.length).sort((a, b) => b.incidents.length - a.incidents.length)
+// --- end occurrences ---
+markSame(incidents)
 const goodCases = found.filter(Boolean).flatMap(r => r.goodCases)
 const lost = found.slice(0, args.batches.length).filter(r => !r).length
 const lostOpen = found.slice(args.batches.length).filter(r => !r).length
@@ -223,26 +250,7 @@ for (const { id, recurs } of (grouped && grouped.noteRecurs) || []) {
   const x = incidents.find(x => x.id === id && x.note)
   if (x && applied.some(a => a.id === recurs)) x.recurs = recurs
 }
-// Recurrences per earlier change, most first, in occurrences: an incident counts only when it
-// came after the change: in a session started after since (the start of the last session the
-// recording review covered; its install came later still), or in a note written on a later day
-// than since's (a note's file name has its date only, so one of the same day is left out).
-// Those before are kept apart, as earlier. A since with no time (recorded by an older
-// applied.py) is a day: a session counts from the day after it.
-const noteDate = path => (/^\d{4}-\d{2}-\d{2}/.exec(path.split('/').pop()) || [null])[0]
-const isAfter = (x, since, starts) => {
-  const day = since.slice(0, 10)
-  if (x.note) return (noteDate(x.note) || '') > day
-  const t = starts[sessionOf(x)]
-  if (!t) return false
-  return since.length <= 10 ? t.slice(0, 10) > day : Date.parse(t) > Date.parse(since)
-}
-const recurrences = applied.map(a => {
-  const tagged = distinct(incidents.filter(x => x.recurs === a.id))
-  const after = tagged.filter(x => isAfter(x, a.since, args.starts || {}))
-  return { id: a.id, title: a.title, since: a.since, incidents: after.map(x => x.id),
-    sessions: [...new Set(after.map(x => sessionOf(x) || x.note))], earlier: tagged.filter(x => !after.includes(x)).map(x => x.id) }
-}).filter(r => r.incidents.length || r.earlier.length).sort((a, b) => b.incidents.length - a.incidents.length)
+const recurrences = recurrencesOf(incidents, applied, args.starts || {})
 if (recurrences.length) log(`recurrences: ${recurrences.map(r => `${r.title} ${r.incidents.length}`).join(', ')}`)
 // Occurrences per cause, most first, for the user's review.
 const byCause = groups.reduce((m, g) => ({ ...m, [g.cause]: [...(m[g.cause] || []), ...incidents.filter(x => g.ids.includes(x.id))] }), {})
