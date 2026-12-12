@@ -7,7 +7,7 @@ minute long in the app's own voice input: speaking is not keyboard or pointer in
 controller saw none.
 
 The app records through the host pulse socket (pipewire-pulse), where each recording is a
-source output. The controller (`desktop/claude-desktop`) runs host-side and can see them.
+source output. The controller (`desktop/claude-desktop-launcher`) runs host-side and can see them.
 
 Plan:
 1. Once a second, next to the hover-off check, run `pactl list source-outputs` and look for

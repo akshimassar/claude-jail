@@ -19,7 +19,7 @@ Ctrl-V is passed on to claude, but first the image in the X clipboard (PNG, else
 asks for), if any, is saved to /tmp/ai-<name>.from-host/<jail>.clipboard-image.png (or .bmp), the
 one before removed: a directory the sandbox sees read-only, so it cannot put a symlink there for
 the launcher to write through.
-The sandbox has no X display; jail-bin/xclip, first in its PATH, serves that file to claude's
+The sandbox has no X display; the xclip stand-in (jail-bin/xclip-standin), first in its PATH, serves that file to claude's
 clipboard reads, so its image paste works as outside the sandbox.
 The menu lists Ctrl-S and Ctrl-R too, as hints; there they do nothing.
 While frozen, FROZEN is written over the cursor's line, from the cursor on; the rest of claude's

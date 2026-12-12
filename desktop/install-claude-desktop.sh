@@ -52,7 +52,7 @@ die() { echo "Error: $*" >&2; exit 1; }
 # mode, installed name. The shared skills (CLAUDE.md names two of them) and the review agent two
 # of them start.
 files_table() {
-  echo "desktop/claude-desktop          $BIN_DIR 755 claude-desktop"
+  echo "desktop/claude-desktop-launcher $BIN_DIR 755 claude-desktop"
   echo "desktop/claude-desktop-session  $BIN_DIR 755 claude-desktop-session"
   echo "desktop/claude-desktop.profile  $FJ_DIR  644 claude-desktop.profile"
   echo "desktop/xpra.conf               $HOME/.config/xpra 644 xpra.conf"

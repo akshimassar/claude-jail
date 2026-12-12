@@ -40,9 +40,9 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 
 # name  destination dir  mode  [installed name, default: name]
 FILES="
-claude                $BIN_DIR 755
-claude-bin            $BIN_DIR 755
-jail-bin/xclip        $HOME/.claude-code/bin 755 xclip
+claude-launcher       $BIN_DIR 755 claude
+claude-jail-wrapper   $BIN_DIR 755 claude-bin
+jail-bin/xclip-standin $HOME/.claude-code/bin 755 xclip
 claude-freeze         $BIN_DIR 755
 hass-curl             $BIN_DIR 755
 hass-grafana-curl     $BIN_DIR 755

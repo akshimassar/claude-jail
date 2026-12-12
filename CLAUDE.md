@@ -5,9 +5,9 @@ Sources of the sandbox Claude runs in (the environment itself is described in th
 This repository is the central source the global "managed centrally" rule refers to; an agent
 working here is the separate agent that maintains it, so it edits these sources directly
 instead of proposing changes.
-- Home setup in `./`: claude (launcher), claude-bin, claude-freeze, hass-curl, hass-sync, curl-bambulab, planka-curl, render-template (fills in the .in templates at install, variables from template-options.ini, addresses last looked up cached in the untracked hosts-cache.ini), claude-access
+- Home setup in `./`: claude-launcher (the launcher, installed as claude), claude-jail-wrapper (starts Claude Code inside the jail, installed as claude-bin), claude-freeze, hass-curl, hass-sync, curl-bambulab, planka-curl, render-template (fills in the .in templates at install, variables from template-options.ini, addresses last looked up cached in the untracked hosts-cache.ini), claude-access
   (dynamic access: fills the DYNAMIC_ALLOW chain from dynamic-hosts, empty at home), claude-share,
-  jail-bin/ (utilities only the jail uses, installed to ~/.claude-code/bin, read-only in the jail and first in its PATH via claude-bin; xclip: serves the image the launcher saves on Ctrl-V), claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), claude-global.md, grafana-dashboard-rules.md (installed to ~/.claude), install-files (installs the files of all three installers), install-settings (+ automode.json: auto mode
+  jail-bin/ (utilities only the jail uses, installed to ~/.claude-code/bin, read-only in the jail and first in its PATH via claude-bin; xclip-standin, installed as xclip: serves the image the launcher saves on Ctrl-V), claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), claude-global.md, grafana-dashboard-rules.md (installed to ~/.claude), install-files (installs the files of all three installers), install-settings (+ automode.json: auto mode
   classifier sections, permissions.json: permission rules, settings.json: other settings, all
   installed into ~/.claude/settings.json).
 - Access broker in `access-broker/`: the MCP server on the host through which the agent asks for
@@ -32,7 +32,7 @@ instead of proposing changes.
 - Claude desktop app in `desktop/`: install-claude-desktop.sh (also run by the home install-claude.sh)
   unpacks the official .deb pinned in `version` into ~/claude-desktop/install/<version>, with a
   `current` symlink; `--bump` re-pins from the signed apt index (key.asc). It also installs
-  claude-desktop (controller: starts the jail; control window, with the app embedded under xpra,
+  claude-desktop-launcher (installed as claude-desktop; controller: starts the jail; control window, with the app embedded under xpra,
   and terminal keys for freeze/thaw, paste in, quit), claude-desktop-session (runs inside the
   jail), claude-desktop.profile, ~/.config/xpra/xpra.conf and the app's global CLAUDE.md
   (claude-global.md up to its "# Environment", then desktop/claude-desktop-global.md); the app
