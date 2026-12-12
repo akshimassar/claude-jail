@@ -244,7 +244,7 @@ install_files() {
   # The shared skills (CLAUDE.md names two of them) and the review agent two of them start.
   for s in debug-in-steps be-precise brief-report human-readable structured-change \
            intermediate-self-review independent-review self-improvement-review \
-           self-improvement-note; do
+           self-improvement-note reasoning-note; do
     install_file "../skills/$s/SKILL.md" "$HOME/claude-desktop/home/.claude/skills/$s" 644 SKILL.md
   done
   for f in extract.py find.js draft.js; do

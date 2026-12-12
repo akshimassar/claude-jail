@@ -76,6 +76,7 @@ skills/self-improvement-review/extract.py $HOME/.claude/skills/self-improvement-
 skills/self-improvement-review/find.js   $HOME/.claude/skills/self-improvement-review 644 find.js
 skills/self-improvement-review/draft.js  $HOME/.claude/skills/self-improvement-review 644 draft.js
 skills/self-improvement-note/SKILL.md $HOME/.claude/skills/self-improvement-note 644 SKILL.md
+skills/reasoning-note/SKILL.md $HOME/.claude/skills/reasoning-note 644 SKILL.md
 home-skills/bambulab-printers/SKILL.md $HOME/.claude/skills/bambulab-printers 644 SKILL.md
 home-skills/planka/SKILL.md     $HOME/.claude/skills/planka         644 SKILL.md
 home-skills/home-assistant/SKILL.md $HOME/.claude/skills/home-assistant 644 SKILL.md
