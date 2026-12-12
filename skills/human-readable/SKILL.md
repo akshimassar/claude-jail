@@ -24,8 +24,7 @@ ago, nor codes and IDs they see for the first time.
 - **Plain words.** Short sentences, one point per paragraph or list item, conclusion first.
   Define jargon on first use.
 - **Details after.** Supporting detail goes below the main point or the summary, not dropped.
-- **Questions Q1, Q2, ...** as the global instructions describe them. A part of one gets
-  a letter only when the user's reply has to pick it out from the others (options to
-  choose from, separate sub-questions that each need their own answer), not findings,
-  explanations or conclusions.
+- **Questions Q1, Q2, ...** A part of one gets a letter only when the user's reply has to
+  pick it out from the others (options to choose from, separate sub-questions that each
+  need their own answer), not findings, explanations or conclusions.
 - **Summary** as the last section: the overall message in a few plain sentences.
