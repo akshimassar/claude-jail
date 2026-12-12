@@ -10,8 +10,10 @@
 # firejail profile (claude-desktop.profile), ~/.config/xpra/xpra.conf and the app's global
 # CLAUDE.md (~/claude-desktop/home/.claude/CLAUDE.md: the sections of claude-global.md before its
 # "# Environment", then desktop/claude-desktop-global.md), the shared skills and the
-# independent-code-review agent (into the app's own ~/.claude) like install-claude.sh does: a colored diff against
-# the installed copy, ask, back up (commands into $BIN_DIR/backup, removed after 14 days).
+# independent-code-review agent (into the app's own ~/.claude) with install-files, like
+# install-claude.sh does: the files updated since the last install shown as git log --stat
+# under one question, each one changed outside the repo with its diff and a question of its own;
+# replaced files backed up (commands into $BIN_DIR/backup, removed after 14 days).
 # Files no longer installed (OBSOLETE) are removed after asking, kept as a backup.
 # The profile uses non-local.net and non-local6.net, which install-claude.sh installs.
 #
@@ -19,9 +21,16 @@
 # install-claude.sh; uncommitted changes are not used.
 #
 #   install-claude-desktop.sh          install the pinned version (no-op if already current)
+#                                      and the files
 #   install-claude-desktop.sh --bump   verify Anthropic's signed apt index with key.asc and
 #                                      rewrite desktop/version (working tree) to its newest
 #                                      version; commit, then install
+# For install-claude.sh, which installs the files together with its own:
+#   install-claude-desktop.sh --app            the app only, and the OBSOLETE files
+#   install-claude-desktop.sh --files-table    print the files as install-files TABLE lines
+#                                              (names relative to the repository)
+#   install-claude-desktop.sh --prepare TREE   generate the app's CLAUDE.md in the repository
+#                                              tree TREE
 #
 # Env: CLAUDE_DESKTOP_DIR (default ~/claude-desktop/install), CLAUDE_BIN_DIR (default
 #      ~/local/bin), CLAUDE_FIREJAIL_DIR (default ~/.config/firejail)
@@ -37,6 +46,40 @@ APT_URL="https://downloads.claude.ai/claude-desktop/apt/stable"
 # install docs (code.claude.com/docs/en/desktop-linux)
 FINGERPRINT="31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"
 
+die() { echo "Error: $*" >&2; exit 1; }
+
+# The files, as install-files TABLE lines: name (relative to the repository), destination dir,
+# mode, installed name. The shared skills (CLAUDE.md names two of them) and the review agent two
+# of them start.
+files_table() {
+  echo "desktop/claude-desktop          $BIN_DIR 755 claude-desktop"
+  echo "desktop/claude-desktop-session  $BIN_DIR 755 claude-desktop-session"
+  echo "desktop/claude-desktop.profile  $FJ_DIR  644 claude-desktop.profile"
+  echo "desktop/xpra.conf               $HOME/.config/xpra 644 xpra.conf"
+  echo "desktop/CLAUDE.md               $HOME/claude-desktop/home/.claude 644 CLAUDE.md"
+  for s in debug-in-steps be-precise brief-report human-readable structured-change \
+           intermediate-self-review independent-review self-improvement-review \
+           self-improvement-note reasoning-note; do
+    echo "skills/$s/SKILL.md $HOME/claude-desktop/home/.claude/skills/$s 644 SKILL.md"
+  done
+  for f in extract.py find.js draft.js; do
+    echo "skills/self-improvement-review/$f $HOME/claude-desktop/home/.claude/skills/self-improvement-review 644 $f"
+  done
+  echo "agents/independent-code-review.md $HOME/claude-desktop/home/.claude/agents 644 independent-code-review.md"
+}
+
+# prepare TREE: generate TREE/desktop/CLAUDE.md. The working agreements and response rules are
+# shared with the CLI sandboxes; the environment part is the desktop's own.
+prepare() {
+  { awk '/^# Environment$/{exit} {print}' "$1/claude-global.md"
+    cat "$1/desktop/claude-desktop-global.md"; } > "$1/desktop/CLAUDE.md"
+}
+
+case "${1:-}" in
+  --files-table) files_table; exit 0 ;;
+  --prepare) [ $# -eq 2 ] || die "usage: $0 --prepare TREE"; prepare "$2"; exit 0 ;;
+esac
+
 # Fresh clone instead of reading REPO: REPO is writable from the sandbox, and its .git config
 # or attributes (hooks, fsmonitor, filters) could run commands here.
 TMP="$(mktemp -d)"
@@ -44,20 +87,6 @@ trap 'rm -rf "$TMP"' EXIT
 git clone -q --branch main --single-branch "file://$REPO" "$TMP/src"
 SRC="$TMP/src/desktop"
 echo "using      $(git -C "$TMP/src" log --oneline -1)"
-
-die() { echo "Error: $*" >&2; exit 1; }
-
-# show_diff OLD-LABEL NEW-LABEL OLD NEW: delta side by side, changed lines on a
-# dark background, changed words on a brighter one, syntax highlighted, when
-# delta is installed; a coloured diff -u otherwise.
-show_diff() {
-  if command -v delta >/dev/null; then
-    diff -u --label "$1" --label "$2" "$3" "$4" |
-      delta --paging=never --side-by-side || true
-  else
-    diff -u --color=always --label "$1" --label "$2" "$3" "$4" || true
-  fi
-}
 
 ask() {
   printf '%s [y/N] ' "$1"
@@ -180,35 +209,6 @@ prune_backups() {
   done
 }
 
-# Same as install_one in install-claude.sh
-install_file() {
-  name="$1"; dir="$2"; mode="$3"; dest="${4:-$1}"
-  src="$SRC/$name"; dst="$dir/$dest"
-  [ -f "$src" ] || die "missing $src"
-  if [ -e "$dst" ]; then
-    cmp -s "$src" "$dst" && [ "$(stat -c %a "$dst")" = "$mode" ] && { echo "unchanged  $dst"; return 0; }
-    old="$dst"
-  else
-    old=/dev/null
-  fi
-  if ! cmp -s "$src" "$old"; then
-    echo
-    echo "=== $dst"
-    show_diff "$dst" "desktop/$name" "$old" "$src"
-    echo
-    ask "Replace $dst?" || { echo "skipped    $dst"; return 0; }
-    if [ -e "$dst" ]; then
-      bak="$(backup_path "$dst")"
-      cp -p "$dst" "$bak"
-      chmod a-x "$bak"
-      echo "backup     $bak"
-    fi
-  fi
-  mkdir -p "$dir"
-  install -m "$mode" "$src" "$dst"
-  echo "installed  $dst"
-}
-
 # name  directory: files an earlier version installed, no longer used
 OBSOLETE="
 SKILL.md              $HOME/claude-desktop/home/.claude/skills/write-report
@@ -230,28 +230,23 @@ remove_file() {
   echo "removed    $dst (backup $bak)"
 }
 
+# The files with install-files, against the tree as last installed (the local branch installed,
+# which install-claude.sh sets) when there is one.
 install_files() {
-  # The working agreements and response rules are shared with the CLI sandboxes; the
-  # environment part is the desktop's own.
-  { awk '/^# Environment$/{exit} {print}' "$SRC/../claude-global.md"
-    cat "$SRC/claude-desktop-global.md"; } > "$SRC/CLAUDE.md"
-  echo
-  install_file claude-desktop          "$BIN_DIR" 755
-  install_file claude-desktop-session  "$BIN_DIR" 755
-  install_file claude-desktop.profile  "$FJ_DIR"  644
-  install_file xpra.conf               "$HOME/.config/xpra" 644
-  install_file CLAUDE.md               "$HOME/claude-desktop/home/.claude" 644
-  # The shared skills (CLAUDE.md names two of them) and the review agent two of them start.
-  for s in debug-in-steps be-precise brief-report human-readable structured-change \
-           intermediate-self-review independent-review self-improvement-review \
-           self-improvement-note reasoning-note; do
-    install_file "../skills/$s/SKILL.md" "$HOME/claude-desktop/home/.claude/skills/$s" 644 SKILL.md
-  done
-  for f in extract.py find.js draft.js; do
-    install_file "../skills/self-improvement-review/$f" "$HOME/claude-desktop/home/.claude/skills/self-improvement-review" 644 "$f"
-  done
-  install_file ../agents/independent-code-review.md "$HOME/claude-desktop/home/.claude/agents" 644 \
-    independent-code-review.md
+  files_table > "$TMP/files"
+  prepare "$TMP/src"
+  old=()
+  if git -C "$TMP/src" fetch -q origin refs/heads/installed 2>/dev/null; then
+    from="$(git -C "$TMP/src" rev-parse FETCH_HEAD)"
+    mkdir "$TMP/old"
+    git -C "$TMP/src" archive "$from" | tar -x -C "$TMP/old"
+    prepare "$TMP/old" 2>/dev/null || true
+    old=("$TMP/old" "$from")
+  fi
+  "$TMP/src/install-files" "$TMP/files" "$TMP/src" "${old[@]}"
+}
+
+remove_obsolete() {
   while read -r name dir <&3; do
     [ -n "$name" ] || continue
     remove_file "$name" "$dir"
@@ -265,6 +260,7 @@ EOF
 
 case "${1:-}" in
   --bump) bump ;;
-  "") install_app; install_files; prune_backups ;;
-  *) die "usage: $0 [--bump]" ;;
+  --app) install_app; remove_obsolete ;;
+  "") install_app; install_files; remove_obsolete; prune_backups ;;
+  *) die "usage: $0 [--bump | --app | --files-table | --prepare TREE]" ;;
 esac

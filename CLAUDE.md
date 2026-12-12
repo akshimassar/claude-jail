@@ -7,7 +7,7 @@ working here is the separate agent that maintains it, so it edits these sources 
 instead of proposing changes.
 - Home setup in `./`: claude (launcher), claude-bin, claude-freeze, hass-curl, hass-sync, curl-bambulab, planka-curl, render-template (fills in the .in templates at install, variables from template-options.ini, addresses last looked up cached in the untracked hosts-cache.ini), claude-access
   (dynamic access: fills the DYNAMIC_ALLOW chain from dynamic-hosts, empty at home), claude-share,
-  jail-bin/ (utilities only the jail uses, installed to ~/.claude-code/bin, read-only in the jail and first in its PATH via claude-bin; xclip: serves the image the launcher saves on Ctrl-V), claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), claude-global.md, grafana-dashboard-rules.md (installed to ~/.claude), install-settings (+ automode.json: auto mode
+  jail-bin/ (utilities only the jail uses, installed to ~/.claude-code/bin, read-only in the jail and first in its PATH via claude-bin; xclip: serves the image the launcher saves on Ctrl-V), claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), claude-global.md, grafana-dashboard-rules.md (installed to ~/.claude), install-files (installs the files of all three installers), install-settings (+ automode.json: auto mode
   classifier sections, permissions.json: permission rules, settings.json: other settings, all
   installed into ~/.claude/settings.json).
 - Access broker in `access-broker/`: the MCP server on the host through which the agent asks for
@@ -43,7 +43,7 @@ instead of proposing changes.
   ("I" is Claude, as their opening line says); a change to such a part of claude-global.md
   goes into this file too, without asking.
 - Skills in `skills/<name>/SKILL.md` (with any files of their own next to it).
-  Each skill file is listed by hand in the FILES table of both install-claude.sh and in install_files of desktop/install-claude-desktop.sh (the app gets them and the independent-code-review agent in its own ~/.claude).
+  Each skill file is listed by hand in the FILES table of both install-claude.sh and in files_table of desktop/install-claude-desktop.sh (the app gets them and the independent-code-review agent in its own ~/.claude).
 - Skills of the home setup only in `home-skills/<name>/SKILL.md`, listed in the FILES table of the
   home install-claude.sh: bambulab-printers, planka, home-assistant. Each holds the helper usage
   and details of one system; claude-global.md keeps only the limits on using it (its
@@ -56,7 +56,8 @@ instead of proposing changes.
 - Installed copies live in `~/local/bin`, `~/.config/firejail`, `~/.claude/CLAUDE.md` and `~/.claude/skills`.
   Edit the copies here, not the installed ones (`~/.claude/CLAUDE.md` is writable from the
   sandbox, but a direct edit gets overwritten). The user installs them on the host with
-  `install-claude.sh` (shows a diff per file, asks, backs up) and restarts the session.
+  `install-claude.sh` (shows the files updated since the last install as git log --stat under one
+  question, each file changed outside the repo with its own diff and question; backs up) and restarts the session.
   The installer installs from a fresh clone of the last commit on `main` (whichever branch is
   checked out), so changes must be committed there before the user installs; uncommitted
   edits are not picked up. It then sets the local branch `installed` (never pushed) to the

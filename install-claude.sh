@@ -2,22 +2,25 @@
 # Install the Claude firejail launcher, profile, netfilter, global CLAUDE.md, skills and agents from the committed
 # state of this directory's main branch, whichever branch is checked out; uncommitted changes
 # are not installed.
-# For each file: show a colored diff against the installed copy (a missing file counts
-# as empty), ask before replacing, and back up the existing file when it differs.
-# Backups of commands go to $BIN_DIR/backup (out of PATH), others next to the file;
-# command backups older than 14 days are removed.
+# The files (FILES here and the desktop app's, from desktop/install-claude-desktop.sh) are
+# installed by install-files: those updated since the last install (the local branch installed)
+# are shown as git log --stat and installed after one question; each one changed outside the
+# repo gets its diff and a question of its own. Replaced files are backed up: commands to
+# $BIN_DIR/backup (out of PATH), others next to the file; command backups older than 14 days
+# are removed.
 # A name ending in .in is a Jinja2 template, rendered first (render-template: ip("<host>") is
-# the host's address, template-options.ini gives the variables). Addresses looked up are saved
-# in hosts-cache.ini (untracked, next to this script) and used for a host that does not
-# resolve (e.g. a printer switched off); if the render fails (a host neither resolves nor is
-# saved, a variable is missing), that file is skipped.
+# the host's address, template-options.ini gives the variables), in the commit installed and in
+# the one installed last alike. Addresses looked up are saved in hosts-cache.ini (untracked,
+# next to this script) and used for a host that does not resolve (e.g. a printer switched off);
+# if the render fails (a host neither resolves nor is saved, a variable is missing), that file is
+# skipped.
 # Files of the user's own that programs also write (SEEDS) are installed only where there is
 # none yet, never replaced.
 # Files no longer installed (OBSOLETE) are removed after asking, kept as a backup.
 # Then install automode.json, permissions.json and settings.json (those that exist) into
-# ~/.claude/settings.json (install-settings: diff, ask, backup; asks before deleting permission
-# rules the repo does not give).
-# Then run desktop/install-claude-desktop.sh (from the same clone) for the Claude desktop app.
+# ~/.claude/settings.json (install-settings: one diff, one question, backup).
+# Then run desktop/install-claude-desktop.sh --app (from the same clone) for the Claude desktop
+# app itself.
 # Then set the local branch installed (never pushed) to the commit installed from.
 #
 # Env: CLAUDE_BIN_DIR (default ~/local/bin), CLAUDE_FIREJAIL_DIR (default ~/.config/firejail)
@@ -26,8 +29,9 @@ set -eu
 REPO="$(cd "$(dirname "$0")" && pwd -P)"
 # Install from a fresh clone instead of running git in REPO: REPO is writable from the sandbox,
 # and its .git config or attributes (hooks, fsmonitor, filters) could run commands here.
-SRC="$(mktemp -d)"
-trap 'rm -rf "$SRC"' EXIT
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+SRC="$TMP/src"
 git clone -q --branch main --single-branch "file://$REPO" "$SRC"
 echo "installing $(git -C "$SRC" log --oneline -1)"
 BIN_DIR="${CLAUDE_BIN_DIR:-$HOME/local/bin}"
@@ -83,18 +87,6 @@ agents/hass-reviewer.md         $HOME/.claude/agents                644 hass-rev
 agents/independent-code-review.md $HOME/.claude/agents 644 independent-code-review.md
 "
 
-# show_diff OLD-LABEL NEW-LABEL OLD NEW: delta side by side, changed lines on a
-# dark background, changed words on a brighter one, syntax highlighted, when
-# delta is installed; a coloured diff -u otherwise.
-show_diff() {
-  if command -v delta >/dev/null; then
-    diff -u --label "$1" --label "$2" "$3" "$4" |
-      delta --paging=never --side-by-side || true
-  else
-    diff -u --color=always --label "$1" --label "$2" "$3" "$4" || true
-  fi
-}
-
 # backup_path FILE: where FILE's backup goes. Commands are backed up into $BIN_DIR/backup, not
 # next to them: launchers such as gmrun offer every file in a PATH directory as a command,
 # executable or not. Other files are backed up next to them.
@@ -118,54 +110,35 @@ prune_backups() {
   done
 }
 
-install_one() {
-  name="$1"; dir="$2"; mode="$3"; dest="${4:-$1}"
-  src="$SRC/$name"; dst="$dir/$dest"
+printf '%s\n' "$FILES" > "$TMP/files"
+"$SRC/desktop/install-claude-desktop.sh" --files-table >> "$TMP/files"
 
-  [ -f "$src" ] || { echo "Missing $src" >&2; return 1; }
-  case "$name" in
-    *.in)
-      "$SRC/render-template" --hosts-cache "$REPO/hosts-cache.ini" "$src" "$SRC/${name%.in}" || { echo "skipped    $dst"; return 0; }
-      src="$SRC/${name%.in}" ;;
-  esac
-
-  if [ -e "$dst" ]; then
-    cmp -s "$src" "$dst" && [ "$(stat -c %a "$dst")" = "$mode" ] && { echo "unchanged  $dst"; return 0; }
-    old="$dst"
-  else
-    old=/dev/null
-  fi
-
-  if ! cmp -s "$src" "$old"; then
-    echo
-    echo "=== $dst"
-    show_diff "$dst" "$REPO/$name" "$old" "$src"
-    echo
-    printf 'Replace %s? [y/N] ' "$dst"
-    read -r answer || answer=n
-    case "$answer" in
-      y|Y) ;;
-      *) echo "skipped    $dst"; return 0 ;;
-    esac
-    if [ -e "$dst" ]; then
-      bak="$(backup_path "$dst")"
-      cp -p "$dst" "$bak"
-      chmod a-x "$bak"
-      echo "backup     $bak"
-    fi
-  fi
-
-  mkdir -p "$dir"
-  install -m "$mode" "$src" "$dst"
-  echo "installed  $dst"
+# prepare TREE: render the templates and generate the desktop app's CLAUDE.md in TREE. Errors
+# are shown for this commit's tree only (QUIET=1 for the old one).
+prepare() {
+  err=/dev/stderr; [ -z "${QUIET:-}" ] || err=/dev/null
+  {
+    while read -r name _ <&3; do
+      case "$name" in
+        *.in) "$SRC/render-template" --hosts-cache "$REPO/hosts-cache.ini" "$1/$name" "$1/${name%.in}" || true ;;
+      esac
+    done 3<"$TMP/files"
+    "$SRC/desktop/install-claude-desktop.sh" --prepare "$1" || [ -n "${QUIET:-}" ]
+  } 2>"$err"
 }
+prepare "$SRC"
 
-while read -r name dir mode dest <&3; do
-  [ -n "$name" ] || continue
-  install_one "$name" "$dir" "$mode" $dest
-done 3<<EOF
-$FILES
-EOF
+# The tree as last installed (the local branch installed), to tell the files updated since then
+# from those changed outside the repo; without it, install-files shows every file that differs.
+old=()
+if git -C "$SRC" fetch -q origin refs/heads/installed 2>/dev/null; then
+  from="$(git -C "$SRC" rev-parse FETCH_HEAD)"
+  mkdir "$TMP/old"
+  git -C "$SRC" archive "$from" | tar -x -C "$TMP/old"
+  QUIET=1 prepare "$TMP/old"
+  old=("$TMP/old" "$from")
+fi
+"$SRC/install-files" "$TMP/files" "$SRC" "${old[@]}"
 
 # name  destination dir  mode  [installed name]: the user's own files, which programs also
 # write: installed only where there is none yet, never replaced
@@ -233,11 +206,11 @@ if [ ${#rules[@]} -gt 0 ]; then
   "$SRC/install-settings" "${rules[@]}"
 fi
 
-# The desktop app: its installer asks per file like above; the app itself is downloaded
-# only when the pinned version is not unpacked yet. A failure does not stop the rest.
+# The desktop app itself (its files are installed above): downloaded only when the pinned version
+# is not unpacked yet. A failure does not stop the rest.
 echo
 echo "=== Claude desktop app"
-"$SRC/desktop/install-claude-desktop.sh" || echo "Warning: desktop app install failed" >&2
+"$SRC/desktop/install-claude-desktop.sh" --app || echo "Warning: desktop app install failed" >&2
 
 # The local branch installed records the commit installed from. Written as
 # its ref file, without running git in REPO (see the clone above): by rename, so a symlink planted
