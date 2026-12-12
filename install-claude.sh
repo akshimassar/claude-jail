@@ -62,7 +62,6 @@ access-broker/access_broker/service.py $HOME/.claude-code/access-broker/access_b
 access-broker/access_broker/box.py $HOME/.claude-code/access-broker/access_broker 644 box.py
 access-broker/access_broker/panel.py $HOME/.claude-code/access-broker/access_broker 644 panel.py
 claude-global.md      $HOME/.claude 644 CLAUDE.md
-statusline-command.sh $HOME/.claude 644
 grafana-dashboard-rules.md $HOME/.claude 644
 skills/debug-in-steps/SKILL.md  $HOME/.claude/skills/debug-in-steps 644 SKILL.md
 skills/be-precise/SKILL.md      $HOME/.claude/skills/be-precise     644 SKILL.md
@@ -191,6 +190,7 @@ EOF
 # name  directory: files an earlier version installed, no longer used
 OBSOLETE="
 claude-new            $BIN_DIR
+statusline-command.sh $HOME/.claude
 SKILL.md              $HOME/.claude/skills/change-workflow
 SKILL.md              $HOME/.claude/skills/write-report
 SKILL.md              $HOME/.claude/skills/session-review

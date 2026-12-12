@@ -8,7 +8,7 @@
   "cleanupPeriodDays": 180,
   "statusLine": {
     "type": "command",
-    "command": "bash ~/.claude/statusline-command.sh"
+    "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -t 2 - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\""
   },
   "enabledPlugins": {
     "pyright-lsp@claude-plugins-official": true
@@ -66,7 +66,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -p \"$CLAUDE_LAUNCHER_EVENTS\" ] || jq -c . >\"$CLAUDE_LAUNCHER_EVENTS\""
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\""
           }
         ]
       }
@@ -76,7 +76,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -p \"$CLAUDE_LAUNCHER_EVENTS\" ] || jq -c . >\"$CLAUDE_LAUNCHER_EVENTS\""
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\""
           }
         ]
       }
@@ -86,7 +86,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -p \"$CLAUDE_LAUNCHER_EVENTS\" ] || jq -c . >\"$CLAUDE_LAUNCHER_EVENTS\""
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\""
           }
         ]
       }
@@ -96,7 +96,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -p \"$CLAUDE_LAUNCHER_EVENTS\" ] || jq -c . >\"$CLAUDE_LAUNCHER_EVENTS\""
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\""
           }
         ]
       }
@@ -107,7 +107,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -p \"$CLAUDE_LAUNCHER_EVENTS\" ] || jq -c . >\"$CLAUDE_LAUNCHER_EVENTS\""
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\""
           }
         ]
       }

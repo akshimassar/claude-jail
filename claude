@@ -76,16 +76,30 @@ rule, or until Esc or Ctrl-C is passed on to claude (an interrupt runs no hook):
 without output for long (a subagent, a long command, a permission prompt from a subagent), and a
 Stop whose freeze does not come (below) means something is still running. IDLE still applies.
 
+Launcher socket: Claude Code reaches the launcher through a socket of this instance, /tmp/<jail
+name>.launcher.sock (outside TMPDIR, so the other instances' sandboxes do not see it; passed in
+as CLAUDE_LAUNCHER_SOCKET), with socat: one connection per call, which sends a JSON object and
+then ends its side. The hooks (settings.json, below) send their input and get no answer (socat
+-u). The status line command (settings.json statusLine) sends Claude Code's status JSON and
+prints the answer, the status line (claude_status_line): [host] dir @ branch | model @ effort |
+ctx N% [usedk/totalk] | Week Nd N% (days until the weekly limit resets, its use), each part only
+when its data is there; the effort from the status, else effortLevel in ~/.claude/settings.json.
+The launcher keeps the latest status JSON. The branch (detached: the commit's first 7 hex
+digits) comes from the git HEAD of the status's directory when it is within the working
+directory, else of the working directory: read from the files, not with git, as the sandbox can
+change the repository's configuration. A call that sends no JSON object gets no answer and is
+logged. Without a launcher (no socket), the hooks do nothing and the status line is empty.
+
 Pending review: Claude Code hooks (settings.json: Stop, StopFailure, PermissionRequest,
-PreToolUse for AskUserQuestion, and UserPromptSubmit for the QUIET rule above) write their JSON
-input, one line each, into a named pipe of this instance (TMPDIR/<jail>.events, passed in as
-CLAUDE_LAUNCHER_EVENTS). Each is logged (the reply text, last_assistant_message, and the prompt
-as REDACTED), and the instance's icon becomes the last event's (PENDING_ICONS: 💡 claude
-finished, ❗ the turn ended on an API error, ❓ it asks for permission or asks a question; not for
-a question from an agent, with agent_id, such as the hidden one that suggests the next prompt)
-until a key is passed on to claude or Ctrl-R marks it as read. Stop's 💡 and StopFailure's ❗ show
-only when their own freeze (below) comes, as only then the reply is final; when it does not come,
-claude goes on (a queued message, background tasks) and the next hook brings the icon.
+PreToolUse for AskUserQuestion, and UserPromptSubmit for the QUIET rule above) send their JSON
+input to the launcher socket (above). Each is logged (the reply text, last_assistant_message,
+and the prompt as REDACTED), and the instance's icon becomes the last event's (PENDING_ICONS: 💡
+claude finished, ❗ the turn ended on an API error, ❓ it asks for permission or asks a question;
+not for a question from an agent, with agent_id, such as the hidden one that suggests the next
+prompt) until a key is passed on to claude or Ctrl-R marks it as read. Stop's 💡 and
+StopFailure's ❗ show only when their own freeze (below) comes, as only then the reply is final;
+when it does not come, claude goes on (a queued message, background tasks) and the next hook
+brings the icon.
 Stop and StopFailure also freeze HOOK_DELAY + HOOK_QUIET later, unless a key is passed on to
 claude first or claude writes anything after HOOK_DELAY (e.g. a message queued during the reply,
 which Claude Code starts as a new turn right after the Stop; the event does not show it);
@@ -124,6 +138,7 @@ sandbox of their own (ai-<name>-cmd), in the foreground, without tmux, keys or r
 directory of that name in the current directory wins: claude starts there as usual.
 """
 import fcntl
+import datetime
 import json
 import os
 import pty
@@ -138,6 +153,7 @@ import time
 import tty
 from pathlib import Path
 import shlex
+import socket
 import stat
 
 # Keys for the launcher, not passed on. Each plain, as tmux sends it while claude has extended
@@ -516,8 +532,8 @@ def refresh_access():
                          start_new_session=True)
 
 
-# The hooks' named pipe (Pending review); only with the proxy below, which reads it
-events_path = None
+# The launcher socket (Launcher socket); only with the proxy below, which serves it
+launcher_socket = None
 # Where Ctrl-V saves the X clipboard's image for the sandbox (Ctrl-V); also only with the proxy
 clipboard_path = None
 
@@ -549,7 +565,8 @@ def build_cmd(args, mcp_config=None):
         f"--whitelist={from_host}",
         f"--read-only={from_host}",
         *([f"--whitelist={broker_socket}"] if mcp_config else []),
-        *([f"--env=CLAUDE_LAUNCHER_EVENTS={events_path}"] if events_path else []),
+        *([f"--whitelist={launcher_socket}",
+           f"--env=CLAUDE_LAUNCHER_SOCKET={launcher_socket}"] if launcher_socket else []),
         *([f"--env=CLAUDE_LAUNCHER_CLIPBOARD={clipboard_path}"] if clipboard_path else []),
         # Full-screen mode always: without it, a start can fall back to the classic one
         "--env=CLAUDE_CODE_NO_FLICKER=1",
@@ -595,12 +612,18 @@ unit = f"{jail_name}.scope"
 in_fd, out_fd = sys.stdin.fileno(), sys.stdout.fileno()
 log_path = home / ".claude-code" / "logs" / f"{jail_name}.log"
 log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-# The hooks' named pipe, made anew at each start. Opened read-write, so it never
-# reads end-of-file and a hook's open never waits.
-events_path = jail_tmp / f"{jail_name}.events"
-events_path.unlink(missing_ok=True)
-os.mkfifo(events_path, 0o600)
-events_fd = os.open(events_path, os.O_RDWR | os.O_NONBLOCK)
+# The launcher socket, made anew at each start, outside TMPDIR so that the other instances'
+# sandboxes do not see it (as the access broker's, below)
+launcher_socket = Path("/tmp") / f"{jail_name}.launcher.sock"
+launcher_socket.unlink(missing_ok=True)
+listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+umask = os.umask(0o177)  # made 0600 from the start
+try:
+    listener.bind(str(launcher_socket))
+finally:
+    os.umask(umask)
+listener.listen()
+listener.setblocking(False)
 clipboard_path = from_host / f"{jail_name}.clipboard-image"
 tmux_pane = os.environ.get("TMUX_PANE")
 keylog = os.environ.get("CLAUDE_KEYLOG") == "1"
@@ -677,16 +700,128 @@ def mask_bytes(data):
     return bytes(out)
 
 
-def redact_hook(text):
-    """A hook's JSON line for the log, with claude's reply text and the prompt left out."""
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return text
-    if not isinstance(data, dict) or not REDACTED_FIELDS & data.keys():
-        return text
+def redact_hook(data):
+    """A hook's JSON input *data* for the log, on one line, with claude's reply text and the
+    prompt left out."""
     return json.dumps({**data, **{k: "REDACTED" for k in REDACTED_FIELDS & data.keys()}},
                       separators=(",", ":"), ensure_ascii=False)
+
+
+# A call on the launcher socket longer than this is dropped
+CALL_MAX = 16 << 20
+# How many calls can be open at once; more are closed right away (the sandbox could otherwise
+# hold the launcher's file descriptors)
+CALLS_OPEN_MAX = 64
+# What git keeps in HEAD: the branch checked out, else the commit
+HEAD_REF_RE = re.compile(r"ref: refs/heads/(\S+)$")
+HEAD_HASH_RE = re.compile(r"[0-9a-f]{40,64}$")
+
+
+def read_first_line(path):
+    """The first line of the small file *path*, or None: not a regular file (the sandbox could
+    put a named pipe there, which would block), not readable."""
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return None  # opening a device could have side effects
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except (OSError, ValueError):
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        return os.read(fd, 4096).decode(errors="replace").partition("\n")[0].strip()
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def git_head(directory):
+    """The branch checked out in the git repository *directory* is in (detached: the commit's
+    first 7 hex digits), read from its files, not with git; None outside a repository.
+    *directory* counts only within the working directory, else the working directory's."""
+    try:
+        d = Path(directory).resolve()
+    except (OSError, ValueError):  # e.g. a NUL in it
+        d = work_dir
+    if not d.is_relative_to(work_dir):
+        d = work_dir
+    for p in (d, *d.parents):
+        dot_git = p / ".git"
+        if dot_git.is_dir():
+            head = read_first_line(dot_git / "HEAD")
+        elif dot_git.is_file():  # a worktree or submodule: "gitdir: <its git directory>"
+            line = read_first_line(dot_git) or ""
+            if not line.startswith("gitdir: "):
+                return None
+            head = read_first_line(p / line.removeprefix("gitdir: ") / "HEAD")
+        else:
+            continue
+        if head and (m := HEAD_REF_RE.match(head)):
+            return m[1]
+        if head and HEAD_HASH_RE.match(head):
+            return head[:7]
+        return None
+    return None
+
+
+def parse_time(value):
+    """Epoch seconds from epoch seconds or an ISO timestamp, or None."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        pass
+    try:
+        return datetime.datetime.fromisoformat(value).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def claude_status_line(status):
+    """The status line for Claude Code's status JSON *status* (Launcher socket)."""
+    def get(*keys):
+        value = status
+        for key in keys:
+            value = value.get(key) if isinstance(value, dict) else None
+        return None if value is None or value is False or value == "" else value
+
+    def number(*keys):
+        value = get(*keys)
+        try:
+            return float(value) if not isinstance(value, bool) else None
+        except (TypeError, ValueError):
+            return None
+
+    directory = get("workspace", "current_dir") or get("cwd") or str(work_dir)
+    out = f"[{socket.gethostname().split('.')[0]}] {Path(str(directory)).name}"
+    branch = git_head(str(directory))
+    if branch:
+        out += f" @ {branch}"
+    model = get("model", "display_name")
+    effort = get("effort", "level")
+    if effort is None:
+        try:
+            effort = json.loads((home / ".claude" / "settings.json").read_text()).get(
+                "effortLevel") or None
+        except (OSError, ValueError, AttributeError):
+            pass
+    if model:
+        out += f" | {model}" + (f" @ {effort}" if effort else "")
+    pct = number("context_window", "used_percentage")
+    if pct is not None:
+        out += f" | ctx {pct:.0f}%"
+        size = number("context_window", "context_window_size")
+        used = number("context_window", "total_input_tokens")
+        if size is not None and used is not None:
+            out += f" [{used / 1000:.0f}k/{size / 1000:.0f}k]"
+    week = number("rate_limits", "seven_day", "used_percentage")
+    if week is not None:
+        out += " | Week"
+        reset = parse_time(get("rate_limits", "seven_day", "resets_at"))
+        if reset is not None:
+            out += f" {max(0.0, (reset - time.time()) / 86400):.1f}d"
+        out += f" {week:.0f}%"
+    return out
 
 
 def fmt_secs(secs):
@@ -1231,7 +1366,8 @@ class Run:
         self.hidden = False         # the pane is hidden behind another instance's zoomed one
         self.resize_due = None      # after such a thaw: when claude gets the real size back
         self.next_check = 0
-        self.events = bytearray()   # the hooks' input, up to an incomplete line
+        self.calls = {}             # the launcher socket's open calls: fd: (socket, input)
+        self.claude_status = None   # the latest status JSON (Launcher socket)
         self.pending = None         # this instance's pending-review icon
         self.icon = None            # the icon shown: that one, or the access broker's
         self.hook_freeze = None     # (when, rule) after a hook that freezes (HOOK_DELAY + HOOK_QUIET)
@@ -1325,38 +1461,85 @@ class Run:
 
     # --- hooks ----------------------------------------------------------------
 
-    def read_events(self):
-        """The hooks' JSON lines from the named pipe: logged, the last one's icon shown."""
-        try:
-            while chunk := os.read(events_fd, 65536):
-                self.events += chunk
-        except BlockingIOError:
-            pass
-        *lines, rest = self.events.split(b"\n")
-        self.events = bytearray(rest)
-        for line in lines:
-            text = line.decode(errors="replace")
-            log(f"hook {redact_hook(text)}")
+    def accept_calls(self):
+        """Take the calls waiting on the launcher socket."""
+        while True:
             try:
-                data = json.loads(text)
-                event = data.get("hook_event_name")
-            except (ValueError, AttributeError):
+                conn, _ = listener.accept()
+            except BlockingIOError:
+                return
+            except OSError as e:
+                log(f"launcher socket: accept: {e}")
+                return
+            if len(self.calls) >= CALLS_OPEN_MAX:
+                log(f"launcher socket: {CALLS_OPEN_MAX} calls open already: one closed")
+                conn.close()
                 continue
-            # PreToolUse only from the main conversation: an agent's (agent_id, e.g. the hidden one
-            # that suggests the next prompt) is not shown
-            if event == "PreToolUse":
-                icon = None if "agent_id" in data else PENDING_ICONS.get(data.get("tool_name"))
+            conn.setblocking(False)
+            self.calls[conn.fileno()] = (conn, bytearray())
+
+    def read_call(self, fd):
+        """Read the call on *fd*; once its side has ended, answer it (on_call) and close it."""
+        conn, data = self.calls[fd]
+        try:
+            while chunk := conn.recv(65536):
+                data += chunk
+                if len(data) > CALL_MAX:
+                    log(f"launcher socket: a call over {CALL_MAX} bytes: dropped")
+                    break
             else:
-                icon = PENDING_ICONS.get(event)
-            if icon and event not in ("Stop", "StopFailure"):
-                self.set_pending(icon)
-            if event == "UserPromptSubmit":
-                self.set_working(True, "prompt submitted")
-            if event in ("Stop", "StopFailure"):
-                self.hook_watch = time.monotonic() + HOOK_DELAY
-                self.hook_freeze = ((self.hook_watch + HOOK_QUIET, f"hook {event}")
-                                    if self.hook_freezes(event, data) else None)
-                self.hook_icon = icon
+                answer = self.on_call(bytes(data))
+                if answer:
+                    conn.setblocking(True)
+                    conn.settimeout(1)
+                    conn.sendall(answer.encode(errors="replace"))
+        except BlockingIOError:
+            return  # more to come
+        except Exception as e:  # whatever the sandbox sends, only this call ends
+            log(f"launcher socket: {type(e).__name__}: {e}")
+        del self.calls[fd]
+        conn.close()
+
+    def close_calls(self):
+        for conn, _ in self.calls.values():
+            conn.close()
+        self.calls.clear()
+
+    def on_call(self, data):
+        """A call's JSON object: a hook's input (hook_event_name; on_hook), no answer; else the
+        status JSON, kept, and the status line as the answer."""
+        try:
+            payload = json.loads(data)
+        except (ValueError, RecursionError):
+            payload = None
+        if not isinstance(payload, dict):
+            log(f"launcher socket: not a JSON object ({len(data)} bytes)")
+            return None
+        if "hook_event_name" in payload:
+            log(f"hook {redact_hook(payload)}")
+            self.on_hook(payload)
+            return None
+        self.claude_status = payload
+        return claude_status_line(payload)
+
+    def on_hook(self, data):
+        """A hook's input: the icon it brings, the QUIET rule, the freeze after Stop."""
+        event = data.get("hook_event_name")
+        # PreToolUse only from the main conversation: an agent's (agent_id, e.g. the hidden one
+        # that suggests the next prompt) is not shown
+        if event == "PreToolUse":
+            icon = None if "agent_id" in data else PENDING_ICONS.get(data.get("tool_name"))
+        else:
+            icon = PENDING_ICONS.get(event)
+        if icon and event not in ("Stop", "StopFailure"):
+            self.set_pending(icon)
+        if event == "UserPromptSubmit":
+            self.set_working(True, "prompt submitted")
+        if event in ("Stop", "StopFailure"):
+            self.hook_watch = time.monotonic() + HOOK_DELAY
+            self.hook_freeze = ((self.hook_watch + HOOK_QUIET, f"hook {event}")
+                                if self.hook_freezes(event, data) else None)
+            self.hook_icon = icon
 
     @staticmethod
     def hook_freezes(event, data):
@@ -2051,7 +2234,7 @@ class Run:
                 due = None if d is None or self.menu_due else d[0]
             due = min([t for t in (due, self.menu_due, self.resize_due) if t], default=None)
             timeout = None if due is None else max(0, due - now)
-            rlist = [in_fd, wake_r, events_fd] + ([self.master] if open_ else []) \
+            rlist = [in_fd, wake_r, listener, *self.calls] + ([self.master] if open_ else []) \
                 + ([broker_fd] if broker_fd is not None else [])
             wlist = [self.master] if open_ and self.to_child and not self.frozen else []
             r, w, _ = select.select(rlist, wlist, [], 1 if not open_ else timeout)
@@ -2066,8 +2249,10 @@ class Run:
                     self.on_resize()
             if self.menu and self.menu.pop("redraw", False):
                 self.draw_menu()  # the status came in
-            if events_fd in r:
-                self.read_events()
+            if listener in r:
+                self.accept_calls()
+            for fd in [fd for fd in self.calls if fd in r]:
+                self.read_call(fd)
             if broker_fd in r and not self.read_broker():
                 broker_fd = None
             if self.master in r and not self.read_output():
@@ -2121,6 +2306,7 @@ class Run:
         self.forget_prompt()  # first: claude's last output gets no box
         self.read_output()
         os.close(self.master)
+        self.close_calls()
 
     def reset_terminal(self):
         self.uncover()
@@ -2214,6 +2400,8 @@ finally:
         broker.stop(STOP_TIMEOUT)
     termios.tcsetattr(in_fd, termios.TCSADRAIN, old_tty)
     mark_pane(False)
+    listener.close()
+    launcher_socket.unlink(missing_ok=True)
 if close_pane and tmux_pane:
     close_pane_exec()
 if quit_session and tmux_pane:

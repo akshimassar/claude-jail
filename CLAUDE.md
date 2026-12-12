@@ -7,7 +7,7 @@ working here is the separate agent that maintains it, so it edits these sources 
 instead of proposing changes.
 - Home setup in `./`: claude (launcher), claude-bin, claude-freeze, hass-curl, hass-sync, curl-bambulab, planka-curl, render-template (fills in the .in templates at install, variables from template-options.ini, addresses last looked up cached in the untracked hosts-cache.ini), claude-access
   (dynamic access: fills the DYNAMIC_ALLOW chain from dynamic-hosts, empty at home), claude-share,
-  jail-bin/ (utilities only the jail uses, installed to ~/.claude-code/bin, read-only in the jail and first in its PATH via claude-bin; xclip: serves the image the launcher saves on Ctrl-V), claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), claude-global.md, statusline-command.sh, grafana-dashboard-rules.md (installed to ~/.claude), install-settings (+ automode.json: auto mode
+  jail-bin/ (utilities only the jail uses, installed to ~/.claude-code/bin, read-only in the jail and first in its PATH via claude-bin; xclip: serves the image the launcher saves on Ctrl-V), claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), claude-global.md, grafana-dashboard-rules.md (installed to ~/.claude), install-settings (+ automode.json: auto mode
   classifier sections, permissions.json: permission rules, settings.json: other settings, all
   installed into ~/.claude/settings.json).
 - Access broker in `access-broker/`: the MCP server on the host through which the agent asks for
@@ -27,7 +27,8 @@ instead of proposing changes.
   `python3 -m pytest` in `access-broker/`; what the launcher itself does with them (keys held
   back, the menu, freeze, the socket in the sandbox) is checked by hand. It needs the
   MCP Python SDK 2.x and jsonschema on the host (Arch: python-mcp, python-jsonschema), and socat
-  in the sandbox.
+  in the sandbox. The launcher needs socat in its sandbox anyway: Claude Code's
+  hooks and status line reach the launcher through its launcher socket with it.
 - Claude desktop app in `desktop/`: install-claude-desktop.sh (also run by the home install-claude.sh)
   unpacks the official .deb pinned in `version` into ~/claude-desktop/install/<version>, with a
   `current` symlink; `--bump` re-pins from the signed apt index (key.asc). It also installs
