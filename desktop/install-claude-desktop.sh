@@ -62,7 +62,7 @@ files_table() {
            self-improvement-note reasoning-note; do
     echo "skills/$s/SKILL.md $HOME/claude-desktop/home/.claude/skills/$s 644 SKILL.md"
   done
-  for f in extract.py find.js draft.js turns.py; do
+  for f in extract.py find.js draft.js turns.py merge.py; do
     echo "skills/self-improvement-review/$f $HOME/claude-desktop/home/.claude/skills/self-improvement-review 644 $f"
   done
   echo "agents/independent-code-review.md $HOME/claude-desktop/home/.claude/agents 644 independent-code-review.md"

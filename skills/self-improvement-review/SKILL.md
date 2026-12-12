@@ -12,8 +12,9 @@ by replaying the dialogues it came from. The result is written to the working di
 skill does not change the installed instructions or their sources.
 
 The work runs in two workflows (Workflow tool, with `scriptPath`), shipped next to this file:
-find.js and draft.js. The Workflow tool takes a `scriptPath` only under the working directory,
-so step 1 copies them into the work directory and they run from there. Starting this skill is
+find.js and draft.js (with merge.py, which draft.js has an agent run). The Workflow tool takes
+a `scriptPath` only under the working directory, so step 1 copies them into the work directory
+and they run from there. Starting this skill is
 the user's opt-in to them, and the user's say-so to read the saved sessions they name in step
 1, and only those, the CLAUDE.md files of their projects, and the notes of those projects.
 
@@ -31,7 +32,7 @@ the user's opt-in to them, and the user's say-so to read the saved sessions they
    time for a date range). Leave out the current session.
 2. Set up the directories, with `<date>` today's date:
    1. The work directory `self-improvement-review-<date>` in the working directory, with copies of
-      find.js and draft.js from this skill's directory.
+      find.js, draft.js and merge.py from this skill's directory.
    2. The extract directory `$TMPDIR/self-improvement-review-<date>`.
 3. Extract the dialogues and copy the current rules and those of each session's date:
    `python3 -I <this skill's dir>/extract.py <extract dir> --rules <work>/base --then
@@ -133,47 +134,79 @@ samples), it replays the problem tests with the rules of the session's date: the
 "fixed since" when those reproduce it (a rule changed since has fixed it), and "not
 reproducible by replay" when they don't either (the replay may not reach the situation);
 neither is drafted. A brief whose problem tests are all unclear is drafted. A wanted change
-skips this check. Otherwise it drafts the change in `<work>/drafts/<id>/` and replays the tests with it. A problem test the current rules don't
-reproduce shows nothing and is left out; one they do is fixed when the draft shows the problem
-in at most 1 counted sample and less often than the current rules, and a new problem in fewer
-than half; a good case (goodRefs) regresses when the draft fails it in most samples and more
-often than the current rules. A flaw the original turn had too, or one the changed rules did
-not cause, is no new problem. A draft is good enough when no good case regresses and it fixes
-at least one problem test: "passed" when it fixes all that could be decided, "partly passed"
-otherwise, and "untested" when none could be. A draft that is not is reworked, only in what its
-problem is about, up to 3 rounds, and kept marked as failed after that; it stops as "not
-fixable by text" after 2 rounds that fix no problem test while the problem still shows, as
-sharper wording rarely helps then (the destination or the test is wrong). Drafts and reworks
-word a rule as a concrete behaviour, say what to do, give a one-clause reason, and use no
-emphasis (IMPORTANT, MUST, capitals), which makes Claude over-apply a rule. An important brief gets
-one more round, and a review of the drafted rule (wording, fit with the rules around it, the
-user's comment) that may rework it, once its draft is good enough or after its last round; a
-reworked draft is tested again. Then all drafts are merged into `<work>/rules` and trimmed for
-excessive, overlapping and conflicting rules, keeping the important changes' effect first, and
-every test is replayed again against the merged rules, each reported against its last draft
-round as recovered, regressed or unchanged. Write its result to `<work>/draft.json`, and the
-diff to `<work>/rules.patch` (`diff -ru base rules`, run in `<work>`).
+skips this check. Otherwise it drafts the change in `<work>/drafts/<id>/` and replays the tests
+with it. A problem test the current rules don't reproduce shows nothing and is left out; one
+they do is fixed when the draft shows the problem in at most 1 counted sample and less often
+than the current rules, and a new problem in fewer than half; a good case (goodRefs) regresses
+when the draft fails it in most samples and more often than the current rules. A flaw the
+original turn had too, or one the changed rules did not cause, is no new problem. A draft is
+good enough when no good case regresses and it fixes at least one problem test: "passed" when
+it fixes all that could be decided, "partly passed" otherwise, and "untested" when none could
+be. A draft that is not is reworked, only in what its problem is about, up to 3 rounds, and
+kept marked "not passed" after that; it stops as "not fixable by text" after 2 rounds that fix
+no problem test while the problem still shows, as sharper wording rarely helps then (the
+destination or the test is wrong). Drafts and reworks word a rule as a concrete behaviour, say
+what to do, give a one-clause reason, and use no emphasis (IMPORTANT, MUST, capitals), which
+makes Claude over-apply a rule. An important brief gets one more round, and a review of the
+drafted rule (wording, fit with the rules around it, the user's comment) that may rework it,
+once its draft is good enough or after its last round; a reworked draft is tested again.
+
+Then the good-enough drafts and the wanted ones are merged, the important ones first: merge.py
+copies the current rules to `<work>/merged` and patches each draft's diff onto them in turn
+(`patch --fuzz=0 --forward`): a hunk applies where its context is there unchanged, also moved
+by lines added above it; one whose context a draft patched before it changed is rejected into
+`<work>/merge/<id>.rej`, and so are all of a draft's hunks in a file where an earlier draft
+made one of its changes already (patch skips the file); only those go to an agent, which makes
+their change by hand. The drafts not merged stay in `<work>/drafts/` for the user. Every test
+of the merged drafts is replayed against `<work>/merged`, each reported against its last draft
+round as recovered, regressed or unchanged. Meanwhile one agent trims the merged rules into
+`<work>/rules` for excessive, overlapping and conflicting rules, keeping the important changes'
+effect first, and offsets the lines the changes add by removals where it can (what a new rule
+duplicates, wording longer than its rule needs), against a budget of 200 lines for the global
+CLAUDE.md. Then only the tests of the briefs whose drafted lines the trim changed are replayed
+against `<work>/rules`, each against the final replay; where one regresses, the trim's hunks in
+that brief's drafted lines are undone, without replaying again. The trim's hunks in no draft's
+lines (changes to the current rules or to the lines of a conflict's hand resolution, `unowned`
+in the result) no test is sure to reach: they go to the user. Write its result to
+`<work>/draft.json`, and the diffs, run in `<work>`: `diff -ru base rules > rules.patch` (the
+whole change) and `diff -ru merged rules > trim.patch` (the trim). Where the trim failed, or
+merge.py could not list its hunks, draft.js removes `<work>/rules` (`merge.py untrim`), so a
+half-done trim isn't taken for the result: the result is `<work>/merged`, diffed against base
+the same way. Where that removal failed too, the result has `rulesLeft`: remove `<work>/rules`
+by hand before diffing and recording.
+
+To merge again without drafting (another choice of drafts, a merge or trim that failed), run
+draft.js with `drafted` (the `drafted` of `<work>/draft.json`, without their `samples`, e.g.
+with `python3 -I` and `json`) in place of `briefs`, and `merge`, the ids of the drafts to
+merge, where they are not the good-enough and the wanted ones.
 
 ### Step 5: Report
 
 1. Per brief: what changed, in which file, the replay results with their counts (e.g. "current
-   rules 0/3, draft 2/2" passed), the rounds needed, the final replay with the tests that
-   recovered or regressed against the last round, and, for those that failed, what still goes
-   wrong; whether it generalizes to its held-out ref, apart from the verdict; the briefs
-   marked "fixed since" (with the counts of the session's date and the current rules),
-   "partly passed", "not fixable by text" or "untested" (and why: not testable by replay, or a
-   settings proposal, whose diff against `settingsDir` it shows, with how to test it by hand).
-   The briefs "not reproducible by replay" go
-   to the user with their counts, to decide whether to change a rule all the same (a wanted
-   change in a later run) or drop them.
+   rules 0/3, draft 2/2" passed), the rounds needed, whether it was merged, the final replay
+   with the tests that recovered or regressed against the last round, and, for those "not
+   passed", what still goes wrong; whether it generalizes to its held-out ref, apart from the
+   verdict; the briefs marked "fixed since" (with the counts of the session's date and the
+   current rules), "partly passed", "not passed", "not fixable by text" or "untested" (and why:
+   not testable by replay, or a settings proposal, whose diff against `settingsDir` it shows,
+   with how to test it by hand). The briefs "not reproducible by replay" go to the user with
+   their counts, to decide whether to change a rule all the same (a wanted change in a later
+   run) or drop them.
 2. A spot check of the judge: 3 to 5 samples picked at random from `draft.json` (e.g. with
    `python3 -I` and `random.sample`), from all sets of rules, each with its reference, the
    replayed turn, the judge's checks and its reason. The user confirms or overturns each; an
    overturned one is written as a note (the self-improvement-note skill's format, the rule
    being the judge prompt in draft.js) in `~/.claude/self-review/<this session's project>/`,
    for the next review.
-3. What the merge trimmed, merged or left as a conflict.
-4. Where the result is: `<work>/rules` and `<work>/rules.patch`, and the diff command.
+3. The merge: which drafts it merged, the hunks that conflicted and how the agent resolved
+   them; then the trim as its own diff (`trim.patch`), what it trimmed, merged or left as a
+   conflict, the tests it made regress and the hunks undone for them, the hunks in no draft's
+   lines (`unowned`) one by one, each with its text before and after, for the user to keep or
+   undo (`merge.py rollback` has no option for them: undo them by hand); and the global
+   CLAUDE.md's line count before, merged and trimmed (`lines` in the result) against the
+   budget of 200 lines.
+4. Where the result is: `<work>/rules`, `<work>/rules.patch` and `<work>/trim.patch`, and the
+   diff commands.
 5. What was not covered: batches or groups that failed, replays that failed to run.
 6. The notes it used, which are then moved into `reviewed/` next to them, so the next review
    doesn't take them again.

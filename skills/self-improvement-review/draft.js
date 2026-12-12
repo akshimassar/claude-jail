@@ -3,17 +3,21 @@ export const meta = {
   description: 'Draft rule changes per incident, test each by replaying its dialogues, merge and trim them',
   phases: [
     { title: 'Draft', detail: 'per incident: baseline replays, the "fixed since" check, draft, replay its tests, rework up to the round limit; a settings proposal for a hook or setting' },
-    { title: 'Merge', detail: 'one agent merges all drafts and trims excessive or overlapping rules' },
-    { title: 'Final replay', detail: 'all tests replayed against the merged rules, compared with the last draft round' },
+    { title: 'Merge', detail: 'the good-enough drafts patched onto the current rules, an agent for the hunks that conflict, then one agent trims the merged rules' },
+    { title: 'Final replay', detail: 'the merged drafts\' tests replayed against the merged rules, compared with the last draft round' },
+    { title: 'Trim check', detail: 'the tests of the briefs whose drafted lines the trim changed, replayed against the trimmed rules; trim hunks that make one regress are undone' },
   ],
 }
 
 // args: {briefs: [{id, title, problem, fix, destination, testableByReplay, comment, important,
 // wanted, refs: [problem refs], goodRefs: [refs]}] (destination and testableByReplay as find.js
 // set them, or as the user changed them; important: the user marked the brief as important;
-// wanted: the user asked for the change whatever the replays show),
+// wanted: the user asked for the change whatever the replays show), or instead drafted: the
+// drafted briefs of an earlier run (its result's drafted; their samples may be left out), to
+// merge, trim and replay them again without drafting, merge: the ids of the drafts to merge,
+// when not the good-enough and the wanted ones,
 // baseDir: copies of the current rules (CLAUDE.md, skills/<name>/SKILL.md, projects/<project>/),
-// workDir: where drafts/<id>/ and rules/ are written, extractDir: the dialogue extracts,
+// workDir: where drafts/<id>/, merged/ and rules/ are written, with merge.py in it, extractDir: the dialogue extracts,
 // projects: {session id: project}, then: {session id: the rules in force at its date, laid out
 // as in baseDir, or null for the current ones}, settingsDir: the sources of Claude Code's
 // settings, for hook or setting briefs, model: the model replays run on, agents: max agents
@@ -242,7 +246,6 @@ const repeats = results => {
 }
 const REPEATS = 2
 
-phase('Draft')
 const DRAFT = {
   type: 'object',
   properties: {
@@ -293,7 +296,8 @@ the user does on purpose gets in its way. Say in summary what it enforces and ho
       draft: draft && { ...draft, files: draft.files.map(f => f.startsWith('settings/') ? f : `settings/${f}`) },
       baseline: [], results: [], review: null }))
 }
-const drafted = await parallel(args.briefs.map(b => async () => {
+if (!args.drafted) phase('Draft')
+const drafted = args.drafted || await parallel(args.briefs.map(b => async () => {
   if (b.destination === 'hook or setting') return settingsProposal(b)
   b = { ...b, heldOut: b.testableByReplay === false ? null : heldOutOf(b) }
   // The refs the drafter sees: all but the held-out one.
@@ -378,47 +382,123 @@ falls short; leave it as it is when it doesn't.`,
     failures = results.filter(r => !r.heldOut && wellOf(r.outcome) === false).map(r =>
       `${r.ref} (${r.good ? 'went well before' : 'the problem'}; ${counts(r)}): ${r.samples.draft.filter(s => s.pass === false).map(s => s.why).join(' / ')}`).join('\n')
   }
-  return { ...b, status: 'replay failed', rounds, draft, baseline, results, review, generalizes: generalizes(results) }
+  return { ...b, status: 'not passed', rounds, draft, baseline, results, review, generalizes: generalizes(results) }
 }))
 
 phase('Merge')
 // Settings proposals are not instructions: they stay in drafts/<id>/settings/, out of the merge.
-const done = drafted.filter(d => d && d.draft && d.destination !== 'hook or setting')
-log(`${done.filter(d => ['passed', 'partly passed', 'untested'].includes(d.status)).length} of ${args.briefs.length} drafts were good enough in their replays`)
-if (!done.length) return { drafted, merge: null, final: [] }
-const MERGE = {
+const GOOD = ['passed', 'partly passed', 'untested']
+const text = drafted.filter(d => d && d.draft && d.destination !== 'hook or setting')
+log(`${text.filter(d => GOOD.includes(d.status)).length} of ${drafted.length} drafts were good enough in their replays`)
+// The good-enough drafts and the wanted ones are merged, the important ones first, then by
+// status: a draft patched later is the one whose hunks may conflict and get reworded.
+const rank = d => (d.important ? 0 : 4) + (GOOD.includes(d.status) ? GOOD.indexOf(d.status) : 3)
+const chosen = text.filter(d => args.merge ? args.merge.includes(d.id) : GOOD.includes(d.status) || d.wanted)
+  .sort((a, b) => rank(a) - rank(b))
+if (!chosen.length) return { drafted, merge: null, final: [], trim: null }
+const ids = chosen.map(d => d.id)
+// Workflow scripts can't run commands: an agent runs merge.py and hands back its JSON.
+const OUTPUT = {
+  type: 'object',
+  properties: { output: { type: 'string', description: 'the command\'s standard output, unchanged' } },
+  required: ['output'],
+}
+const mergePy = (cmd, label, phaseName) => run(
+  `Run this command with the Bash tool and return its standard output, unchanged, as output:
+python3 -I '${args.workDir}/merge.py' ${cmd}`,
+  { label, phase: phaseName, schema: OUTPUT, effort: 'low' })
+  .then(r => { try { return r && JSON.parse(r.output) } catch (e) { return null } })
+const dirs = `'${args.baseDir}' '${args.workDir}'`
+const listed = ds => ds.map(d => `${args.workDir}/drafts/${d.id}: ${d.title}: ${d.draft.summary}${d.status === 'passed' ? '' : ` (${d.status})`}${d.important ? ' (important to the user)' : ''}`).join('\n')
+
+// Each draft's diff against the current rules is patched onto them in turn, in merged/; a hunk
+// whose context a draft before it changed is rejected, and only those go to an agent.
+const patched = await mergePy(`merge ${dirs} ${ids.join(' ')}`, 'merge:patch', 'Merge')
+if (!patched) return { drafted, merge: null, final: [], trim: null }
+const NOTES = {
   type: 'object',
   properties: {
     notes: { type: 'array', items: { type: 'string' }, description: 'what was trimmed, merged or resolved, and why' },
   },
   required: ['notes'],
 }
-const merge = await run(
-  `Merge drafted changes to the instructions Claude follows into one set. The current rules are in
-${args.baseDir}; each draft is a full copy with one change, see diff -ru ${args.baseDir} <draft>:
-${done.map(d => `${args.workDir}/drafts/${d.id}: ${d.title}: ${d.draft.summary}${d.status === 'passed' ? '' : ` (${d.status})`}${d.important ? ' (important to the user)' : ''}`).join('\n')}
+const conflicts = patched.conflicts.length ? await run(
+  `Drafted changes to the instructions Claude follows were patched one after the other onto the
+current rules (${args.baseDir}), in ${args.workDir}/merged; each draft is a full copy with one
+change, see diff -ru ${args.baseDir} <draft>. These drafts' hunks did not apply, as a draft
+patched before them changed the lines around them, or (all hunks of a file) made one of their
+changes already; the rejected hunks are in the file named:
+${patched.conflicts.map(c => `${listed(chosen.filter(d => d.id === c.id))}; rejected: ${c.rejects}`).join('\n')}
 
-Copy ${args.baseDir} to ${args.workDir}/rules (mkdir -p ${args.workDir}/rules && cp -rT
-${args.baseDir} ${args.workDir}/rules) and apply every change there, including those that
-failed (the user decides on them). Then check the merged changes, against each other
-and against the rest of the rules:
+Make the change of each rejected hunk in ${args.workDir}/merged by hand, so that it holds both
+that change and the ones already there. Where they ask opposite things, resolve it, the changes
+marked important to the user keeping their effect first, or note it for the user. Change nothing
+else; trimming comes later.`,
+  { label: 'merge:conflicts', phase: 'Merge', schema: NOTES }) : null
+const merge = { order: ids, applied: patched.applied, conflicts: patched.conflicts,
+  resolved: conflicts ? conflicts.notes : patched.conflicts.length ? null : [] }
+
+// Each test against the current rules as in the rounds, and against an earlier result of it:
+// "recovered" (came out well only now), "regressed" (only then), "unchanged", or "unclear".
+const since = (before, after) => {
+  const then = wellOf(before && before.outcome)
+  const now = wellOf(after.outcome)
+  return then === null || now === null ? 'unclear' : then === now ? 'unchanged' : now ? 'recovered' : 'regressed'
+}
+// The final replay tests the merged drafts as patched, before the trim, against their last draft
+// round; the trim is tested on its own after it.
+const finalReplay = () => parallel(chosen.map(d => () =>
+  runTests(`${args.workDir}/merged`, d.baseline, K, `${d.id}:final`, 'Final replay')
+    .then(results => ({ id: d.id, status: verdict(results) || 'not passed', generalizes: generalizes(results),
+      results: results.map((r, i) => ({ ...r, sinceDraft: since(d.results[i], r) })) }))))
+// The global rules should stay within about 200 lines, as every line takes a little of Claude's
+// attention on every task.
+const BUDGET = 200
+const trimmed = () => run(
+  `Trim drafted changes to the instructions Claude follows, now merged into one set. The current
+rules are in ${args.baseDir}, the merged ones in ${args.workDir}/merged (diff -ru ${args.baseDir}
+${args.workDir}/merged); each draft is a full copy of the current rules with one change, see
+diff -ru ${args.baseDir} <draft>:
+${listed(chosen)}
+${merge.resolved && merge.resolved.length ? `Where the drafts' hunks conflicted, they were merged by hand: ${merge.resolved.join(' ')}\n` : ''}
+Copy the merged rules to ${args.workDir}/rules (mkdir -p ${args.workDir}/rules && cp -rT
+${args.workDir}/merged ${args.workDir}/rules) and make the changes there. Check the merged
+changes against each other and against the rest of the rules:
 - excessive: a rule that asks more than its problem needs, or makes answers longer for no gain;
 - overlapping: two rules, new or old, that say the same thing: keep one;
 - conflicting: rules that ask opposite things: resolve it, or note it for the user.
 Trim and merge where it keeps each change's effect; where they compete, the changes marked
-important to the user keep theirs first. Don't change rules no draft touched, except
-to remove what a new rule now duplicates.`,
-  { label: 'merge', phase: 'Merge', schema: MERGE })
+important to the user keep theirs first. The global rules (CLAUDE.md) have ${patched.lines.base}
+lines now (count the merged ones with wc -l), against a budget of ${BUDGET}: every line takes a
+little of Claude's attention on every task. Offset the lines the changes add by removals where
+you can: what a new rule now duplicates, and wording that says a rule at more length than it
+needs, keeping every rule's effect. Don't change rules no draft touched otherwise.`,
+  { label: 'trim', phase: 'Merge', schema: NOTES })
+const [final, trimNotes] = await parallel([finalReplay, trimmed])
+// A trim that failed, or whose hunks can't be listed, may have left rules/ half done: it is
+// removed, so merged/ is the result. rulesLeft: the removal failed too, rules/ is to be removed
+// by hand.
+const untrim = () => mergePy(`untrim ${dirs}`, 'trim:untrim', 'Trim check').then(r => !r)
+if (!trimNotes) return { drafted, merge, final: final || [], trim: null, rulesLeft: await untrim(), lines: patched.lines }
 
-phase('Final replay')
-// Each test against the current rules as in the rounds, and against its last draft round:
-// "recovered" (came out well only now), "regressed" (only then), "unchanged", or "unclear".
-const final = merge ? await parallel(done.map(d => () =>
-  runTests(`${args.workDir}/rules`, d.baseline, K, `${d.id}:final`, 'Final replay')
-    .then(results => ({ id: d.id, status: verdict(results) || 'replay failed', generalizes: generalizes(results), results: results.map((r, i) => {
-      const then = wellOf(d.results[i] && d.results[i].outcome)
-      const now = wellOf(r.outcome)
-      return { ...r, sinceDraft: then === null || now === null ? 'unclear'
-        : then === now ? 'unchanged' : now ? 'recovered' : 'regressed' }
-    }) })))) : []
-return { drafted, merge, final }
+// The trim's hunks, and the briefs whose drafted lines they change: only their tests are
+// replayed against the trimmed rules, each compared with the final replay. A test that regresses
+// undoes the trim's hunks in that brief's drafted lines. Hunks in no draft's lines (changes to
+// the current rules or to a conflict's hand resolution) are tested by no brief for sure: they
+// go to the user (unowned).
+phase('Trim check')
+const hunks = await mergePy(`trim ${dirs} ${ids.join(' ')}`, 'trim:hunks', 'Trim check')
+if (!hunks) return { drafted, merge, final: final || [], trim: { notes: trimNotes.notes, hunks: null }, rulesLeft: await untrim(), lines: patched.lines }
+const finalOf = id => (final || []).find(f => f && f.id === id)
+const checked = await parallel(chosen.filter(d => hunks.touched.includes(d.id) && d.baseline.length).map(d => () =>
+  runTests(`${args.workDir}/rules`, d.baseline, K, `${d.id}:trim`, 'Trim check')
+    .then(results => {
+      const f = finalOf(d.id)
+      return { id: d.id, results: results.map((r, i) => ({ ...r, sinceMerged: since(f && f.results[i], r) })) }
+    })))
+const regressed = checked.filter(c => c && c.results.some(r => r.sinceMerged === 'regressed')).map(c => c.id)
+const undone = regressed.length
+  ? await mergePy(`rollback ${dirs} --drafts ${ids.join(' ')} --undo ${regressed.join(' ')}`, 'trim:rollback', 'Trim check')
+  : null
+return { drafted, merge, final: final || [], trim: { notes: trimNotes.notes, hunks: hunks.hunks, touched: hunks.touched, unowned: hunks.unowned,
+  checked, regressed, undone: !regressed.length ? [] : undone ? undone.undone : null }, lines: (undone || hunks).lines }
