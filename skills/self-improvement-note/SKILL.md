@@ -20,10 +20,10 @@ directory with each `/` as `-`). The file name is `<date>-<first 8 characters of
 id>-<short slug>.md`. The session id is the name of the newest transcript in
 `~/.claude/projects/<project>/` (the current session's, written as it goes).
 
-```
+````
 # <title: the problem in a few words>
 
-- Session: <session id> (project <project>)
+- Session: <session id> (project <project>, in <the working directory>)
 - Find the message: <a phrase that occurs only in the user's message, to search for>
 - Rule: <the rule that should have prevented it: file, section and a short quote; or none>
 
@@ -36,10 +36,28 @@ transcript: Claude Code deletes transcripts after 30 days>
 
 "<the user's words, quoted as they wrote them>"
 
+## What should have happened
+
+<what I should have done instead, in the user's words where they said it (quoted), else in
+mine, marked as my reading>
+
+## Dialogue before the feedback
+
+```jsonl
+<the records the command below prints, unchanged>
+```
+
 ## Proposed change
 
 <optional: what a rule could say, in a sentence or two>
-```
+````
+
+The dialogue records let the review replay the turn that went wrong, even when the session is
+outside its range or deleted. Print them with
+`python3 -I ~/.claude/skills/self-improvement-review/extract.py --excerpt <the transcript>
+--find '<the phrase of "Find the message">'`: the user's message and the 8 records before it,
+back to the start of a turn, in the review's extract format (what each side said and the
+tools Claude called, without tool output).
 
 ## Afterwards
 
