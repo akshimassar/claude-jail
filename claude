@@ -92,14 +92,15 @@ logged. Without a launcher (no socket), the hooks do nothing and the status line
 
 Session name: the status JSON's session_name (Claude Code's: the --name or /rename name, else
 the title it generates; control characters and line separators left out) shows right-aligned at
-the end of the status line: the line, spaces, then the name, ending STATUS_MARGIN columns short
-of claude's width when the status came (Claude Code does not ask again on a resize alone), so
-that Claude Code does not cut the line with …. When it does not fit, the name is cut with … (at
-least one space before it), and left out when not even its first character fits. The launcher
-keeps the latest status's name on its pane (pane option PANE_NAME), none when it has none, and
-clears it when claude exits or restarts. The menu lists the instances running with their names,
-in the order of their numbers, e.g. "1 fix-login, [2] spec work, 3" ([this one]; each name cut
-with … at MENU_NAME_MAX cells); one without a name shows its number only.
+the end of the status line, in bright white (NAME_STYLE; Claude Code dims the rest): the line,
+spaces, then the name, ending STATUS_MARGIN columns short of claude's width when the status came
+(Claude Code does not ask again on a resize alone), so that Claude Code does not cut the line
+with …. When it does not fit, the name is cut with … (at least one space before it), and left
+out when not even its first character fits. The launcher keeps the latest status's name on its
+pane (pane option PANE_NAME), none when it has none, and clears it when claude exits or
+restarts. In the menu, under 1-4, a row for each instance number, in order: the number and the
+instance's name (cut with … at MENU_NAME_MAX cells; "(no name)" without one), in square brackets
+for this one; or "(not running)", the whole row dimmed.
 
 Pending review: Claude Code hooks (settings.json: Stop, StopFailure, PermissionRequest,
 PreToolUse for AskUserQuestion, and UserPromptSubmit for the QUIET rule above) send their JSON
@@ -874,7 +875,7 @@ def claude_status_line(status, columns, name):
         room = columns - STATUS_MARGIN - text_cells(out) - 1  # at least one space before it
         name = cut(name, room)
         if name:
-            out += " " * (room - text_cells(name) + 1) + name
+            out += " " * (room - text_cells(name) + 1) + NAME_STYLE + name + "\x1b[0m"
     return out
 
 
@@ -1122,7 +1123,9 @@ PANE_NAME = "@claude-session-name"
 # The status line ends this many columns short of claude's width: Claude Code cuts a longer one
 STATUS_MARGIN = 4
 # In the menu, the session names are cut to this many cells
-MENU_NAME_MAX = 24
+MENU_NAME_MAX = 40
+# The session name's style in the status line: bright white, not dimmed
+NAME_STYLE = "\x1b[22;97m"
 # The icon for each hook event, as hook_event_name gives it; for PreToolUse, by tool_name
 PENDING_ICONS = {"Stop": "💡", "StopFailure": "❗", "PermissionRequest": "❓",
                  "AskUserQuestion": "❓"}
@@ -1927,6 +1930,17 @@ class Run:
                 pass  # the loop wakes anyway
         threading.Thread(target=read, daemon=True).start()
 
+    def instance_rows(self):
+        """The menu's rows under 1-4, one per instance number: (text, whether it runs)."""
+        rows = []
+        for n in range(1, MAX_INSTANCES + 1):
+            if n not in self.menu["instances"]:
+                rows.append((f"{n}  (not running)", False))
+                continue
+            name = cut(self.menu["instances"][n] or "(no name)", MENU_NAME_MAX)
+            rows.append((f"{n}  " + (f"[{name}]" if n == instance else name), True))
+        return rows
+
     def draw_menu(self):
         rows, cols = (int.from_bytes(winsize()[i:i + 2], "little") for i in (0, 2))
         rows, cols = rows or 24, cols or 80
@@ -1937,15 +1951,13 @@ class Run:
             term_write(b"\x1b[0m\x1b[2J\x1b[?25l"
                        + self.menu_panel("Access broker", keys, output, [], rows, cols))
             return
-        running = ", ".join(
-            f"[{label}]" if n == instance else label
-            for n, name in sorted(self.menu["instances"].items())
-            for label in [f"{n} {cut(name, MENU_NAME_MAX)}" if name else str(n)])
         keys = [(key.decode(), label + (self.autonomous_note() if action == "autonomous" else ""))
                 for key, label, action in MENU]
         keys += [("^E", "the previous instance (a second one when this is the only one)"),
                  ("e", f"a new instance (up to {MAX_INSTANCES})"),
-                 (f"1-{MAX_INSTANCES}", f"that instance (running: {running}; [this one])"),
+                 (f"1-{MAX_INSTANCES}", "that instance ([this one]):"),
+                 *((None, text, "text" if runs else "label")
+                   for text, runs in self.instance_rows()),
                  ("^Q", "quit: stop all instances, close this tmux session"),
                  ("^S", "(outside the menu) copy the tmux buffer to the X clipboard"),
                  ("^R", "(outside the menu) mark as read: clear the pending-review icon"),
@@ -1961,11 +1973,16 @@ class Run:
     @staticmethod
     def menu_panel(title, keys, output, status, rows, cols):
         """A menu in the access broker's style (panel): a box at the centre with *title*, the
-        *keys* ((key, label) each) and the *output* and *status* lines ((kind, text) each, a
-        kind of panel.STYLES), drawn on a terminal of *rows* by *cols*."""
-        longest = max(len(key) for key, _ in keys)  # the labels in one column
-        lines = [[]] + panel.key_items([[(key, " " * (longest - len(key)) + label)]
-                                        for key, label in keys])
+        *keys* ((key, label) each, or (None, text, kind): a row under the one before, with the
+        labels, in a kind of panel.STYLES) and the *output* and *status* lines ((kind, text)
+        each), drawn on a terminal of *rows* by *cols*."""
+        longest = max(len(key) for key, *_ in keys if key)  # the labels in one column
+        lines = [[]]
+        for key, label, *kind in keys:
+            if key is None:  # under the labels: "[key] " takes the key's length and 3
+                lines.append([("text", " " * (longest + 3)), (kind[0], label)])
+            else:
+                lines += panel.key_items([[(key, " " * (longest - len(key)) + label)]])
         if output:
             lines += [[]] + [[line] for line in output]
         if status:
@@ -1978,7 +1995,8 @@ class Run:
         """menu_panel without the access broker's package: the lines from the top left."""
         styles = {"text": "", "title": "\x1b[1m", "label": "\x1b[2m", "key": "\x1b[1;7m"}
         lines = [("\x1b[1;7m", f" {title} "), ("", "")]
-        lines += [("", f"  {key:<4} {label}") for key, label in keys]
+        lines += [(styles[kind[0]], f"{'':7}{label}") if key is None
+                  else ("", f"  {key:<4} {label}") for key, label, *kind in keys]
         lines += ([("", "")] + [(styles[kind], text) for kind, text in output] if output else [])
         lines += ([("", "")] + [(styles[kind], text) for kind, text in status] if status else [])
         return "".join(f"\x1b[{n + 1};1H{style}{text[:cols]}\x1b[0m"
