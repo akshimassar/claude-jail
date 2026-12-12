@@ -57,7 +57,7 @@ instead of proposing changes.
 - Installed copies live in `~/local/bin`, `~/.config/firejail`, `~/.claude/CLAUDE.md` and `~/.claude/skills`.
   Edit the copies here, not the installed ones (`~/.claude/CLAUDE.md` is writable from the
   sandbox, but a direct edit gets overwritten). The user installs them on the host with
-  `install-claude.sh` (shows the files updated since the last install as git log --stat under one
+  `install-claude.sh` (shows the files updated since the last install as git log and git diff --stat under one
   question, each file changed outside the repo with its own diff and question; backs up) and restarts the session.
   The installer installs from a fresh clone of the last commit on `main` (whichever branch is
   checked out), so changes must be committed there before the user installs; uncommitted

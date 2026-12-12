@@ -10,8 +10,8 @@
 # detection), and its old name is given to git log too.
 # - unchanged (the installed copy is TREE's, mode too): not shown;
 # - updated (the installed copy is OLD-TREE's, or both are missing, or only the mode differs):
-#   all shown together as git log --stat FROM..HEAD over their names (git diff --stat when FROM
-#   is not an ancestor), files no commit covers (generated, mode only) as a line each, and
+#   all shown together as git log FROM..HEAD over their names followed by git diff --stat
+#   FROM HEAD (only the latter when FROM is not an ancestor), files no commit covers (generated, mode only) as a line each, and
 #   installed after one question, whose d shows their diffs;
 # - changed outside the repo (any other): a diff and a question of its own each.
 # Without OLD-TREE, every file that differs is updated, shown with its line counts.
@@ -132,8 +132,10 @@ if [ ${#u_dst[@]} -gt 0 ]; then
   elif [ ${#covered[@]} -eq 0 ]; then
     echo "=== Files to install"
   elif git -C "$TREE" merge-base --is-ancestor "$FROM" HEAD 2>/dev/null; then
-    echo "=== Commits since the last install, the files they install"
-    git -C "$TREE" log --stat --format='%C(yellow)%h%C(reset) %s' "$FROM..HEAD" -- "${paths[@]}"
+    echo "=== Commits since the last install that change the files it installs"
+    git -C "$TREE" log "$FROM..HEAD" -- "${paths[@]}"
+    echo "=== The files they change"
+    git -C "$TREE" diff --stat "$FROM" HEAD -- "${paths[@]}"
   else
     echo "=== Changes since the last install ($(git -C "$TREE" rev-parse --short "$FROM"), not an ancestor of this commit)"
     git -C "$TREE" diff --stat "$FROM" HEAD -- "${paths[@]}"

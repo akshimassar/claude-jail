@@ -4,7 +4,7 @@
 # are not installed.
 # The files (FILES here and the desktop app's, from desktop/install-claude-desktop.sh) are
 # installed by install-files: those updated since the last install (the local branch installed)
-# are shown as git log --stat and installed after one question; each one changed outside the
+# are shown as git log and git diff --stat and installed after one question; each one changed outside the
 # repo gets its diff and a question of its own. Replaced files are backed up: commands to
 # $BIN_DIR/backup (out of PATH), others next to the file; command backups older than 14 days
 # are removed.

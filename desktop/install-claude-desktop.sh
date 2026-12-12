@@ -11,8 +11,9 @@
 # CLAUDE.md (~/claude-desktop/home/.claude/CLAUDE.md: the sections of claude-global.md before its
 # "# Environment", then desktop/claude-desktop-global.md), the shared skills and the
 # independent-code-review agent (into the app's own ~/.claude) with install-files, like
-# install-claude.sh does: the files updated since the last install shown as git log --stat
-# under one question, each one changed outside the repo with its diff and a question of its own;
+# install-claude.sh does: the files updated since the last install shown as git log and
+# git diff --stat under one question, each one changed outside the repo with its diff and a
+# question of its own;
 # replaced files backed up (commands into $BIN_DIR/backup, removed after 14 days).
 # Files no longer installed (OBSOLETE) are removed after asking, kept as a backup.
 # The profile uses non-local.net and non-local6.net, which install-claude.sh installs.
