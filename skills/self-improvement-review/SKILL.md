@@ -1,6 +1,6 @@
 ---
 name: self-improvement-review
-description: Review saved Claude Code sessions for places where the dialogue went badly (unclear explanations, repeated questions, missing details, frustration, the user saying what Claude should have done), and propose changes to the global CLAUDE.md, the projects' CLAUDE.md files and the skills (or the settings, for a hook or permission rule), each tested by replaying the dialogues it came from. Started by the user only.
+description: Review saved Claude Code sessions for places where the dialogue went badly (unclear explanations, repeated questions, missing details, frustration, the user saying what Claude should have done), and propose changes to the global CLAUDE.md, the projects' CLAUDE.md files and the skills (or the settings, for a hook or permission rule), each tested by replaying the dialogues it came from; or, in removal mode, test whether the rules earlier reviews added still earn their place. Started by the user only.
 disable-model-invocation: true
 ---
 
@@ -12,16 +12,20 @@ by replaying the dialogues it came from. The result is written to the working di
 skill does not change the installed instructions or their sources.
 
 The work runs in two workflows (Workflow tool, with `scriptPath`), shipped next to this file:
-find.js and draft.js (with merge.py, which draft.js has an agent run). The Workflow tool takes
-a `scriptPath` only under the working directory, so step 1 copies them into the work directory
-and they run from there. Starting this skill is
-the user's opt-in to them, and the user's say-so to read the saved sessions they name in step
-1, and only those, the CLAUDE.md files of their projects, and the notes of those projects.
+find.js and draft.js (with merge.py and its diffs.py, which draft.js has an agent run). What
+each review proposed is kept, with the dialogues it came from, in
+`~/.claude/self-review/applied.json` (applied.py), so later reviews can see which changes were
+adopted, whether their problems recur, and test the rules again after the transcripts are gone.
+The Workflow tool takes a `scriptPath` only under the working directory, so step 1 copies them
+into the work directory and they run from there. Starting this skill is the user's opt-in to
+them, and the user's say-so to read the saved sessions they name in step 1, and only those, the
+CLAUDE.md files of their projects, the notes of those projects, and applied.json.
 
 ## Arguments
 
 1. The sessions to review: projects (directories under `~/.claude/projects`) and/or a date
-   range. If the user gave none, ask.
+   range. If the user gave none, ask. Or `removal`: the removal mode (below), which reviews no
+   sessions.
 2. The number of agents running at once: 5 unless the user gave another number.
 
 ## Steps
@@ -32,59 +36,82 @@ the user's opt-in to them, and the user's say-so to read the saved sessions they
    time for a date range). Leave out the current session.
 2. Set up the directories, with `<date>` today's date:
    1. The work directory `self-improvement-review-<date>` in the working directory, with copies of
-      find.js, draft.js and merge.py from this skill's directory.
+      find.js, draft.js, merge.py and diffs.py from this skill's directory.
    2. The extract directory `$TMPDIR/self-improvement-review-<date>`.
-3. Extract the dialogues and copy the current rules and those of each session's date:
-   `python3 -I <this skill's dir>/extract.py <extract dir> --rules <work>/base --then
-   <work>/then --repo <source repository> --exclude <current session id> <session files>`,
-   with the repository the rules are installed from (`~/claude-code`; leave out `--then` and
-   `--repo` where there is none). It writes one `<session-id>.jsonl` per session (one JSON
-   record per line, a message each; `<session-id>:<line>` is a reference) and `manifest.json`
-   with each session's project, its `then` and the batches, one Find agent each. Into
-   `<work>/base` it copies the global CLAUDE.md, the skills, and per project the CLAUDE.md
-   files that load in its working directory (`projects/<project>/`, in load order in its
-   `ORDER` file). Into `<work>/then/<commit>/` it writes the same, as committed on the
-   repository's main before the session started (by author date; project files outside the
-   repository as they are now); a session's `then` names that directory, or is null when its
-   current rules apply.
-4. List the notes in scope: `~/.claude/self-review/<project>/*.md` of the projects in scope
+3. List the notes in scope: `~/.claude/self-review/<project>/*.md` of the projects in scope
    (by the date their name starts with, for a date range), left by the self-improvement-note
    skill when the user gave feedback; not those under `reviewed/`. Read each and sum up its
    problem in one sentence.
-5. Pick the sessions read openly, once more without a category list, to catch what the
+4. Extract the dialogues and copy the current rules and those of each session's date: `python3
+   -I <this skill's dir>/extract.py <extract dir> --rules <work>/base --then <work>/then --repo
+   <source repository> --exclude <current session id> --notes <note 1> --notes <note 2> ...
+   <session files>`, with one `--notes` per note (none when there are no notes) and the
+   repository the rules are installed from (`~/claude-code`; leave out `--then` and `--repo`
+   where there is none). It writes one `<session-id>.jsonl` per session (one JSON record per
+   line, a message each; `<session-id>:<line>` is a reference) and `manifest.json` with each
+   session's project, its `then` and the batches, one Find agent each. A note's session no
+   transcript is given for (outside the range, or deleted) gets the dialogue records the note
+   keeps, an excerpt: its manifest entry has `stored` and `first`, the line its records start
+   at, and it is in no batch. Into `<work>/base` it copies the global CLAUDE.md, the skills,
+   and per project the CLAUDE.md files that load in its working directory
+   (`projects/<project>/`, in load order in its `ORDER` file). Into `<work>/then/<commit>/` it
+   writes the same, as committed on the repository's main before the session started (by author
+   date; project files outside the repository as they are now); a session's `then` names that
+   directory, or is null when its current rules apply.
+5. See which changes of earlier reviews were adopted: `python3 -I <this skill's dir>/applied.py
+   check ~/.claude/self-review/applied.json <work>/base`. A review records its changes as
+   candidates, as the user may install them, change them or not; each check looks for every
+   change again, so one installed later or a rule put back counts too: a change is adopted
+   while at least half of its lines are as it left them in the installed rules (its rule's
+   lines there, the lines it removed gone; only lines of 20 characters or more count where it
+   has any), and else not adopted, or removed once it was adopted. A change whose files are not
+   in `<work>/base` or that has no lines to look for is unchecked. Then `applied.py list
+   ~/.claude/self-review/applied.json` gives the adopted ones, for Find.
+6. Pick the sessions read openly, once more without a category list, to catch what the
    categories don't describe: 2 (1 when there are fewer than 10 sessions) at random from the
-   manifest's sessions with at least 20 lines (`python3 -I` with `random.sample`), as their
-   extract files.
-6. Tell the user in one line how many sessions, batches and notes there are, and the projects whose
-   directory no longer exists (`ORDER` says "missing"; their sessions are reviewed against
-   the global rules only), and go on.
+   manifest's sessions with at least 20 lines and no `stored` (`python3 -I` with
+   `random.sample`), as their extract files.
+7. Tell the user in one line how many sessions, batches and notes there are, the changes of
+   earlier reviews found adopted, not adopted, removed or unchecked (by title), and the
+   projects whose directory no longer exists (`ORDER` says "missing"; their sessions are
+   reviewed against the global rules only), and go on.
 
 ### Step 2: Find, group, merge
 
 Run `<work>/find.js` with args `{batches, extractDir, rulesDir: <work>/base, notes, open,
-agents}`, `notes` as `[{path, problem}]` and `open` the sessions read openly. It finds the
-incidents per batch, each with its kind (how the user reacted) and its cause (what Claude did
-wrong, in a few words), and in the open sessions without kinds; groups duplicates and related
-ones and names each group's cause, the same name for groups that share it; merges each group
-into one brief (problem and fix, a sentence or two each, the destination of the fix: global
-rule, project rule, skill, hook or setting, or none, and whether a replay can test it); and
-keeps only those worth a change: recurring (two or more sessions or incidents) or clearly
-costly, and fixable by a change with a destination. The briefs come sorted by how many
-incidents they merge; `causes` counts the incidents per cause. Write its result to
+applied, starts, agents}`, `notes` as `[{path, problem}]`, `open` the sessions read openly,
+`applied` the output of `applied.py list` and `starts` as `{session id: start}` from the
+manifest. It finds the incidents per batch, each with its kind (how the user reacted), its
+cause (what Claude did wrong, in a few words) and the adopted change whose problem it repeats,
+if any, and in the open sessions without kinds; marks an incident found again at the same
+Claude turn (the open sessions are in batches too) with `same`, so it counts as one occurrence;
+groups duplicates and related ones, names each group's cause, the same name for groups that
+share it, and tags the notes that repeat an adopted change's problem; counts the recurrences
+per adopted change in occurrences, only in sessions started after the last session the review
+that recorded it covered, and in notes written on a later day than that, as a note's name has its
+date only (`recurrences`, those before as `earlier`); merges each group into one brief
+(problem and fix, a sentence or two each, the destination of the fix: global rule, project
+rule, skill, hook or setting, or none, and whether a replay can test it); and keeps only those
+worth a change: recurring (two or more sessions or occurrences) or clearly costly, and fixable
+by a change with a destination. The briefs come sorted by how many occurrences they merge
+(`occurrences`); `causes` counts the occurrences per cause. Write its result to
 `<work>/find.json`.
 
 ### Step 3: The user's review
 
-Open with the incidents per cause, most first, in one line each with its count. Then show the
-briefs as a numbered list (B1, B2, ...), each with its title, its cause, how many incidents it
-merges, the problem, the proposed fix, its destination, and "not testable by replay" where a
-replay can't test it (a fixed turn has to act on tool output, which replays don't see; such a
-draft is tested on its good cases only). Below them, the skipped ones in a shorter list (S1,
-S2, ...) with the reason, and the batches, open readings or groups that failed, if any. The
-user replies by number: comments, corrections, context on how the change should be shaped,
-another destination, briefs to drop, skipped ones to bring back, which briefs are important to
-them, and which changes they want made whatever the replays show (a rule they ask for, such as
-a permission).
+Open with the recurrences: per adopted change of an earlier review whose problem came back, in
+one line, its title and how many occurrences since the date it was recorded, in how many
+sessions (e.g. "Edits beyond asked part: 2 recurrences since 2026-12-11, in 2 sessions"); the
+briefs that merge them say how they change that rule. Then the occurrences per cause, most
+first, in one line each with its count. Then show the briefs as a numbered list (B1, B2, ...),
+each with its title, its cause, how many occurrences it merges, the problem, the proposed fix,
+its destination, and "not testable by replay" where a replay can't test it (a fixed turn has to
+act on tool output, which replays don't see; such a draft is tested on its good cases only).
+Below them, the skipped ones in a shorter list (S1, S2, ...) with the reason, and the batches,
+open readings or groups that failed, if any. The user replies by number: comments, corrections,
+context on how the change should be shaped, another destination, briefs to drop, skipped ones
+to bring back, which briefs are important to them, and which changes they want made whatever
+the replays show (a rule they ask for, such as a permission).
 Ask about a reply only where it is unclear. Where a reply changes what the problem is or how it
 should be fixed, rewrite the brief's problem and fix to match it, so that the tests (the "fixed
 since" check too) test what the user means.
@@ -92,11 +119,12 @@ since" check too) test what the user means.
 ### Step 4: Draft, replay, merge
 
 Write the args of `<work>/draft.js` to `<work>/draft-args.json`: `{briefs, baseDir: <work>/base,
-workDir: <work>, extractDir, projects, then, settingsDir, model, agents, rounds: 3}`, each brief
-as `{id, title, problem, fix, destination, testableByReplay, comment, important, wanted, refs,
-goodRefs}`, with the user's comment (it takes precedence over the proposed fix) and
-`important` true for the briefs the user marked as important and `wanted` true for the changes
-they want made whatever the replays show, `projects` as `{session id: project}` and `then` as
+workDir: <work>, extractDir, projects, first, then, settingsDir, model, agents, rounds: 3}`,
+each brief as `{id, title, problem, fix, cause, destination, testableByReplay, comment,
+important, wanted, refs, goodRefs}`, with the user's comment (it takes precedence over the
+proposed fix) and `important` true for the briefs the user marked as important and `wanted`
+true for the changes they want made whatever the replays show, `projects` as `{session id:
+project}`, `first` as `{session id: first}` for the excerpts (`first` above 1) and `then` as
 `{session id: then}` from the manifest, `settingsDir` the directory with the sources of Claude
 Code's settings (the source repository; `~/.claude` where there is none), and `model` the alias
 of the model this session runs on (e.g. opus). Then move each ref and good ref to the start of
@@ -213,4 +241,48 @@ merge, where they are not the good-enough and the wanted ones.
 7. The cost: per workflow, the agents and subagent tokens its completion notice reports, and
    the total, so the skill's scope and settings can be adjusted to it.
 
-The extracts in TMPDIR are deleted after the report.
+Then record the merged changes for later reviews: `python3 -I <this skill's dir>/applied.py
+record ~/.claude/self-review/applied.json <work> <extract dir>`. Each goes in as a candidate,
+with its title, problem, cause, fix, the rule as it stands in the result, the lines it removed,
+the start of the last session the review covered (recurrences count after it), its draft's
+diff, its refs and a copy of the extract records they need (from the dialogue's start through
+the user's reaction), so its cases outlive the transcripts. The next review's step 1 finds
+which were adopted. Say in one line how many were recorded. The extracts in TMPDIR are deleted
+after that.
+
+## Removal mode
+
+Run after a model upgrade, together with `/doctor prompt-audit`: whether the rules earlier
+reviews added still earn their place, as every line takes a little of Claude's attention and a
+newer model may no longer need a rule. Each adopted change with stored cases (the dialogues it
+was drafted from, in applied.json) is removed from a copy of the current rules on its own, and
+its cases are replayed with and without it. It changes nothing; the user decides.
+
+1. Set up the work directory `self-improvement-review-removal-<date>` in the working directory
+   with a copy of draft.js, and the extract directory
+   `$TMPDIR/self-improvement-review-removal-<date>`.
+2. Write the stored cases as extracts and copy the current rules: `python3 -I <this skill's
+   dir>/extract.py <extract dir> --rules <work>/base --cases
+   ~/.claude/self-review/applied.json`. Then `applied.py check
+   ~/.claude/self-review/applied.json <work>/base`, and `applied.py removal
+   ~/.claude/self-review/applied.json` for the adopted changes with cases.
+3. Read each one's rule and leave out those that carry what Claude can't know otherwise: facts
+   about the user's environment or systems, the user's preferences. Removing them changes
+   behaviour the cases may not show. Show the user the list, each with its title, the rule in a
+   line, and whether it is tested or left out and why; go on after their reply, with their
+   changes.
+4. Run draft.js with args `{removal: [the changes to test], baseDir: <work>/base, workDir:
+   <work>, extractDir, projects, first, model, agents, k: 3}`, `projects` and `first` from the
+   manifest as in the review's Step 4. Per change, one agent writes `<work>/removal/<n>/`, the
+   rules without it (where it sharpened an older rule, that rule's wording before), and each
+   case is replayed k times with the current rules and with that copy, judged as in the review.
+   Per case it is "needed" when the problem shows without the rule, more often than with it;
+   "not working" when it shows in most samples with the rule too; "not needed" when it shows in
+   none of at least 2 counted samples without it; else "unclear". A change is a removal
+   candidate only when every case is "not needed". Write the result to `<work>/removal.json`.
+5. Report per change: its status, the counts per case (e.g. "with 0/3, without 0/3"), and for a
+   removal candidate what the copy removed (`diff -ru <work>/base <work>/removal/<n>`), for the
+   user to remove from the sources or keep; a "not working" one as a rule to sharpen in the
+   next review; the ones left out in step 3; the cost as in the review's Step 5. A rule the
+   user removes is marked removed by the next check. The extracts in TMPDIR are deleted after
+   the report.

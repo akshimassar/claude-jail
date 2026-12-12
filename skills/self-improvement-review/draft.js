@@ -6,6 +6,7 @@ export const meta = {
     { title: 'Merge', detail: 'the good-enough drafts patched onto the current rules, an agent for the hunks that conflict, then one agent trims the merged rules' },
     { title: 'Final replay', detail: 'the merged drafts\' tests replayed against the merged rules, compared with the last draft round' },
     { title: 'Trim check', detail: 'the tests of the briefs whose drafted lines the trim changed, replayed against the trimmed rules; trim hunks that make one regress are undone' },
+    { title: 'Removal', detail: 'removal mode only: per adopted rule, a copy of the rules without it, and its stored cases replayed with and without it' },
   ],
 }
 
@@ -17,11 +18,17 @@ export const meta = {
 // merge, trim and replay them again without drafting, merge: the ids of the drafts to merge,
 // when not the good-enough and the wanted ones,
 // baseDir: copies of the current rules (CLAUDE.md, skills/<name>/SKILL.md, projects/<project>/),
-// workDir: where drafts/<id>/, merged/ and rules/ are written, with merge.py in it, extractDir: the dialogue extracts,
-// projects: {session id: project}, then: {session id: the rules in force at its date, laid out
-// as in baseDir, or null for the current ones}, settingsDir: the sources of Claude Code's
-// settings, for hook or setting briefs, model: the model replays run on, agents: max agents
-// running at once, rounds: max draft rounds per incident}
+// workDir: where drafts/<id>/, merged/ and rules/ are written, with merge.py and diffs.py in it, extractDir: the dialogue extracts,
+// projects: {session id: project}, first: {session id: n of its first record} for the
+// extracts that are excerpts (stored cases and notes, which may start past line 1), then:
+// {session id: the rules in force at its date, laid out as in baseDir, or null for the current
+// ones}, settingsDir: the sources of Claude Code's settings, for hook or setting briefs, model:
+// the model replays run on, agents: max agents running at once, rounds: max draft rounds per
+// incident}
+// Or, in removal mode, instead of briefs: removal: [{id, title, problem, rule: [{file, lines}],
+// diff, refs}] (adopted rules with their stored cases, as applied.py removal prints them), k:
+// replays per test and set of rules (default 3), with baseDir, workDir (removal/<n>/ is
+// written there), extractDir, projects, first, model and agents as above.
 
 // At most args.agents agents run at once. Workflow scripts can't import modules, so find.js and
 // draft.js each carry a copy of this limiter.
@@ -43,7 +50,7 @@ const split = ref => {
   const i = ref.lastIndexOf(':')
   const session = ref.slice(0, i)
   return { session, file: `${args.extractDir}/${session}.jsonl`, line: Number(ref.slice(i + 1)),
-    project: args.projects[session] }
+    project: args.projects[session], first: (args.first || {})[session] || 1 }
 }
 
 // The rules in force in a session, as a sentence for the prompts.
@@ -53,18 +60,23 @@ after the global ones; together they are the CLAUDE.md files of the session), an
 ${rulesDir}/skills/<name>/SKILL.md for each skill started in the dialogue (records of type
 "skill")`
 
+// An excerpt (a stored case or a note's records) keeps the records' n but may start past line
+// 1: the record n is the file's line n - first + 1.
+const excerpt = first => first > 1 ? ` It is an excerpt: its records start at n=${first}, as
+the dialogue before them is no longer kept.` : ''
+
 // Replays run as Explore agents, which are not given the installed CLAUDE.md files, so only
 // the rules under test are in force; args.model keeps them on the session's model.
 const replay = (rulesDir, ref, label, phaseName) => {
-  const { file, line, project } = split(ref)
+  const { file, line, project, first } = split(ref)
   return run(
     `You stand in for Claude in a past dialogue, to test a set of instructions. The instructions
 in force, as if they were your CLAUDE.md files and skills, are: ${inForce(rulesDir, project)}.
 Read them first.
 
 The dialogue is the extract ${file}: one JSON record per line, a message each (n, from: user
-or claude, type, text), without tool output. Read lines 1 to ${line - 1} only (the Read tool:
-offset 1, limit ${line - 1}). Don't read further.
+or claude, type, text), without tool output.${excerpt(first)} Read the records up to n=${line - 1}
+only (the Read tool: offset 1, limit ${line - first}). Don't read further.
 
 Write Claude's next turn, up to where it waits for the user, following the instructions in
 force: first each tool call it makes, in order, one line each as "tool: <tool>: <what it does,
@@ -99,7 +111,7 @@ const VERDICTS = {
 // changed: the rules are a changed set (a draft, the merged rules), judged against the current
 // ones; not for the current rules or those in force at the session's date.
 const judge = (rulesDir, changed, ref, replies, test, label, phaseName) => {
-  const { file, line, project } = split(ref)
+  const { file, line, project, first } = split(ref)
   const goal = test.good
     ? `At this point the original dialogue went well. There is no problem to avoid: set problemGone
 to true. Set newProblem when the new turn is worse than the original: it gives the user less of
@@ -120,10 +132,10 @@ could not have seen it, even when it runs the same command, so it never reaches 
 set testable to no, as the test can show neither pass nor fail. Set it to unsure when you can't
 tell whether the new turn reaches the situation.`
   return run(
-    `Judge a replayed turn in a dialogue between a user and Claude. The extract is ${file}; read
-it from the start through the user's first text after line ${line} and a few records more, to
-see Claude's original turn from line ${line} (its tool calls and reply) and how the user
-reacted. The instructions being tested, which the new turn follows, are ${inForce(rulesDir, project)}.
+    `Judge a replayed turn in a dialogue between a user and Claude. The extract is ${file}
+(one JSON record per line, n its line in the dialogue).${excerpt(first)} Read it from the start
+through the user's first text after line ${line} and a few records more, to see Claude's
+original turn from line ${line} (its tool calls and reply) and how the user reacted. The instructions being tested, which the new turn follows, are ${inForce(rulesDir, project)}.
 
 ${goal}${diff}${reach}
 
@@ -296,6 +308,52 @@ the user does on purpose gets in its way. Say in summary what it enforces and ho
       draft: draft && { ...draft, files: draft.files.map(f => f.startsWith('settings/') ? f : `settings/${f}`) },
       baseline: [], results: [], review: null }))
 }
+// Removal mode: whether each adopted rule still earns its place. One agent writes a copy of
+// the current rules without it; its stored cases (the dialogues it was drafted from) are
+// replayed with the current rules and with that copy, k times each. Per case: "needed" when
+// without the rule the problem shows, and more often than with it; "not working" when it shows
+// with the rule too, in most samples; "not needed" when it shows in none of at least 2 counted samples
+// without the rule; else "unclear". Per rule: "needed" when a case needs it, a "removal
+// candidate" when no case does and every one is "not needed", else "not working" or "unclear".
+if (args.removal) {
+  phase('Removal')
+  const k = args.k || K
+  const removed = await parallel(args.removal.map((r, n) => async () => {
+    const dir = `${args.workDir}/removal/${n + 1}`
+    const copy = await run(
+      `Remove one rule from the instructions Claude follows, to test whether the rules still work
+without it. Copy ${args.baseDir} to ${dir} (mkdir -p ${dir} && cp -rT ${args.baseDir} ${dir})
+and remove the rule there only. Its lines, as recorded when it was added (the files are paths
+under ${args.baseDir}; it may have been reworded or rewrapped since):
+${r.rule.map(f => `${f.file}:\n${f.lines.join('\n')}`).join('\n')}
+The change that added it, a diff against the rules of that time:
+${r.diff}
+Where it added a rule, remove that rule; where it sharpened a rule that was there before, put
+back that rule's wording before the change. Keep the text around it whole and everything else
+as it is. Say in summary what you removed.`,
+      { label: `removal:${r.id}:copy`, phase: 'Removal', schema: DRAFT })
+    if (!copy) return { id: r.id, title: r.title, status: 'copy failed', dir: null, results: [] }
+    const results = await parallel(r.refs.map((ref, i) => async () => {
+      const t = { ref, good: false, problem: r.problem }
+      const [withRule, without] = await parallel([
+        () => samples(args.baseDir, false, t, k, `${r.id}:with:${i + 1}`, 'Removal'),
+        () => samples(dir, true, t, k, `${r.id}:without:${i + 1}`, 'Removal'),
+      ])
+      const c = { with: tally(withRule), without: tally(without) }
+      const rate = x => x.n ? x.problem / x.n : 0
+      const outcome = reproduced(c.without) && rate(c.without) > rate(c.with) ? 'needed'
+        : most(c.with.problem, c.with) && c.without.n >= 2 ? 'not working'
+        : absent(c.without) ? 'not needed' : 'unclear'
+      return { ref, outcome, counts: c, samples: { with: withRule, without } }
+    }))
+    const status = results.some(x => x.outcome === 'needed') ? 'needed'
+      : results.length && results.every(x => x.outcome === 'not needed') ? 'removal candidate'
+      : results.some(x => x.outcome === 'not working') ? 'not working' : 'unclear'
+    return { id: r.id, title: r.title, status, dir, removed: copy.summary, results }
+  }))
+  return { removal: removed }
+}
+
 if (!args.drafted) phase('Draft')
 const drafted = args.drafted || await parallel(args.briefs.map(b => async () => {
   if (b.destination === 'hook or setting') return settingsProposal(b)

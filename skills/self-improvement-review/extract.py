@@ -2,7 +2,9 @@
 """Extract the dialogue of saved Claude Code sessions for the self-improvement-review skill.
 
 Usage: extract.py OUT_DIR --rules RULES_DIR [--then THEN_DIR --repo REPO] [--batch-chars N]
-                  [--exclude SESSION_ID]... TRANSCRIPT.jsonl...
+                  [--exclude SESSION_ID]... [--cases APPLIED] [--notes NOTE.md]...
+                  [TRANSCRIPT.jsonl...]
+       extract.py --excerpt TRANSCRIPT.jsonl --find PHRASE [--before N]
 
 Writes OUT_DIR/<session-id>.jsonl per session: one JSON record per line, for each message
 the user and Claude exchanged, with skill and tool calls and denied tool calls, without tool
@@ -11,8 +13,22 @@ output, other tool errors and thinking: {"n": line number, "from": "user" or "cl
 Claude's records "turn": the line where its turn starts (its first record after the user's
 last text).
 Line N is the reference "<session-id>:N". Writes OUT_DIR/manifest.json:
-{"sessions": [{"id", "project", "cwd", "file", "lines", "chars", "start", "end", "then"}],
- "batches": [[extract file, ...], ...]}, batches of about N characters (default 200000).
+{"sessions": [{"id", "project", "cwd", "file", "first", "lines", "chars", "start", "end",
+"then"}], "batches": [[extract file, ...], ...]}, batches of about N characters (default
+200000). "first" and "lines" are the n of the extract's first and last record: 1 and the
+number of records for a whole dialogue, and for an excerpt (below) the lines it spans.
+
+With --cases (applied.json, as applied.py writes it) and --notes (a note of the
+self-improvement-note skill, one --notes per note), also writes the excerpts they keep as OUT_DIR/<session-id>.jsonl
+for the sessions no transcript was given for: the cases of every change in APPLIED, and the
+dialogue records of each note. An excerpt keeps the records' n, so it may start past line 1:
+its first record's n is the session's "first" (1 for a whole dialogue), and its "stored" is
+"case" or "note". Excerpts of one session are joined; where they leave a gap, only the longest
+run of records without one is kept. Excerpts are in no batch: Find doesn't read them again.
+
+With --excerpt, prints instead the last user text of TRANSCRIPT that holds PHRASE and the N
+records before it (default 8; more, back to a user text, so each Claude turn is whole), one
+extract record per line, for a note.
 
 Copies the current rules to RULES_DIR: the global ~/.claude/CLAUDE.md as CLAUDE.md, each
 ~/.claude/skills/<name>/SKILL.md as skills/<name>/SKILL.md, and per project the CLAUDE.md
@@ -229,16 +245,100 @@ def extract(path):
     return lines, start, end, cwd
 
 
+def numbered(lines):
+    """The extract records: each line with its n, and on Claude's its turn."""
+    out, turn = [], None
+    for i, l in enumerate(lines, 1):
+        if l["from"] == "user" and l["type"] == "text":
+            turn = None
+        elif l["from"] == "claude":
+            turn = turn or i
+            l = {**l, "turn": turn}
+        out.append({"n": i, **l})
+    return out
+
+
+def body_of(records):
+    return "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
+
+
+def excerpt(path, phrase, before):
+    records = numbered(extract(path)[0])
+    hits = [k for k, r in enumerate(records)
+            if r["from"] == "user" and r["type"] == "text" and phrase in r["text"]]
+    if not hits:
+        sys.exit(f"no user text holds {phrase!r}")
+    # From a user text, so the excerpt holds the whole of each Claude turn in it.
+    start = max(hits[-1] - before, 0)
+    while start and not (records[start]["from"] == "user" and records[start]["type"] == "text"):
+        start -= 1
+    sys.stdout.write(body_of(records[start:hits[-1] + 1]))
+
+
+NOTE_SESSION = re.compile(r"^- Session: (\S+) \(project ([^,)\s]+)(?:, in ([^)]+))?\)", re.M)
+NOTE_RECORDS = re.compile(r"^```jsonl\n(.*?)^```", re.M | re.S)
+
+
+def stored(applied, notes):
+    """The excerpts APPLIED and the notes keep: {session id: {project, cwd, stored, records}}."""
+    found = {}
+
+    def add(sid, project, cwd, kind, records):
+        e = found.setdefault(sid, {"project": project, "cwd": cwd, "stored": kind, "records": {}})
+        e["cwd"] = e["cwd"] or cwd
+        for r in records:
+            e["records"][r["n"]] = r
+
+    if applied:
+        with open(applied, encoding="utf-8") as f:
+            for b in json.load(f).get("briefs", []):
+                for sid, c in (b.get("cases") or {}).items():
+                    add(sid, c["project"], c.get("cwd"), "case", c["records"])
+    for note in notes:
+        with open(note, encoding="utf-8") as f:
+            text = f.read()
+        m, r = NOTE_SESSION.search(text), NOTE_RECORDS.search(text)
+        if not m or not r:
+            continue
+        records = [json.loads(l) for l in r.group(1).splitlines() if l.strip()]
+        add(m.group(1), m.group(2), m.group(3), "note", records)
+    for sid, e in found.items():
+        # The longest run of consecutive records, so a line's place in the file follows from n.
+        ns, runs = sorted(e["records"]), []
+        for n in ns:
+            if runs and n == runs[-1][-1] + 1:
+                runs[-1].append(n)
+            else:
+                runs.append([n])
+        run = max(runs, key=len)
+        if len(run) < len(ns):
+            print(f"{sid}: excerpts with a gap, records {run[0]}-{run[-1]} kept", file=sys.stderr)
+        e["records"] = [e["records"][n] for n in run]
+    return found
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("out_dir")
-    ap.add_argument("transcripts", nargs="+")
-    ap.add_argument("--rules", required=True)
+    ap.add_argument("out_dir", nargs="?")
+    ap.add_argument("transcripts", nargs="*")
+    ap.add_argument("--rules")
     ap.add_argument("--then")
     ap.add_argument("--repo")
     ap.add_argument("--batch-chars", type=int, default=200000)
     ap.add_argument("--exclude", action="append", default=[])
-    a = ap.parse_args()
+    ap.add_argument("--cases")
+    ap.add_argument("--notes", action="append", default=[])
+    ap.add_argument("--excerpt")
+    ap.add_argument("--find")
+    ap.add_argument("--before", type=int, default=8)
+    # Options may come between the transcripts too.
+    a = ap.parse_intermixed_args()
+    if a.excerpt:
+        if not a.find:
+            ap.error("--excerpt needs --find")
+        return excerpt(a.excerpt, a.find, a.before)
+    if not a.out_dir or not a.rules:
+        ap.error("OUT_DIR and --rules are required")
     os.makedirs(a.out_dir, exist_ok=True)
     sessions = []
     for path in a.transcripts:
@@ -249,21 +349,26 @@ def main():
         if not any(l["from"] == "user" and l["type"] == "text" for l in lines):
             continue
         out = os.path.join(os.path.abspath(a.out_dir), sid + ".jsonl")
-        body, turn = "", None
-        for i, l in enumerate(lines, 1):
-            if l["from"] == "user" and l["type"] == "text":
-                turn = None
-            elif l["from"] == "claude":
-                turn = turn or i
-                l = {**l, "turn": turn}
-            body += json.dumps({"n": i, **l}, ensure_ascii=False) + "\n"
+        body = body_of(numbered(lines))
         with open(out, "w", encoding="utf-8") as f:
             f.write(body)
         sessions.append({"id": sid, "project": os.path.basename(os.path.dirname(path)),
-                         "cwd": cwd, "file": out, "lines": len(lines), "chars": len(body),
-                         "start": start, "end": end})
+                         "cwd": cwd, "file": out, "first": 1, "lines": len(lines),
+                         "chars": len(body), "start": start, "end": end})
+    batched = list(sessions)
+    extracted = {s["id"] for s in sessions}
+    for sid, e in stored(a.cases, a.notes).items():
+        if sid in extracted or sid in a.exclude or not e["records"]:
+            continue
+        out = os.path.join(os.path.abspath(a.out_dir), sid + ".jsonl")
+        body = body_of(e["records"])
+        with open(out, "w", encoding="utf-8") as f:
+            f.write(body)
+        sessions.append({"id": sid, "project": e["project"], "cwd": e["cwd"], "file": out,
+                         "first": e["records"][0]["n"], "lines": e["records"][-1]["n"],
+                         "chars": len(body), "start": None, "end": None, "stored": e["stored"]})
     batches, cur, size = [], [], 0
-    for s in sorted(sessions, key=lambda s: (s["project"], s["start"] or "")):
+    for s in sorted(batched, key=lambda s: (s["project"], s["start"] or "")):
         if cur and size + s["chars"] > a.batch_chars:
             batches.append(cur)
             cur, size = [], 0
