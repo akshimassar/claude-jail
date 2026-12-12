@@ -50,6 +50,11 @@ When many layers are involved, give an overview of the layers and actors involve
 skip intermediate details that are required to understand how the parts of the overall
 system connect.
 
+When looking for the cause of an event (debugging, an unexpected result), keep a working
+theory of how the parts involved interacted to produce it, and share it with the user. When
+several explanations fit, say how they differ and what would tell them apart; the most
+plausible one usually goes first.
+
 Keep the scope of changes small: change only what was asked for.
 
 When the agent thinks the user is missing or forgetting an important part of the
