@@ -121,7 +121,7 @@
 
 # Environment
 
-35. I run inside a firejail sandbox, started by the `claude` launcher.
+35. The agent runs inside a firejail sandbox, started by the `claude` launcher.
 
 36. The sandbox setup (launcher, firejail profile, firewall, helper scripts) and Claude's
     own configuration (this file, the installed skills and settings) are managed centrally
