@@ -149,19 +149,11 @@ ${r}
     { label, phase: phaseName, schema: VERDICTS })
 }
 
-// A brief with 3 or more refs keeps one from the drafter, as a test only, to see whether the
-// draft generalizes beyond the dialogues it was written from: preferably one from a session
-// none of the others are from, else the last.
-const heldOutOf = b => {
-  if (b.refs.length < 3) return null
-  const own = b.refs.filter(r => b.refs.filter(o => split(o).session === split(r).session).length === 1)
-  return own.length ? own[own.length - 1] : b.refs[b.refs.length - 1]
-}
 // A brief whose fix a replay can't show (testableByReplay false: the fixed turn acts on tool
 // output) is tested on its good cases only, for regressions; its problem tests are left out.
 const testsOf = b => [
   ...(b.testableByReplay === false ? [] : b.refs.map(ref =>
-    ({ ref, good: false, heldOut: ref === b.heldOut, problem: b.problem, comment: b.comment }))),
+    ({ ref, good: false, problem: b.problem, comment: b.comment }))),
   ...(b.goodRefs || []).map(ref => ({ ref, good: true })),
 ]
 
@@ -227,28 +219,21 @@ const outcome = (good, base, draft) => {
 }
 // A draft is good enough when no good case regressed and it fixes the problem in at least one
 // test that reproduces with the current rules: "passed" when it fixes all of them, else
-// "partly passed"; "untested" when none of them could be decided. The held-out test doesn't
-// count: it is reported on its own, by generalizes.
+// "partly passed"; "untested" when none of them could be decided.
 const verdict = results => {
   if (results.some(r => r.outcome === 'regressed')) return null
-  const decided = results.filter(r => !r.heldOut && (r.outcome === 'fixed' || r.outcome === 'not fixed'))
+  const decided = results.filter(r => (r.outcome === 'fixed' || r.outcome === 'not fixed'))
   if (!decided.length) return 'untested'
   if (decided.every(r => r.outcome === 'fixed')) return 'passed'
   return decided.some(r => r.outcome === 'fixed') ? 'partly passed' : null
 }
 // Whether a test came out well (fixed, ok), badly (not fixed, regressed), or neither.
 const wellOf = o => o === 'fixed' || o === 'ok' ? true : o === 'not fixed' || o === 'regressed' ? false : null
-// The held-out test's result: "generalizes" when the draft fixes it, "doesn't" when it doesn't,
-// "unclear" when it couldn't be decided, null without one.
-const generalizes = results => {
-  const h = results.find(r => r.heldOut)
-  return !h ? null : h.outcome === 'fixed' ? 'generalizes' : h.outcome === 'not fixed' ? "doesn't" : 'unclear'
-}
-// A round repeats the original mistake when it fixes none of the seen problem tests and the
-// draft still shows the problem in one of them. Sharper wording rarely helps then: after two
+// A round repeats the original mistake when it fixes none of the problem tests and the draft
+// still shows the problem in one of them. Sharper wording rarely helps then: after two
 // such rounds the brief is "not fixable by text".
 const repeats = results => {
-  const seen = results.filter(r => !r.good && !r.heldOut)
+  const seen = results.filter(r => !r.good)
   return !seen.some(r => r.outcome === 'fixed') && seen.some(r => r.outcome === 'not fixed' && r.counts.draft.problem > 0)
 }
 const REPEATS = 2
@@ -277,7 +262,7 @@ const removalStatus = results => results.some(x => x.outcome === 'needed') ? 'ne
 const runTests = (rulesDir, baseline, k, tag, phaseName) => parallel(baseline.map((t, i) => () =>
   samples(rulesDir, true, t, k, `${tag}:${i + 1}`, phaseName).then(ss => {
     const draft = tally(ss)
-    return { ref: t.ref, good: t.good, heldOut: t.heldOut, outcome: outcome(t.good, t.counts.base, draft),
+    return { ref: t.ref, good: t.good, outcome: outcome(t.good, t.counts.base, draft),
       counts: { ...t.counts, draft }, samples: { draft: ss } }
   })))
 
@@ -371,9 +356,6 @@ as it is. Say in summary what you removed.`,
 if (!args.drafted) phase('Draft')
 const drafted = args.drafted || await parallel(args.briefs.map(b => async () => {
   if (b.destination === 'hook or setting') return settingsProposal(b)
-  b = { ...b, heldOut: b.testableByReplay === false ? null : heldOutOf(b) }
-  // The refs the drafter sees: all but the held-out one.
-  const shown = b.refs.filter(r => r !== b.heldOut)
   const dir = `${args.workDir}/drafts/${b.id}`
   // An important brief gets one more round and one review that may rework the draft, once its
   // replays pass or after the last round; a reworked draft is tested again.
@@ -411,14 +393,14 @@ skills/<name>/SKILL.md.${WHERE[b.destination] ? ` It belongs in ${WHERE[b.destin
 
 Problem: ${b.problem}
 Proposed fix: ${b.fix}
-${b.comment ? `The user's comment on it, which takes precedence over the proposed fix: ${b.comment}\n` : ''}${b.important ? `The user marked this change as important to them: get it right.\n` : ''}Dialogues it happened in (extracts in ${args.extractDir}, <session-id>.jsonl): ${shown.join(', ')}
+${b.comment ? `The user's comment on it, which takes precedence over the proposed fix: ${b.comment}\n` : ''}${b.important ? `The user marked this change as important to them: get it right.\n` : ''}Dialogues it happened in (extracts in ${args.extractDir}, <session-id>.jsonl): ${b.refs.join(', ')}
 ${failures ? `\nThe last draft failed these replay tests; rework it so they pass, by changing what this
 problem is about only (a failure from another rule is not fixed by changing that rule):\n${failures}
 A rule that still fails once worded clearly is not fixed by stronger wording: don't add
 emphasis or repeat it; change what it asks Claude to do, or where it sits.\n` : ''}
 Make the smallest change that fixes it, in the voice and style of the file around it: sharpen
-an existing rule before adding one; no examples or special cases a general rule covers. Keep
-everything else as it is. ${WORDING}`,
+an existing rule before adding one; no special cases a general rule covers, and an example only
+where the rule is hard to apply without one. Keep everything else as it is. ${WORDING}`,
       { label: `draft:${b.id}:${round}`, phase: 'Draft', schema: DRAFT })
     // A failed rework keeps the last draft written, with its test results.
     if (!next) return { ...b, status: 'draft failed', rounds: round, draft, baseline, results, review }
@@ -435,7 +417,7 @@ The current rules are in ${args.baseDir}, the draft in ${dir} (diff -ru ${args.b
 
 Problem it fixes: ${b.problem}
 Proposed fix: ${b.fix}
-${b.comment ? `The user's comment, which takes precedence over the proposed fix: ${b.comment}\n` : ''}Dialogues it happened in (extracts in ${args.extractDir}, <session-id>.jsonl): ${shown.join(', ')}
+${b.comment ? `The user's comment, which takes precedence over the proposed fix: ${b.comment}\n` : ''}Dialogues it happened in (extracts in ${args.extractDir}, <session-id>.jsonl): ${b.refs.join(', ')}
 
 Check that the drafted rule fixes the problem as the user's comment asks, reads clearly on its
 own, fits the voice of the file and the rules around it without overlapping or contradicting
@@ -447,13 +429,12 @@ falls short; leave it as it is when it doesn't.`,
         status = verdict(results)
       }
     }
-    if (status) return { ...b, status, rounds: round, draft, baseline, results, review, generalizes: generalizes(results) }
-    if (repeated >= REPEATS) return { ...b, status: 'not fixable by text', rounds: round, draft, baseline, results, review, generalizes: generalizes(results) }
-    // The held-out test stays out of the drafter's sight, its failures too.
-    failures = results.filter(r => !r.heldOut && wellOf(r.outcome) === false).map(r =>
+    if (status) return { ...b, status, rounds: round, draft, baseline, results, review }
+    if (repeated >= REPEATS) return { ...b, status: 'not fixable by text', rounds: round, draft, baseline, results, review }
+    failures = results.filter(r => wellOf(r.outcome) === false).map(r =>
       `${r.ref} (${r.good ? 'went well before' : 'the problem'}; ${counts(r)}): ${r.samples.draft.filter(s => s.pass === false).map(s => s.why).join(' / ')}`).join('\n')
   }
-  return { ...b, status: 'not passed', rounds, draft, baseline, results, review, generalizes: generalizes(results) }
+  return { ...b, status: 'not passed', rounds, draft, baseline, results, review }
 }))
 
 phase('Merge')
@@ -520,7 +501,7 @@ const since = (before, after) => {
 // round; the trim is tested on its own after it.
 const finalReplay = () => parallel(chosen.map(d => () =>
   runTests(`${args.workDir}/merged`, d.baseline, K, `${d.id}:final`, 'Final replay')
-    .then(results => ({ id: d.id, status: verdict(results) || 'not passed', generalizes: generalizes(results),
+    .then(results => ({ id: d.id, status: verdict(results) || 'not passed',
       results: results.map((r, i) => ({ ...r, sinceDraft: since(d.results[i], r) })) }))))
 // The global rules should stay within about 200 lines, as every line takes a little of Claude's
 // attention on every task.

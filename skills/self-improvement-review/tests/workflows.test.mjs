@@ -11,8 +11,8 @@ const block = (script, name, names) => {
   assert.ok(m, `${script} has no ${name} block`)
   return new Function(`${m[1]}\nreturn { ${names.join(', ')} }`)()
 }
-const d = block('draft.js', 'decisions', ['tally', 'outcome', 'verdict', 'repeats', 'generalizes',
-  'checkSince', 'removalOutcome', 'removalStatus'])
+const d = block('draft.js', 'decisions', ['tally', 'outcome', 'verdict', 'repeats', 'checkSince',
+  'removalOutcome', 'removalStatus'])
 const f = block('find.js', 'occurrences', ['occurrenceOf', 'distinct', 'markSame', 'isAfter', 'recurrencesOf'])
 
 // Counts as tally makes them: n judged, pass, problem, fresh (new problem).
@@ -42,23 +42,21 @@ test('outcome of a good case', () => {
   assert.equal(d.outcome(true, c(2, 0), c(2, 0, { pass: 1 })), 'ok')
 })
 
-test('verdict over the outcomes, the held-out test aside', () => {
-  const r = (outcome, heldOut = false) => ({ outcome, heldOut })
-  assert.equal(d.verdict([r('fixed'), r('not fixed', true)]), 'passed')
+test('verdict over the outcomes', () => {
+  const r = outcome => ({ outcome })
+  assert.equal(d.verdict([r('fixed'), r('ok')]), 'passed')
   assert.equal(d.verdict([r('fixed'), r('not fixed')]), 'partly passed')
   assert.equal(d.verdict([r('not fixed'), r('ok')]), null)
   assert.equal(d.verdict([r('fixed'), r('regressed')]), null)
-  assert.equal(d.verdict([r('unclear'), r('not reproduced'), r('fixed', true)]), 'untested')
-  assert.equal(d.generalizes([r('fixed'), r('fixed', true)]), 'generalizes')
-  assert.equal(d.generalizes([r('fixed')]), null)
+  assert.equal(d.verdict([r('unclear'), r('not reproduced')]), 'untested')
 })
 
-test('repeats: no seen problem test fixed, the problem still showing', () => {
-  const r = (outcome, problem, more = {}) => ({ outcome, good: false, heldOut: false, counts: { draft: c(2, problem) }, ...more })
+test('repeats: no problem test fixed, the problem still showing', () => {
+  const r = (outcome, problem, more = {}) => ({ outcome, good: false, counts: { draft: c(2, problem) }, ...more })
   assert.equal(d.repeats([r('not fixed', 2)]), true)
   assert.equal(d.repeats([r('not fixed', 2), r('fixed', 0)]), false)
   assert.equal(d.repeats([r('not fixed', 0)]), false)
-  assert.equal(d.repeats([r('fixed', 0, { heldOut: true }), r('not fixed', 1)]), true)
+  assert.equal(d.repeats([r('fixed', 0, { good: true }), r('not fixed', 1)]), true)
 })
 
 test('checkSince: none reproduced and at least one clearly absent', () => {
