@@ -15,9 +15,9 @@ instead of proposing changes.
   claude's screen. SPEC.md has the Brief of the whole and the Spec of each part built so far;
   the package access_broker/ is installed to ~/.claude-code/access-broker (each file listed
   in the FILES table of install-claude.sh).
-  The settings are ~/.claude-code/access.json (global; access.json here is its first content,
-  installed by the SEEDS table only where there is none) and
-  ~/.claude-code/projects/<project path, / as _>.json, each with the resources (each with
+  The settings are ~/.claude-code/broker/global.json and
+  ~/.claude-code/broker/projects/<project path, / as _>.json (the installer puts nothing in
+  them), each with the resources (each with
   its secret and its rules; a project's file may hold its own rule set for a global
   resource); no sandbox sees them, and the broker writes what the user approves (in the
   dialog box, which also takes the secrets) into them. The launcher (`claude`) imports the installed package and runs the

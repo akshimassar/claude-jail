@@ -39,8 +39,8 @@ the jail.
 ## Spec: core, with Planka
 
 The first part of the broker: the requests, the rules, the approval menu and the settings,
-with Planka as the only resource installed. The existing helper (`planka-curl`) stays as it
-is.
+with Planka as the first resource, added by the agent's request in the pilot run. The existing
+helper (`planka-curl`) stays as it is.
 
 ### Clients
 
@@ -292,14 +292,14 @@ Claude's screen. Claude's screen keeps its size and keeps updating under and aro
 
 Two files, both JSON objects with one section, `resources`:
 
-- the global one, `~/.claude-code/access.json` (installed with Planka where there is none;
-  never replaced);
-- the project's, `~/.claude-code/projects/<the project directory's path, / as _>.json`
+- the global one, `~/.claude-code/broker/global.json`;
+- the project's, `~/.claude-code/broker/projects/<the project directory's path, / as _>.json`
   (for `/home/user/app`: `_home_user_app.json`). Two projects whose paths differ only in
   `/` against `_` (`/home/a_b`, `/home/a/b`) share one file.
 
 No sandbox sees either: they hold the secrets. The broker writes them readable by the user
-only.
+only. The installer puts nothing in them: resources come from the agent's requests the user
+approves, or from the user's own edits.
 
 ```json
 {

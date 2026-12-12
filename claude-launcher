@@ -126,9 +126,9 @@ kept across its restarts; one that has ended is started again with the next run,
 is not installed or does not start is reported in a [launcher] line. Claude reaches it as the
 MCP server access-broker (named in the JSON passed with --mcp-config): socat in the sandbox
 connects to the broker's socket, /tmp/<jail name>.sock, which only this sandbox sees. Its settings
-(~/.claude-code/access.json, ~/.claude-code/projects/) hold the resources' secrets; no sandbox
-sees them. When the broker has a request for the user, its prompt shows as a box at the centre,
-over claude's screen, which keeps its size and keeps updating (the box is drawn into claude's
+(~/.claude-code/broker/global.json, ~/.claude-code/broker/projects/) hold the resources'
+secrets; no sandbox sees them. When the broker has a request for the user, its prompt shows as
+a box at the centre, over claude's screen, which keeps its size and keeps updating (the box is drawn into claude's
 output: all of it passes through the box's Overlay). While the box is up, the cursor is hidden
 and keys do not reach claude: the answers are small letters (the box lists them; none counts
 within half a second of the box appearing, again too, or of another key), and the arrow keys

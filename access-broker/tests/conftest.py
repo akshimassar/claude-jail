@@ -105,7 +105,7 @@ class Setup:
 
     def __init__(self, tmp_path, service):
         self.service = service
-        self.global_file = tmp_path / "settings" / "access.json"
+        self.global_file = tmp_path / "broker" / "global.json"
         self.global_file.parent.mkdir()
         self.project = tmp_path / "project"
         self.other_project = tmp_path / "other"

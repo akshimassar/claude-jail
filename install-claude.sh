@@ -14,8 +14,6 @@
 # next to this script) and used for a host that does not resolve (e.g. a printer switched off);
 # if the render fails (a host neither resolves nor is saved, a variable is missing), that file is
 # skipped.
-# Files of the user's own that programs also write (SEEDS) are installed only where there is
-# none yet, never replaced.
 # Files no longer installed (OBSOLETE) are removed after asking, kept as a backup.
 # Then install automode.json, permissions.json and settings.json (those that exist) into
 # ~/.claude/settings.json (install-settings: one diff, one question, backup).
@@ -143,26 +141,6 @@ if git -C "$SRC" fetch -q origin refs/heads/installed 2>/dev/null; then
   old=("$TMP/old" "$from")
 fi
 "$SRC/install-files" "$TMP/files" "$SRC" "${old[@]}"
-
-# name  destination dir  mode  [installed name]: the user's own files, which programs also
-# write: installed only where there is none yet, never replaced
-SEEDS="
-access-broker/access.json $HOME/.claude-code 600 access.json
-"
-
-while read -r name dir mode dest <&3; do
-  [ -n "$name" ] || continue
-  dst="$dir/${dest:-$name}"
-  if [ -e "$dst" ]; then
-    echo "kept       $dst (yours)"
-  else
-    mkdir -p "$dir"
-    install -m "$mode" "$SRC/$name" "$dst"
-    echo "installed  $dst"
-  fi
-done 3<<EOF
-$SEEDS
-EOF
 
 # name  directory: files an earlier version installed, no longer used
 OBSOLETE="
