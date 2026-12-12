@@ -1,6 +1,6 @@
 ---
 name: self-improvement-review
-description: Review saved Claude Code sessions for places where the dialogue went badly (unclear explanations, repeated questions, missing details, frustration, the user saying what Claude should have done), and propose changes to the global CLAUDE.md, the projects' CLAUDE.md files and the skills, each tested by replaying the dialogues it came from. Started by the user only.
+description: Review saved Claude Code sessions for places where the dialogue went badly (unclear explanations, repeated questions, missing details, frustration, the user saying what Claude should have done), and propose changes to the global CLAUDE.md, the projects' CLAUDE.md files and the skills (or the settings, for a hook or permission rule), each tested by replaying the dialogues it came from. Started by the user only.
 disable-model-invocation: true
 ---
 
@@ -50,27 +50,40 @@ the user's opt-in to them, and the user's say-so to read the saved sessions they
    (by the date their name starts with, for a date range), left by the self-improvement-note
    skill when the user gave feedback; not those under `reviewed/`. Read each and sum up its
    problem in one sentence.
-5. Tell the user in one line how many sessions, batches and notes there are, and the projects whose
+5. Pick the sessions read openly, once more without a category list, to catch what the
+   categories don't describe: 2 (1 when there are fewer than 10 sessions) at random from the
+   manifest's sessions with at least 20 lines (`python3 -I` with `random.sample`), as their
+   extract files.
+6. Tell the user in one line how many sessions, batches and notes there are, and the projects whose
    directory no longer exists (`ORDER` says "missing"; their sessions are reviewed against
    the global rules only), and go on.
 
 ### Step 2: Find, group, merge
 
-Run `<work>/find.js` with args `{batches, extractDir, rulesDir: <work>/base, notes, agents}`,
-`notes` as `[{path, problem}]`. It finds the incidents per batch, groups duplicates and related
-ones, merges each group into one brief (problem and fix, a sentence or two each), and keeps
-only those worth a change: recurring (two or more sessions or incidents) or clearly costly, and
-fixable by a rule. The briefs come sorted by how many incidents they merge. Write its result to
+Run `<work>/find.js` with args `{batches, extractDir, rulesDir: <work>/base, notes, open,
+agents}`, `notes` as `[{path, problem}]` and `open` the sessions read openly. It finds the
+incidents per batch, each with its kind (how the user reacted) and its cause (what Claude did
+wrong, in a few words), and in the open sessions without kinds; groups duplicates and related
+ones and names each group's cause, the same name for groups that share it; merges each group
+into one brief (problem and fix, a sentence or two each, the destination of the fix: global
+rule, project rule, skill, hook or setting, or none, and whether a replay can test it); and
+keeps only those worth a change: recurring (two or more sessions or incidents) or clearly
+costly, and fixable by a change with a destination. The briefs come sorted by how many
+incidents they merge; `causes` counts the incidents per cause. Write its result to
 `<work>/find.json`.
 
 ### Step 3: The user's review
 
-Show the briefs in the terminal as a numbered list (B1, B2, ...), each with its title, how many
-incidents it merges, the problem and the proposed fix. Below them, the skipped ones in a
-shorter list (S1, S2, ...) with the reason, and the batches or groups that failed, if any. The
+Open with the incidents per cause, most first, in one line each with its count. Then show the
+briefs as a numbered list (B1, B2, ...), each with its title, its cause, how many incidents it
+merges, the problem, the proposed fix, its destination, and "not testable by replay" where a
+replay can't test it (a fixed turn has to act on tool output, which replays don't see; such a
+draft is tested on its good cases only). Below them, the skipped ones in a shorter list (S1,
+S2, ...) with the reason, and the batches, open readings or groups that failed, if any. The
 user replies by number: comments, corrections, context on how the change should be shaped,
-briefs to drop, skipped ones to bring back, which briefs are important to them, and which
-changes they want made whatever the replays show (a rule they ask for, such as a permission).
+another destination, briefs to drop, skipped ones to bring back, which briefs are important to
+them, and which changes they want made whatever the replays show (a rule they ask for, such as
+a permission).
 Ask about a reply only where it is unclear. Where a reply changes what the problem is or how it
 should be fixed, rewrite the brief's problem and fix to match it, so that the tests (the "fixed
 since" check too) test what the user means.
@@ -78,19 +91,19 @@ since" check too) test what the user means.
 ### Step 4: Draft, replay, merge
 
 Write the args of `<work>/draft.js` to `<work>/draft-args.json`: `{briefs, baseDir: <work>/base,
-workDir: <work>, extractDir, projects, then, model, agents, rounds: 3}`, each brief as `{id,
-title, problem, fix, comment, important, wanted, refs, goodRefs}`, with the user's comment (it
-takes precedence over the proposed fix) and `important` true for the briefs the user marked as
-important and `wanted` true for the changes they want made whatever the replays show,
-`projects` as `{session id: project}` and `then` as `{session id: then}` from the manifest,
-and `model` the alias of the model this session runs on (e.g. opus). Then move each ref and
-good ref to the start of its Claude turn, so a replay redoes the whole turn, tool calls
-included: `python3 -I <this skill's dir>/turns.py <extract dir> <work>/draft-args.json`
-(it rewrites the file, dropping refs that become duplicates). Run draft.js with these args.
-Replays run
-as Explore agents, which are not given the installed CLAUDE.md files, so only the rules under
-test are in force; the model keeps them on this session's model rather than the Explore
-default.
+workDir: <work>, extractDir, projects, then, settingsDir, model, agents, rounds: 3}`, each brief
+as `{id, title, problem, fix, destination, testableByReplay, comment, important, wanted, refs,
+goodRefs}`, with the user's comment (it takes precedence over the proposed fix) and
+`important` true for the briefs the user marked as important and `wanted` true for the changes
+they want made whatever the replays show, `projects` as `{session id: project}` and `then` as
+`{session id: then}` from the manifest, `settingsDir` the directory with the sources of Claude
+Code's settings (the source repository; `~/.claude` where there is none), and `model` the alias
+of the model this session runs on (e.g. opus). Then move each ref and good ref to the start of
+its Claude turn, so a replay redoes the whole turn, tool calls included: `python3 -I <this
+skill's dir>/turns.py <extract dir> <work>/draft-args.json` (it rewrites the file, dropping refs
+that become duplicates). Run draft.js with these args. Replays run as Explore agents, which are
+not given the installed CLAUDE.md files, so only the rules under test are in force; the model
+keeps them on this session's model rather than the Explore default.
 
 Replays vary between runs, so each test is replayed several times per set of rules (3 with the
 current rules, 2 for good cases, 3 with the rules of the session's date and in the final
@@ -106,6 +119,14 @@ fewer than 2 counted samples is unclear. The incident really happened, so a prob
 reproduced when its problem shows in at least 1 counted sample (a new problem alone doesn't
 reproduce it).
 
+A brief whose destination is a hook or setting gets no replays: one agent writes a proposal in
+`<work>/drafts/<id>/settings/` (copies of the settings files it changes, with the change, and
+any hook script), marked "untested", as Claude Code enforces it rather than Claude reading it;
+it stays out of the merge. A brief not testable by replay is tested on its good cases only, so
+it is "untested" unless one regresses. A brief with 3 or more refs keeps one of them from the
+drafter (one from a session none of the others are from, where there is one): a test only,
+left out of the verdict and of what a rework sees, reported as whether the draft generalizes.
+
 For each brief it first replays all its tests with the current rules. When these reproduce none
 of its problem tests and at least one clearly doesn't show it (in none of at least 2 counted
 samples), it replays the problem tests with the rules of the session's date: the brief is
@@ -120,7 +141,11 @@ often than the current rules. A flaw the original turn had too, or one the chang
 not cause, is no new problem. A draft is good enough when no good case regresses and it fixes
 at least one problem test: "passed" when it fixes all that could be decided, "partly passed"
 otherwise, and "untested" when none could be. A draft that is not is reworked, only in what its
-problem is about, up to 3 rounds, and kept marked as failed after that. An important brief gets
+problem is about, up to 3 rounds, and kept marked as failed after that; it stops as "not
+fixable by text" after 2 rounds that fix no problem test while the problem still shows, as
+sharper wording rarely helps then (the destination or the test is wrong). Drafts and reworks
+word a rule as a concrete behaviour, say what to do, give a one-clause reason, and use no
+emphasis (IMPORTANT, MUST, capitals), which makes Claude over-apply a rule. An important brief gets
 one more round, and a review of the drafted rule (wording, fit with the rules around it, the
 user's comment) that may rework it, once its draft is good enough or after its last round; a
 reworked draft is tested again. Then all drafts are merged into `<work>/rules` and trimmed for
@@ -134,8 +159,11 @@ diff to `<work>/rules.patch` (`diff -ru base rules`, run in `<work>`).
 1. Per brief: what changed, in which file, the replay results with their counts (e.g. "current
    rules 0/3, draft 2/2" passed), the rounds needed, the final replay with the tests that
    recovered or regressed against the last round, and, for those that failed, what still goes
-   wrong; the briefs marked "fixed since" (with the counts of the session's date and the
-   current rules), "partly passed" or "untested". The briefs "not reproducible by replay" go
+   wrong; whether it generalizes to its held-out ref, apart from the verdict; the briefs
+   marked "fixed since" (with the counts of the session's date and the current rules),
+   "partly passed", "not fixable by text" or "untested" (and why: not testable by replay, or a
+   settings proposal, whose diff against `settingsDir` it shows, with how to test it by hand).
+   The briefs "not reproducible by replay" go
    to the user with their counts, to decide whether to change a rule all the same (a wanted
    change in a later run) or drop them.
 2. A spot check of the judge: 3 to 5 samples picked at random from `draft.json` (e.g. with
