@@ -77,14 +77,17 @@ since" check too) test what the user means.
 
 ### Step 4: Draft, replay, merge
 
-Run `<work>/draft.js` with args `{briefs, baseDir: <work>/base, workDir: <work>, extractDir,
-projects, then, model, agents, rounds: 3}`: each brief as `{id, title, problem, fix, comment,
-important, wanted, refs, goodRefs}`, each ref moved to the start of its Claude turn (the `turn`
-of the record it points at, so a replay redoes the whole turn, tool calls included), with the
-user's comment (it takes precedence over the proposed fix) and `important` true for the briefs
-the user marked as important and `wanted` true for the changes they want made whatever the
-replays show, `projects` as `{session id: project}` and `then` as `{session id: then}` from
-the manifest, and `model` the alias of the model this session runs on (e.g. opus). Replays run
+Write the args of `<work>/draft.js` to `<work>/draft-args.json`: `{briefs, baseDir: <work>/base,
+workDir: <work>, extractDir, projects, then, model, agents, rounds: 3}`, each brief as `{id,
+title, problem, fix, comment, important, wanted, refs, goodRefs}`, with the user's comment (it
+takes precedence over the proposed fix) and `important` true for the briefs the user marked as
+important and `wanted` true for the changes they want made whatever the replays show,
+`projects` as `{session id: project}` and `then` as `{session id: then}` from the manifest,
+and `model` the alias of the model this session runs on (e.g. opus). Then move each ref and
+good ref to the start of its Claude turn, so a replay redoes the whole turn, tool calls
+included: `python3 -I <this skill's dir>/turns.py <extract dir> <work>/draft-args.json`
+(it rewrites the file, dropping refs that become duplicates). Run draft.js with these args.
+Replays run
 as Explore agents, which are not given the installed CLAUDE.md files, so only the rules under
 test are in force; the model keeps them on this session's model rather than the Explore
 default.
