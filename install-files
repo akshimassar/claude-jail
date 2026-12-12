@@ -13,7 +13,9 @@
 #   all shown together as git log FROM..HEAD over their names followed by git diff --stat
 #   FROM HEAD (only the latter when FROM is not an ancestor), files no commit covers (generated, mode only) as a line each, and
 #   installed after one question, whose d shows their diffs;
-# - changed outside the repo (any other): a diff and a question of its own each.
+# - changed outside the repo (any other): a question of its own each, whose d shows its diff.
+# Declining a question (N, Enter, end of input) stops: nothing more is installed and it exits
+# with 1, so that the caller does not record the commit as installed.
 # Without OLD-TREE, every file that differs is updated, shown with its line counts.
 # An installed copy is backed up before it is replaced: commands ($CLAUDE_BIN_DIR, default
 # ~/local/bin) into its backup/ subdirectory (out of PATH), others next to it, as
@@ -84,6 +86,12 @@ install_file() {
 ask() {
   printf '%s ' "$1"
   read -r answer || answer=n
+}
+
+# declined WHAT: stop after a declined question
+declined() {
+  echo "declined   $1: install stopped, nothing more installed" >&2
+  exit 1
 }
 
 # Old names of the files renamed since FROM, by their new names
@@ -170,7 +178,7 @@ if [ ${#u_dst[@]} -gt 0 ]; then
         done
         echo "installed  $n (replaced ones backed up as *.bak.$STAMP)"
         break ;;
-      *) echo "skipped    $n"; break ;;
+      *) declined "$n" ;;
     esac
   done
 fi
@@ -178,12 +186,13 @@ fi
 for i in "${!c_dst[@]}"; do
   dst="${c_dst[$i]}"; old="$dst"; [ -e "$old" ] || old=/dev/null
   echo
-  echo "=== $(show_path "$dst"): changed outside the repo since the last install"
-  show_diff "$dst" "${c_name[$i]}" "$old" "${c_src[$i]}"
-  echo
-  ask "Replace $(show_path "$dst")? [y/N]"
-  case "$answer" in
-    y|Y) install_file "${c_src[$i]}" "$dst" "${c_mode[$i]}"; echo "installed  $(show_path "$dst")" ;;
-    *) echo "skipped    $(show_path "$dst")" ;;
-  esac
+  echo "=== $(show_path "$dst") (from ${c_name[$i]}): changed outside the repo since the last install"
+  while :; do
+    ask "Replace $(show_path "$dst") with ${c_name[$i]}? [y/N/d=show the diff]"
+    case "$answer" in
+      d|D) show_diff "$dst" "${c_name[$i]}" "$old" "${c_src[$i]}" ;;
+      y|Y) install_file "${c_src[$i]}" "$dst" "${c_mode[$i]}"; echo "installed  $(show_path "$dst")"; break ;;
+      *) declined "$(show_path "$dst")" ;;
+    esac
+  done
 done

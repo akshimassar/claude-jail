@@ -4,8 +4,9 @@
 # are not installed.
 # The files (FILES here and the desktop app's, from desktop/install-claude-desktop.sh) are
 # installed by install-files: those updated since the last install (the local branch installed)
-# are shown as git log and git diff --stat and installed after one question; each one changed outside the
-# repo gets its diff and a question of its own. Replaced files are backed up: commands to
+# are shown as git log and git diff --stat and installed after one question; each one changed
+# outside the repo gets a question of its own (d shows its diff). Declining one stops the install,
+# as Ctrl-C does, before the branch installed is set. Replaced files are backed up: commands to
 # $BIN_DIR/backup (out of PATH), others next to the file; command backups older than 14 days
 # are removed.
 # A name ending in .in is a Jinja2 template, rendered first (render-template: ip("<host>") is
@@ -30,6 +31,17 @@ REPO="$(cd "$(dirname "$0")" && pwd -P)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 SRC="$TMP/src"
+# The commit installed last (the local branch installed), when there is one
+from=""
+recorded=""
+# not_recorded REASON: say that the branch installed was not set, and stop
+not_recorded() {
+  echo >&2
+  echo "$1: branch installed not updated${from:+ (stays at $(git -C "$SRC" log --oneline -1 "$from"))};" >&2
+  echo "files installed before stay installed" >&2
+  exit "$2"
+}
+trap '[ -n "$recorded" ] && { echo; echo "Interrupted" >&2; exit 130; }; not_recorded Interrupted 130' INT
 git clone -q --branch main --single-branch "file://$REPO" "$SRC"
 echo "installing $(git -C "$SRC" log --oneline -1)"
 BIN_DIR="${CLAUDE_BIN_DIR:-$HOME/local/bin}"
@@ -140,7 +152,7 @@ if git -C "$SRC" fetch -q origin refs/heads/installed 2>/dev/null; then
   QUIET=1 prepare "$TMP/old"
   old=("$TMP/old" "$from")
 fi
-"$SRC/install-files" "$TMP/files" "$SRC" "${old[@]}"
+"$SRC/install-files" "$TMP/files" "$SRC" "${old[@]}" || not_recorded "Install stopped" 1
 
 # name  directory: files an earlier version installed, no longer used
 OBSOLETE="
@@ -206,6 +218,7 @@ else
   git -C "$SRC" rev-parse HEAD > "$tmp"
   mv -fT "$tmp" "$HEADS/installed"
   echo "branch     installed = $(git -C "$SRC" log --oneline -1)"
+  recorded=1
 fi
 
 echo
