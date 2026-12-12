@@ -90,6 +90,17 @@ directory, else of the working directory: read from the files, not with git, as 
 change the repository's configuration. A call that sends no JSON object gets no answer and is
 logged. Without a launcher (no socket), the hooks do nothing and the status line is empty.
 
+Session name: the status JSON's session_name (Claude Code's: the --name or /rename name, else
+the title it generates; control characters and line separators left out) shows right-aligned at
+the end of the status line: the line, spaces, then the name, ending STATUS_MARGIN columns short
+of claude's width when the status came (Claude Code does not ask again on a resize alone), so
+that Claude Code does not cut the line with …. When it does not fit, the name is cut with … (at
+least one space before it), and left out when not even its first character fits. The launcher
+keeps the latest status's name on its pane (pane option PANE_NAME), none when it has none, and
+clears it when claude exits or restarts. The menu lists the instances running with their names,
+in the order of their numbers, e.g. "1 fix-login, [2] spec work, 3" ([this one]; each name cut
+with … at MENU_NAME_MAX cells); one without a name shows its number only.
+
 Pending review: Claude Code hooks (settings.json: Stop, StopFailure, PermissionRequest,
 PreToolUse for AskUserQuestion, and UserPromptSubmit for the QUIET rule above) send their JSON
 input to the launcher socket (above). Each is logged (the reply text, last_assistant_message,
@@ -151,6 +162,7 @@ import termios
 import threading
 import time
 import tty
+import unicodedata
 from pathlib import Path
 import shlex
 import socket
@@ -777,8 +789,45 @@ def parse_time(value):
         return None
 
 
-def claude_status_line(status):
-    """The status line for Claude Code's status JSON *status* (Launcher socket)."""
+def cells(char):
+    """How many terminal cells *char* takes: a copy of the access broker's panel.cells, which
+    may not be installed (keep the two the same)."""
+    if unicodedata.category(char) in ("Mn", "Me", "Cf", "Cc"):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in "WF" else 1
+
+
+def text_cells(text):
+    """How many terminal cells *text* takes."""
+    return sum(cells(char) for char in text)
+
+
+def cut(text, width):
+    """*text*, cut with "…" at its end to at most *width* cells ("" when not even its first
+    character fits before the "…")."""
+    if text_cells(text) <= width:
+        return text
+    out, used = "", 0
+    for char in text:
+        if used + cells(char) > width - 1:
+            break
+        out += char
+        used += cells(char)
+    return out + "…" if out else ""
+
+
+def clean_name(value):
+    """A session name from the status JSON: without control characters and line separators
+    (splitlines would end a line of tmux's output there: instances), or None."""
+    if not isinstance(value, str):
+        return None
+    name = "".join(c for c in value if unicodedata.category(c) not in ("Cc", "Zl", "Zp")).strip()
+    return name or None
+
+
+def claude_status_line(status, columns, name):
+    """The status line for Claude Code's status JSON *status* (Launcher socket), with the
+    session name *name* (clean_name) right-aligned in *columns* (Session name)."""
     def get(*keys):
         value = status
         for key in keys:
@@ -821,6 +870,11 @@ def claude_status_line(status):
         if reset is not None:
             out += f" {max(0.0, (reset - time.time()) / 86400):.1f}d"
         out += f" {week:.0f}%"
+    if name:
+        room = columns - STATUS_MARGIN - text_cells(out) - 1  # at least one space before it
+        name = cut(name, room)
+        if name:
+            out += " " * (room - text_cells(name) + 1) + name
     return out
 
 
@@ -1063,6 +1117,12 @@ WINDOW_PREVIOUS = "@claude-previous"
 PANE_AUTONOMOUS = "@claude-autonomous"
 # A pane's pending-review icon (pane option, the icon as value)
 PANE_PENDING = "@claude-pending"
+# A pane's session name (pane option, the name as value; Session name)
+PANE_NAME = "@claude-session-name"
+# The status line ends this many columns short of claude's width: Claude Code cuts a longer one
+STATUS_MARGIN = 4
+# In the menu, the session names are cut to this many cells
+MENU_NAME_MAX = 24
 # The icon for each hook event, as hook_event_name gives it; for PreToolUse, by tool_name
 PENDING_ICONS = {"Stop": "💡", "StopFailure": "❗", "PermissionRequest": "❓",
                  "AskUserQuestion": "❓"}
@@ -1103,7 +1163,7 @@ def mark_pane(on):
             subprocess.run(["tmux", "set-option", "-t", tmux_pane, option, value],
                            capture_output=True)
     else:
-        for option in (PANE_AUTONOMOUS, PANE_PENDING):
+        for option in (PANE_AUTONOMOUS, PANE_PENDING, PANE_NAME):
             subprocess.run(["tmux", "set-option", "-p", "-u", "-t", tmux_pane, option],
                            capture_output=True)
     refresh_clients()
@@ -1116,6 +1176,14 @@ def mark_autonomous(on):
     subprocess.run(["tmux", "set-option", "-p", *([] if on else ["-u"]), "-t", tmux_pane,
                     PANE_AUTONOMOUS, *(["1"] if on else [])], capture_output=True)
     refresh_clients()
+
+
+def mark_name(name):
+    """This pane's session name (None: none)."""
+    if not tmux_pane:
+        return
+    subprocess.run(["tmux", "set-option", "-p", *([] if name else ["-u"]), "-t", tmux_pane,
+                    PANE_NAME, *([name] if name else [])], capture_output=True)
 
 
 def mark_pending(icon):
@@ -1152,14 +1220,25 @@ def split_args():
     return args
 
 
+def instances():
+    """{instance number: (pane id, session name or None)} of the instances in this window."""
+    panes = subprocess.run(["tmux", "list-panes", "-t", tmux_pane, "-F",
+                            f"#{{pane_id}}\t#{{{PANE_MARK}}}\t#{{{PANE_NAME}}}"],
+                           capture_output=True, text=True).stdout
+    return {JAIL_NAMES.index(mark) + 1: (pane, name or None)
+            for pane, mark, name in ((line.split("\t", 2) + ["", ""])[:3]
+                                     for line in panes.splitlines())
+            if mark in JAIL_NAMES}
+
+
 def instance_panes():
     """{instance number: pane id} of the instances in this window."""
-    panes = subprocess.run(["tmux", "list-panes", "-t", tmux_pane, "-F",
-                            f"#{{pane_id}}\t#{{{PANE_MARK}}}"],
-                           capture_output=True, text=True).stdout
-    return {JAIL_NAMES.index(mark) + 1: pane
-            for pane, _, mark in (line.partition("\t") for line in panes.splitlines())
-            if mark in JAIL_NAMES}
+    return {n: pane for n, (pane, _) in instances().items()}
+
+
+def instance_names():
+    """{instance number: session name or None} of the instances in this window."""
+    return {n: name for n, (_, name) in instances().items()}
 
 
 def switch_instance(to=None):
@@ -1368,6 +1447,7 @@ class Run:
         self.next_check = 0
         self.calls = {}             # the launcher socket's open calls: fd: (socket, input)
         self.claude_status = None   # the latest status JSON (Launcher socket)
+        self.session_name = None    # its session name (Session name)
         self.pending = None         # this instance's pending-review icon
         self.icon = None            # the icon shown: that one, or the access broker's
         self.hook_freeze = None     # (when, rule) after a hook that freezes (HOOK_DELAY + HOOK_QUIET)
@@ -1520,7 +1600,17 @@ class Run:
             self.on_hook(payload)
             return None
         self.claude_status = payload
-        return claude_status_line(payload)
+        name = clean_name(payload.get("session_name"))
+        if name != self.session_name:
+            self.session_name = name
+            mark_name(name)
+            log(f"session name: {name!r}")
+        return claude_status_line(payload, self.columns(), name)
+
+    def columns(self):
+        """Claude's width: its pty's."""
+        return int.from_bytes(fcntl.ioctl(self.master, termios.TIOCGWINSZ, b"\0" * 8)[2:4],
+                              "little") or 80
 
     def on_hook(self, data):
         """A hook's input: the icon it brings, the QUIET rule, the freeze after Stop."""
@@ -1819,7 +1909,8 @@ class Run:
             saved = None
             term_write(b"\x1b[?1049h")
         self.menu = {"saved": saved, "output": [], "status": None,
-                     "instances": sorted(instance_panes()) if tmux_pane else [instance]}
+                     "instances": (instance_names() if tmux_pane
+                                   else {instance: self.session_name})}
         self.draw_menu()
         self.read_status()
 
@@ -1846,8 +1937,10 @@ class Run:
             term_write(b"\x1b[0m\x1b[2J\x1b[?25l"
                        + self.menu_panel("Access broker", keys, output, [], rows, cols))
             return
-        running = " ".join(f"[{n}]" if n == instance else str(n)
-                           for n in self.menu["instances"])
+        running = ", ".join(
+            f"[{label}]" if n == instance else label
+            for n, name in sorted(self.menu["instances"].items())
+            for label in [f"{n} {cut(name, MENU_NAME_MAX)}" if name else str(n)])
         keys = [(key.decode(), label + (self.autonomous_note() if action == "autonomous" else ""))
                 for key, label, action in MENU]
         keys += [("^E", "the previous instance (a second one when this is the only one)"),
@@ -2307,6 +2400,7 @@ class Run:
         self.read_output()
         os.close(self.master)
         self.close_calls()
+        mark_name(None)
 
     def reset_terminal(self):
         self.uncover()
