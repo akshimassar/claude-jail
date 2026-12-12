@@ -54,9 +54,9 @@ runs, the launcher closes its pane (tmux unzooms the window then: the panes left
 again and one is zoomed, the one Ctrl-E twice would go to, or the one shown if this was hidden);
 the last one left asks as below. The session name in the terminal title and the status bar gets
 one icon per instance (INSTANCE_FLAGS): its pending-review icon (below), else "⏰" while it runs as
-autonomous agent and is not frozen, else "🗿", but no 🗿 while it is the only instance. The one
-shown comes last, the one Ctrl-E twice goes to (WINDOW_PREVIOUS) next to it, the others before
-them.
+autonomous agent and is not frozen, else "🗿", but no 🗿 while it is the only instance. They come
+in the order of the instances' numbers, so each keeps its place; while more than one runs, the
+one shown is in square brackets: 🗿[💡]⏰.
 
 Ctrl-Q in the menu: SIGTERM to the launchers in the session's other panes (each stops its sandbox
 as on any exit: thaw, SIGTERM, after STOP_TIMEOUT kill), this one stops its own, waits up to
@@ -1131,20 +1131,20 @@ BROKER_ICON = "❓"
 # One icon per instance, for the session name in the terminal title and the status bar: the
 # pending-review one, else "⏰" for the autonomous agent, else "🗿" when more than one runs
 MARKS = "#{W:#{P:#{?#{" + PANE_MARK + "},x,}}}"
+MANY = "#{m:*x*x*," + MARKS + "}"  # more than one instance runs
 INSTANCE_ICON = ("#{?#{" + PANE_PENDING + "},#{" + PANE_PENDING + "},#{?#{" + PANE_AUTONOMOUS
-                 + "},⏰,#{?#{m:*x*x*," + MARKS + "},🗿,}}}")
+                 + "},⏰,#{?" + MANY + ",🗿,}}}")
 
 
-def instance_icons(cond):
-    """The icons of the window's instances whose pane matches the format condition *cond*."""
-    return "#{P:#{?#{&&:#{" + PANE_MARK + "}," + cond + "}," + INSTANCE_ICON + ",}}"
+def instance_icon(name):
+    """The icon of the instance whose sandbox is *name*, when a pane of the window runs it: in
+    square brackets when it is the one shown and more than one runs."""
+    return ("#{P:#{?#{==:#{" + PANE_MARK + "}," + name + "},#{?#{&&:#{pane_active}," + MANY
+            + "},[" + INSTANCE_ICON + "]," + INSTANCE_ICON + "},}}")
 
 
-# In this order: the others, the one Ctrl-E twice goes to, the one shown
-PREVIOUS = "#{==:#{pane_id},#{" + WINDOW_PREVIOUS + "}}"
-INSTANCE_FLAGS = ("#{W:" + instance_icons("#{&&:#{!:#{pane_active}},#{!:" + PREVIOUS + "}}")
-                  + instance_icons("#{&&:#{!:#{pane_active}}," + PREVIOUS + "}")
-                  + instance_icons("#{pane_active}") + "}")
+# In the order of the instances' numbers
+INSTANCE_FLAGS = "#{W:" + "".join(instance_icon(name) for name in JAIL_NAMES) + "}"
 # The session name as shown in the terminal title and the status bar: "👾 " in place of its
 # "AI-" prefix (the session itself keeps the typeable name)
 SESSION_LABEL = "#{s/^AI-/👾 /:session_name}"
