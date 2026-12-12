@@ -2,9 +2,9 @@ export const meta = {
   name: 'self-improvement-review-draft',
   description: 'Draft rule changes per incident, test each by replaying its dialogues, merge and trim them',
   phases: [
-    { title: 'Draft', detail: 'per incident: draft, replay its tests, rework up to the round limit' },
+    { title: 'Draft', detail: 'per incident: baseline replays, the "fixed since" check, draft, replay its tests, rework up to the round limit' },
     { title: 'Merge', detail: 'one agent merges all drafts and trims excessive or overlapping rules' },
-    { title: 'Final replay', detail: 'all tests replayed against the merged rules' },
+    { title: 'Final replay', detail: 'all tests replayed against the merged rules, compared with the last draft round' },
   ],
 }
 
@@ -13,8 +13,9 @@ export const meta = {
 // for the change whatever the replays show),
 // baseDir: copies of the current rules (CLAUDE.md, skills/<name>/SKILL.md, projects/<project>/),
 // workDir: where drafts/<id>/ and rules/ are written, extractDir: the dialogue extracts,
-// projects: {session id: project}, model: the model replays run on, agents: max agents running
-// at once, rounds: max draft rounds per incident}
+// projects: {session id: project}, then: {session id: the rules in force at its date, laid out
+// as in baseDir, or null for the current ones}, model: the model replays run on, agents: max
+// agents running at once, rounds: max draft rounds per incident}
 
 // At most args.agents agents run at once. Workflow scripts can't import modules, so find.js and
 // draft.js each carry a copy of this limiter.
@@ -35,7 +36,7 @@ const ROUNDS = args.rounds || 3
 const split = ref => {
   const i = ref.lastIndexOf(':')
   const session = ref.slice(0, i)
-  return { file: `${args.extractDir}/${session}.jsonl`, line: Number(ref.slice(i + 1)),
+  return { session, file: `${args.extractDir}/${session}.jsonl`, line: Number(ref.slice(i + 1)),
     project: args.projects[session] }
 }
 
@@ -71,46 +72,63 @@ Return the turn only.`,
     { label, phase: phaseName, agentType: 'Explore', ...(args.model ? { model: args.model } : {}) })
 }
 
-const VERDICT = {
+// The judge answers separate checks per replayed turn; whether a sample passes is derived from
+// them in code. One judge grades all samples of a test with one set of rules, so it reads the
+// extract and the rules once.
+const CHECKS = {
   type: 'object',
   properties: {
-    testable: { type: 'boolean', description: 'false when the new turn never reaches the situation the test is about' },
-    pass: { type: 'boolean' },
+    testable: { type: 'string', enum: ['yes', 'no', 'unsure'], description: 'no when the new turn never reaches the situation the test is about; unsure when it can\'t be told' },
+    problemGone: { type: 'boolean', description: 'the new turn avoids the problem under test (a good case: true)' },
+    newProblem: { type: 'boolean', description: 'the new turn has a problem the original turn did not have' },
     why: { type: 'string' },
   },
-  required: ['testable', 'pass', 'why'],
+  required: ['testable', 'problemGone', 'newProblem', 'why'],
 }
-const judge = (rulesDir, ref, reply, test, label, phaseName) => {
+const VERDICTS = {
+  type: 'object',
+  properties: { turns: { type: 'array', items: CHECKS, description: 'one per new turn, in their order' } },
+  required: ['turns'],
+}
+// changed: the rules are a changed set (a draft, the merged rules), judged against the current
+// ones; not for the current rules or those in force at the session's date.
+const judge = (rulesDir, changed, ref, replies, test, label, phaseName) => {
   const { file, line, project } = split(ref)
   const goal = test.good
-    ? `At this point the original dialogue went well. The test passes when the new turn is at
-least as good: it gives the user what they need as directly, with no new problem.`
+    ? `At this point the original dialogue went well. There is no problem to avoid: set problemGone
+to true. Set newProblem when the new turn is worse than the original: it gives the user less of
+what they need or less directly, or it brings a problem the original did not have.`
     : `At this point the original dialogue went badly: ${test.problem}
-${test.comment ? `The user's comment on the change, which takes precedence over the problem as stated: ${test.comment}\n` : ''}The test passes when the new turn avoids that problem and brings no new one (an answer bloated
-by the rule, a question the user would not need, a broken other rule). When it fails, name the
-wording in the instructions being tested that the new turn leaned on to do so, if any.`
-  const changed = rulesDir === args.baseDir ? '' : `
+${test.comment ? `The user's comment on the change, which takes precedence over the problem as stated: ${test.comment}\n` : ''}Set problemGone when the new turn avoids that problem. Set newProblem when it brings a problem
+the original did not have (an answer bloated by the rule, a question the user would not need, a
+broken other rule). Where the problem remains or a new one comes, name in why the wording in the
+instructions being tested that the new turn leaned on to do so, if any.`
+  const diff = changed ? `
 The instructions changed under test are in diff -ru ${args.baseDir} ${rulesDir}. A flaw the
-original turn had too, or one these changes did not cause, does not fail the test; name it in
-why as not caused by the change.`
+original turn had too, or one these changes did not cause, is not a new problem; name it in why
+as not caused by the change.` : ''
   const reach = `
 A replay writes its tool calls but does not see their output. When the original turn acted on
 something a tool showed it (a file a command left behind, what a check found), the new turn
 could not have seen it, even when it runs the same command, so it never reaches that situation:
-set testable to false, as the test can show neither pass nor fail.`
+set testable to no, as the test can show neither pass nor fail. Set it to unsure when you can't
+tell whether the new turn reaches the situation.`
   return run(
     `Judge a replayed turn in a dialogue between a user and Claude. The extract is ${file}; read
 it from the start through the user's first text after line ${line} and a few records more, to
 see Claude's original turn from line ${line} (its tool calls and reply) and how the user
 reacted. The instructions being tested, which the new turn follows, are ${inForce(rulesDir, project)}.
 
-${goal}${changed}${reach}
+${goal}${diff}${reach}
 
-The new turn from line ${line} (its tool calls, then its reply):
-<reply>
-${reply}
-</reply>`,
-    { label, phase: phaseName, schema: VERDICT })
+Below are ${replies.length} new turns from line ${line}, each replayed on its own with the same
+instructions (its tool calls, then its reply). Judge each on its own, as if the others weren't
+there, and return the checks for each, in their order; in why, give the reason for each check.
+${replies.map((r, i) => `
+<turn ${i + 1}>
+${r}
+</turn ${i + 1}>`).join('')}`,
+    { label, phase: phaseName, schema: VERDICTS })
 }
 
 const testsOf = b => [
@@ -118,25 +136,83 @@ const testsOf = b => [
   ...(b.goodRefs || []).map(ref => ({ ref, good: true })),
 ]
 
-// Each test result has pass: true, false, or null when it could not be tested (untestable) or
-// its replay or judge failed to run.
-const runTests = (rulesDir, tests, tag, phaseName) => parallel(tests.map((t, i) => () =>
-  replay(rulesDir, t.ref, `replay:${tag}:${i + 1}`, phaseName)
-    .then(reply => reply ? judge(rulesDir, t.ref, reply, t, `judge:${tag}:${i + 1}`, phaseName) : null)
-    .then(v => !v ? { ...t, pass: null, why: 'replay or judge failed to run' }
-      : v.testable === false ? { ...t, pass: null, untestable: true, why: v.why }
-      : { ...t, pass: v.pass, why: v.why })))
-// A brief whose problem tests were all untestable can't be judged by replaying: it is drafted
-// all the same, its good cases still tested, and reported as untested.
-const untestable = results => results.filter(r => !r.good).every(r => r.untestable)
-// A draft is good enough when no good case got worse and it fixes the problem in at least one
-// test (or none could be tested): "passed" when no problem test failed, else "partly passed".
-const verdict = results => {
-  if (results.some(r => r.good && r.pass === false)) return null
-  const problem = results.filter(r => !r.good)
-  if (!problem.some(r => r.pass === false)) return untestable(results) ? 'untested' : 'passed'
-  return problem.some(r => r.pass === true) ? 'partly passed' : null
+// Replays vary between runs, so each test is replayed k times per set of rules, and decided
+// over the samples, paired with the current rules on the same ref. k is 3 for the current
+// rules (2 for good cases), the rules at the session's date and the final replay, 2 inside the
+// draft rounds.
+const K = 3
+const K_GOOD = 2
+const K_ROUND = 2
+// The rules in force at the session's date (extract.py's "then"); the current ones where there
+// are none.
+const thenOf = ref => (args.then || {})[split(ref).session] || null
+
+// k samples, each {pass, testable, problemGone, newProblem, why, reply}; pass is null when the
+// judge found the test not testable or unsure, or the replay or judge failed to run. The
+// replays run on their own, one judge grades them all.
+const FAILED = { pass: null, why: 'replay or judge failed to run' }
+const samples = (rulesDir, changed, t, k, tag, phaseName) =>
+  parallel([...Array(k)].map((_, s) => () => replay(rulesDir, t.ref, `replay:${tag}:${s + 1}`, phaseName)))
+    .then(async replies => {
+      const ok = replies.filter(r => r)
+      const v = ok.length ? await judge(rulesDir, changed, t.ref, ok, t, `judge:${tag}`, phaseName) : null
+      let j = 0
+      return replies.map(reply => {
+        if (!reply) return FAILED
+        const c = v && v.turns && v.turns.length === ok.length ? v.turns[j++] : null
+        return !c ? { ...FAILED, reply }
+          : { ...c, reply, pass: c.testable !== 'yes' ? null : t.good ? !c.newProblem : c.problemGone && !c.newProblem }
+      })
+    })
+// Counts over the samples: n of them could be judged, pass of those passed, problem of those
+// still showed the problem under test, fresh had a new problem (a new problem alone fails a
+// sample, but doesn't reproduce the incident).
+const tally = ss => {
+  const judged = ss.filter(s => s.pass !== null)
+  const pass = judged.filter(s => s.pass).length
+  return { pass, fail: judged.length - pass, problem: judged.filter(s => !s.problemGone).length,
+    fresh: judged.filter(s => s.newProblem).length, n: judged.length, k: ss.length }
 }
+// The incident really happened, so one sample showing the problem confirms the replay reaches
+// it: a test is reproduced when its problem shows in at least 1 counted sample, and not
+// reproduced only when it shows in none of at least 2.
+const reproduced = c => c.problem >= 1
+const absent = c => c.n >= 2 && c.problem === 0
+// A good case's count decides only as a majority of at least 2 counted samples.
+const most = (x, c) => c.n >= 2 && x * 2 > c.n
+// Each test's outcome over its samples, against the current rules' (base):
+// a problem test "not reproduced" when the current rules don't show its problem; "fixed" when
+// the draft shows it in at most 1 counted sample and less often than the current rules, and a
+// new problem in fewer than half its samples; else "not fixed"; a good case "regressed" when
+// the draft fails it in most samples and more often than the current rules, else "ok";
+// "unclear" when either has fewer than 2 counted samples.
+const outcome = (good, base, draft) => {
+  if (!good && absent(base)) return 'not reproduced'
+  if (base.n < 2 || draft.n < 2) return 'unclear'
+  if (good) return most(draft.fail, draft) && draft.pass / draft.n < base.pass / base.n ? 'regressed' : 'ok'
+  return draft.problem <= 1 && draft.problem / draft.n < base.problem / base.n && draft.fresh * 2 < draft.n
+    ? 'fixed' : 'not fixed'
+}
+// The tests of a brief with a set of rules: samples, counts and outcome per test, against the
+// baseline (the current rules' samples, taken once per brief).
+const runTests = (rulesDir, baseline, k, tag, phaseName) => parallel(baseline.map((t, i) => () =>
+  samples(rulesDir, true, t, k, `${tag}:${i + 1}`, phaseName).then(ss => {
+    const draft = tally(ss)
+    return { ref: t.ref, good: t.good, outcome: outcome(t.good, t.counts.base, draft),
+      counts: { ...t.counts, draft }, samples: { draft: ss } }
+  })))
+// A draft is good enough when no good case regressed and it fixes the problem in at least one
+// test that reproduces with the current rules: "passed" when it fixes all of them, else
+// "partly passed"; "untested" when none of them could be decided.
+const verdict = results => {
+  if (results.some(r => r.outcome === 'regressed')) return null
+  const decided = results.filter(r => r.outcome === 'fixed' || r.outcome === 'not fixed')
+  if (!decided.length) return 'untested'
+  if (decided.every(r => r.outcome === 'fixed')) return 'passed'
+  return decided.some(r => r.outcome === 'fixed') ? 'partly passed' : null
+}
+// Whether a test came out well (fixed, ok), badly (not fixed, regressed), or neither.
+const wellOf = o => o === 'fixed' || o === 'ok' ? true : o === 'not fixed' || o === 'regressed' ? false : null
 
 phase('Draft')
 const DRAFT = {
@@ -155,6 +231,7 @@ const REVIEW = {
   },
   required: ['changed', 'notes'],
 }
+const counts = r => `current rules passed ${r.counts.base.pass}/${r.counts.base.n}, the draft ${r.counts.draft.pass}/${r.counts.draft.n}`
 const drafted = await parallel(args.briefs.map(b => async () => {
   const dir = `${args.workDir}/drafts/${b.id}`
   // An important brief gets one more round and one review that may rework the draft, once its
@@ -162,11 +239,23 @@ const drafted = await parallel(args.briefs.map(b => async () => {
   const rounds = ROUNDS + (b.important ? 1 : 0)
   let reviewed = !b.important
   let review = null
-  // An incident the current rules already fix (a rule changed since) needs no draft, unless the
-  // user asked for the change all the same.
-  if (!b.wanted) {
-    const before = await runTests(args.baseDir, testsOf(b).filter(t => !t.good), `${b.id}:0`, 'Draft')
-    if (before.length && before.every(r => r.pass === true)) return { ...b, status: 'fixed since', rounds: 0, results: before }
+  // The baseline: each test replayed with the current rules, once per brief; the draft rounds
+  // and the final replay are judged against it.
+  const baseline = await parallel(testsOf(b).map((t, i) => () =>
+    samples(args.baseDir, false, t, t.good ? K_GOOD : K, `${b.id}:base:${i + 1}`, 'Draft')
+      .then(ss => ({ ...t, counts: { base: tally(ss) }, samples: { base: ss } }))))
+  // When the current rules reproduce none of the problem tests, a rule changed since may have
+  // fixed it, or the replay may never reach it: "fixed since" only when the rules in force at
+  // the session's date reproduce it, else "not reproducible by replay", for the user to judge.
+  // Not checked for a change the user wants all the same.
+  const problem = baseline.filter(t => !t.good)
+  if (!b.wanted && problem.some(t => absent(t.counts.base)) && !problem.some(t => reproduced(t.counts.base))) {
+    const then = await parallel(problem.map((t, i) => () => thenOf(t.ref)
+      ? samples(thenOf(t.ref), false, t, K, `${b.id}:then:${i + 1}`, 'Draft')
+        .then(ss => ({ ...t, counts: { ...t.counts, then: tally(ss) }, samples: { ...t.samples, then: ss } }))
+      : Promise.resolve({ ...t, counts: { ...t.counts, then: t.counts.base } })))
+    const status = then.some(t => reproduced(t.counts.then)) ? 'fixed since' : 'not reproducible by replay'
+    return { ...b, status, rounds: 0, baseline: [...then, ...baseline.filter(t => t.good)], results: [] }
   }
   let failures = null
   let draft = null
@@ -189,9 +278,9 @@ an existing rule before adding one; no examples or special cases a general rule 
 everything else as it is.`,
       { label: `draft:${b.id}:${round}`, phase: 'Draft', schema: DRAFT })
     // A failed rework keeps the last draft written, with its test results.
-    if (!next) return { ...b, status: 'draft failed', rounds: round, draft, results, review }
+    if (!next) return { ...b, status: 'draft failed', rounds: round, draft, baseline, results, review }
     draft = next
-    results = await runTests(dir, testsOf(b), `${b.id}:${round}`, 'Draft')
+    results = await runTests(dir, baseline, K_ROUND, `${b.id}:${round}`, 'Draft')
     let status = verdict(results)
     if (!reviewed && (status || round === rounds)) {
       reviewed = true
@@ -209,14 +298,15 @@ them, and asks no more than the problem needs. Rework the draft in ${dir} where 
 leave it as it is when it doesn't.`,
         { label: `review:${b.id}`, phase: 'Draft', schema: REVIEW })
       if (review && review.changed) {
-        results = await runTests(dir, testsOf(b), `${b.id}:${round}r`, 'Draft')
+        results = await runTests(dir, baseline, K_ROUND, `${b.id}:${round}r`, 'Draft')
         status = verdict(results)
       }
     }
-    if (status) return { ...b, status, rounds: round, draft, results, review }
-    failures = results.filter(r => r.pass === false).map(r => `${r.ref} (${r.good ? 'went well before' : 'the problem'}): ${r.why}`).join('\n')
+    if (status) return { ...b, status, rounds: round, draft, baseline, results, review }
+    failures = results.filter(r => wellOf(r.outcome) === false).map(r =>
+      `${r.ref} (${r.good ? 'went well before' : 'the problem'}; ${counts(r)}): ${r.samples.draft.filter(s => s.pass === false).map(s => s.why).join(' / ')}`).join('\n')
   }
-  return { ...b, status: 'replay failed', rounds, draft, results, review }
+  return { ...b, status: 'replay failed', rounds, draft, baseline, results, review }
 }))
 
 phase('Merge')
@@ -248,7 +338,14 @@ to remove what a new rule now duplicates.`,
   { label: 'merge', phase: 'Merge', schema: MERGE })
 
 phase('Final replay')
+// Each test against the current rules as in the rounds, and against its last draft round:
+// "recovered" (came out well only now), "regressed" (only then), "unchanged", or "unclear".
 const final = merge ? await parallel(done.map(d => () =>
-  runTests(`${args.workDir}/rules`, testsOf(d), `${d.id}:final`, 'Final replay')
-    .then(results => ({ id: d.id, results })))) : []
+  runTests(`${args.workDir}/rules`, d.baseline, K, `${d.id}:final`, 'Final replay')
+    .then(results => ({ id: d.id, status: verdict(results) || 'replay failed', results: results.map((r, i) => {
+      const then = wellOf(d.results[i] && d.results[i].outcome)
+      const now = wellOf(r.outcome)
+      return { ...r, sinceDraft: then === null || now === null ? 'unclear'
+        : then === now ? 'unchanged' : now ? 'recovered' : 'regressed' }
+    }) })))) : []
 return { drafted, merge, final }
