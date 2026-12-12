@@ -266,8 +266,12 @@ Claude's screen. Claude's screen keeps its size and keeps updating under and aro
   secret instructions cut to ten rows. p adds it to this project, g globally; x denies it, c
   says it needs a correction. Where it takes a secret, the box then asks for it ("Secret for
   planka"): it shows the auth, the secret instructions and which settings it goes to, and the
-  keys type the secret in, shown as typed, its first six rows (a paste too; Backspace takes
-  the last character away).
+  keys edit the secret, shown as typed, six rows of it around the cursor (an inverted cell,
+  the terminal's own cursor stays hidden). They are readline's: a key or a paste goes in at
+  the cursor; Left/Right, Ctrl-B/F, Home/End, Ctrl-A/E and by word Ctrl- or Alt-Left/Right,
+  Alt-B/F move it; Backspace, Delete, Ctrl-D, Ctrl-U (to the start), Ctrl-K (to the end),
+  Ctrl-W (the word before, up to a space), Alt- or Ctrl-Backspace and Alt-D (by word)
+  delete; in any form the terminal sends them (plain, modifyOtherKeys, CSI u).
   Enter saves it, with the resource (`added`); Esc declines (`user_denied`), and nothing is
   added.
 - A change to a resource's settings ("Change the resource planka?"): each setting that

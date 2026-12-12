@@ -11,7 +11,7 @@ from collections.abc import Callable
 from .broker import ENTER, ESC, question
 from .settings import SECRET_MAX
 from .panel import (GAP, Line, fit, key_items, line_width, moved, panel, plain, styled,
-                    width_of, wrap)
+                    take_cells, width_of, wrap)
 
 # Synchronized update: what is drawn between them reaches the screen at once
 SYNC_ON, SYNC_OFF = b"\x1b[?2026h", b"\x1b[?2026l"
@@ -26,12 +26,16 @@ QUIET = 0.5
 CUT_ROWS = 2
 # How many rows of the text typed the box shows: it starts the same in any pane
 TYPED_ROWS = 6
-# The keys on a prompt that takes a text: save it, decline, erase the last character; plain,
-# or as CSI u. A paste comes between PASTE_START and PASTE_END.
+# Enter and Esc on a prompt that answers by a letter; plain, or as CSI u
 ENTER_KEYS = (b"\r", b"\n", b"\x1b[13u", b"\x1b[13;1u")
 ESC_KEYS = (b"\x1b", b"\x1b[27u", b"\x1b[27;1u")
-ERASE_KEYS = (b"\x7f", b"\x08", b"\x1b[127u", b"\x1b[127;1u")
+# A paste comes between PASTE_START and PASTE_END
 PASTE_START, PASTE_END = b"\x1b[200~", b"\x1b[201~"
+# The names of the keys that come as a sequence: by the final byte of CSI or SS3, by the
+# number of a CSI ending in ~, by the code of CSI u
+FINAL_KEYS = {"A": "up", "B": "down", "C": "right", "D": "left", "H": "home", "F": "end"}
+TILDE_KEYS = {1: "home", 7: "home", 4: "end", 8: "end", 3: "delete"}
+CODE_KEYS = {13: "enter", 27: "esc", 127: "backspace", 8: "backspace", 9: "tab"}
 # An unfinished sequence longer than this is passed on as it is
 SEQUENCE_MAX = 65536
 
@@ -115,6 +119,163 @@ def sync_switch(kind: str, data: bytes) -> bytes | None:
     return None
 
 
+# --- the keys typed into a text -------------------------------------------------------
+
+def key_name(code: int, mods: int) -> tuple[str, str]:
+    """The key of the character *code* with the modifiers *mods* (as the terminal counts
+    them: 1 + shift 1, alt 2, ctrl 4): ("text", the character) or ("key", its name, e.g.
+    "ctrl+a")."""
+    bits = max(mods - 1, 0)
+    name = CODE_KEYS.get(code)
+    if name is None and not bits & 6:
+        return "text", chr(code)
+    name = name or chr(code).lower()
+    return "key", "ctrl+" * bool(bits & 4) + "alt+" * bool(bits & 2) + name
+
+
+def input_keys(data: bytes) -> list[tuple[str, str]]:
+    """The keys in the terminal input *data* (keys typed fast come together), each ("text",
+    what it types: a printable character, or a paste) or ("key", its name, e.g. "left",
+    "ctrl+left", "ctrl+a", "alt+b", "backspace"). A key comes plain, in the cursor keys'
+    application mode, as modifyOtherKeys (CSI 27 ; m ; c ~) or as CSI u; the sequences of
+    other keys are dropped."""
+    text = data.decode(errors="ignore")
+    out, i = [], 0
+    while i < len(text):
+        c = text[i]
+        if text.startswith(PASTE_START.decode(), i):
+            end = text.find(PASTE_END.decode(), i)
+            end = len(text) if end < 0 else end
+            pasted = "".join(ch for ch in text[i + len(PASTE_START):end]
+                             if unicodedata.category(ch)[0] != "C")
+            out.append(("text", pasted))
+            i = end + len(PASTE_END)
+        elif c == "\x1b" and text[i + 1:i + 2] == "[":
+            k = i + 2
+            while k < len(text) and not "\x40" <= text[k] <= "\x7e":
+                k += 1
+            if k >= len(text):
+                break
+            params = [p.split(":") for p in text[i + 2:k].split(";")]
+            nums = [[int(n) if n.isdigit() else 0 for n in p] for p in params]
+            final, mods = text[k], nums[1][0] if len(nums) > 1 else 1
+            if final == "u":
+                code = nums[0][0]
+                if max(mods - 1, 0) & 1 and len(nums[0]) > 1 and nums[0][1]:
+                    code = nums[0][1]  # the shifted key
+                out.append(key_name(code, mods))
+            elif final == "~" and nums[0][0] == 27 and len(nums) > 2:
+                out.append(key_name(nums[2][0], mods))
+            elif final == "~" and nums[0][0] in TILDE_KEYS or final in FINAL_KEYS:
+                bits = max(mods - 1, 0)
+                out.append(("key", "ctrl+" * bool(bits & 4) + "alt+" * bool(bits & 2)
+                            + (FINAL_KEYS.get(final) or TILDE_KEYS[nums[0][0]])))
+            i = k + 1
+        elif c == "\x1b" and text[i + 1:i + 2] == "O" and i + 2 < len(text):
+            out.append(("key", FINAL_KEYS.get(text[i + 2], "")))
+            i += 3
+        elif c == "\x1b" and i + 1 < len(text) and text[i + 1] != "\x1b":
+            name = CODE_KEYS.get(ord(text[i + 1]), text[i + 1].lower())
+            out.append(("key", "alt+" + name))
+            i += 2
+        elif c == "\x1b":
+            out.append(("key", "esc"))
+            i += 1
+        elif ord(c) in CODE_KEYS or c == "\n":
+            out.append(("key", CODE_KEYS.get(ord(c), "enter")))
+            i += 1
+        elif ord(c) < 32:
+            out.append(("key", "ctrl+" + chr(ord(c) + 96)))
+            i += 1
+        else:
+            out.append(("text", c) if unicodedata.category(c)[0] != "C" else ("key", ""))
+            i += 1
+    return out
+
+
+def word_start(text: str, at: int, space_only: bool = False) -> int:
+    """Where the word before *at* starts: words are runs of letters and digits (*space_only*:
+    of anything but spaces)."""
+    inside = (lambda ch: not ch.isspace()) if space_only else str.isalnum
+    while at > 0 and not inside(text[at - 1]):
+        at -= 1
+    while at > 0 and inside(text[at - 1]):
+        at -= 1
+    return at
+
+
+def word_end(text: str, at: int) -> int:
+    """Where the word after *at* ends: words are runs of letters and digits."""
+    while at < len(text) and not text[at].isalnum():
+        at += 1
+    while at < len(text) and text[at].isalnum():
+        at += 1
+    return at
+
+
+class Entry:
+    """A line of text being edited, with readline's keys: the text and where the cursor is,
+    before which character (len(text): at the end). It takes at most SECRET_MAX characters."""
+
+    def __init__(self):
+        self.text, self.at = "", 0
+
+    def key(self, kind: str, what: str) -> None:
+        """Edit by the key (*kind*, *what*), as input_keys gives it: a text is put in at the
+        cursor; the other keys move the cursor or delete, the rest do nothing."""
+        text, at = self.text, self.at
+        if kind == "text":
+            what = what[:max(SECRET_MAX - len(text), 0)]
+            self.text, self.at = text[:at] + what + text[at:], at + len(what)
+            return
+        moves = {"left": max(at - 1, 0), "ctrl+b": max(at - 1, 0),
+                 "right": min(at + 1, len(text)), "ctrl+f": min(at + 1, len(text)),
+                 "home": 0, "ctrl+a": 0, "end": len(text), "ctrl+e": len(text),
+                 "ctrl+left": word_start(text, at), "alt+left": word_start(text, at),
+                 "alt+b": word_start(text, at), "ctrl+right": word_end(text, at),
+                 "alt+right": word_end(text, at), "alt+f": word_end(text, at)}
+        # What a key deletes: from, to
+        cuts = {"backspace": (max(at - 1, 0), at), "ctrl+h": (max(at - 1, 0), at),
+                "delete": (at, at + 1), "ctrl+d": (at, at + 1),
+                "ctrl+u": (0, at), "ctrl+k": (at, len(text)),
+                "ctrl+w": (word_start(text, at, space_only=True), at),
+                "alt+backspace": (word_start(text, at), at),
+                "ctrl+backspace": (word_start(text, at), at),
+                "alt+d": (at, word_end(text, at)), "ctrl+delete": (at, word_end(text, at))}
+        if what in moves:
+            self.at = moves[what]
+        elif what in cuts:
+            start, end = cuts[what]
+            self.text, self.at = text[:start] + text[end:], start
+
+
+def entry_lines(text: str, at: int, width: int | None, rows: int) -> list[Line]:
+    """*text* in rows of at most *width* cells (None: one row), broken anywhere, the cell of
+    the cursor before the character *at* shown inverted (after the text: a space, which may
+    take a row of its own); at most *rows* of them, those around the cursor."""
+    width = max(width_of(text) + 1 if width is None else width, 1)
+    spans, start = [], 0
+    while True:
+        _, rest = take_cells(text[start:], width)
+        end = max(len(text) - len(rest), start + 1) if start < len(text) else start
+        spans.append((start, end))
+        if end >= len(text):
+            break
+        start = end
+    if width_of(text[spans[-1][0]:]) >= width:
+        spans.append((len(text), len(text)))  # room for the cursor after the text
+    row = max(n for n, (start, _) in enumerate(spans) if start <= at)
+    top = min(max(row - rows + 1, 0), max(len(spans) - rows, 0))
+    lines = []
+    for n, (start, end) in enumerate(spans[top:top + rows], top):
+        if n != row:
+            lines.append([("text", text[start:end])])
+        else:
+            lines.append([("text", text[start:at]), ("cursor", text[at:at + 1] or " "),
+                          ("text", text[at + 1:end])])
+    return lines
+
+
 # --- the box's lines ----------------------------------------------------------------------
 
 # How many rows a table gets that need not be shown whole
@@ -147,6 +308,8 @@ def prompt_lines(prompt: dict, inner: int | None) -> list[Line]:
     for field in prompt["fields"]:
         if "table" in field:
             texts = table_lines(field["table"], field["whole"], room)
+        elif "at" in field:
+            texts = entry_lines(field["text"], field["at"], room, field["rows"])
         elif room is None:
             texts = [[("text", field["text"])]]
         else:
@@ -213,7 +376,7 @@ class Overlay:
         self.size = size         # the terminal's (rows, columns) now
         self.clock = clock       # the time now, seconds
         self._prompt = None
-        self.typed = ""          # the text typed, on a prompt that takes one
+        self.entry = Entry()     # the text typed, on a prompt that takes one
         self.chosen = 0          # the answer highlighted (counted across the rows), on another
         self.engaged = False     # a key that answers nothing yet (one typed, one that moves the
         #                          highlight) has counted: the next ones count at once
@@ -231,10 +394,15 @@ class Overlay:
     @prompt.setter
     def prompt(self, prompt: dict | None) -> None:
         if question(prompt) != question(self._prompt):
-            self.typed, self.chosen, self.engaged = "", 0, False
+            self.entry, self.chosen, self.engaged = Entry(), 0, False
             if prompt:  # another question: the keys under way are not for it
                 self.quiet_from = self.clock()
         self._prompt = prompt
+
+    @property
+    def typed(self) -> str:
+        """The text typed, on a prompt that takes one."""
+        return self.entry.text
 
     def shown(self) -> dict | None:
         """The prompt as the box shows it: with the text typed, on one that takes a text, else
@@ -244,8 +412,8 @@ class Overlay:
         if not self.prompt.get("entry"):
             return {**self.prompt, "chosen": self.chosen}
         return {**self.prompt, "fields": [*self.prompt["fields"], {
-            "label": self.prompt["entry"], "text": self.typed, "whole": False,
-            "rows": TYPED_ROWS}]}
+            "label": self.prompt["entry"], "text": self.entry.text, "at": self.entry.at,
+            "whole": False, "rows": TYPED_ROWS}]}
 
     def forget_stream(self) -> None:
         """Forget where the program's output stands (after output was dropped)."""
@@ -330,8 +498,7 @@ class Overlay:
         (x). None while the box does not show the prompt whole (the terminal is too small),
         and for a key that comes less than QUIET after the box appeared or after the key
         before it (once a key that answers nothing yet has counted, the next ones count at
-        once). On a prompt that takes a text, the other keys type into it: what is printable
-        of a key or a paste is added, ERASE_KEYS take the last character away."""
+        once). On a prompt that takes a text, the other keys edit it (Entry.key)."""
         since, self.quiet_from = self.quiet_from, self.clock()
         if not self.prompt or self.quiet_from - since < QUIET and not self.engaged \
                 or not box_rows(self.shown(), *self.size())[1]:
@@ -349,21 +516,12 @@ class Overlay:
             key = answer_key(self.prompt, data)
             return (key, None) if key else None
         self.engaged = True
-        if data in ENTER_KEYS:
-            return (ENTER, self.typed) if self.typed.strip() else None
-        if data in ESC_KEYS:
-            return ESC, None
-        if data in ERASE_KEYS:
-            self.typed = self.typed[:-1]
-            return None
-        data = data.replace(PASTE_START, b"").replace(PASTE_END, b"")
-        if data.startswith(b"\x1b"):  # another key's sequence
-            return None
-        for c in data.decode(errors="ignore"):  # keys typed fast can come together
-            if c in "\x7f\x08":
-                self.typed = self.typed[:-1]
-            elif unicodedata.category(c)[0] != "C":
-                self.typed = (self.typed + c)[:SECRET_MAX]
+        for kind, what in input_keys(data):
+            if (kind, what) == ("key", "enter") and self.typed.strip():
+                return ENTER, self.typed
+            if (kind, what) == ("key", "esc"):
+                return ESC, None
+            self.entry.key(kind, what)
         return None
 
     def take_remains(self) -> bool:

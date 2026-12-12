@@ -9,7 +9,8 @@ STYLE = b"\x1b[0;38;5;255;48;5;236m"
 Line = list[tuple[str, str]]
 # The styles by what a part is, on top of STYLE
 STYLES = {"text": b"", "frame": b"", "title": b"\x1b[1m", "label": b"\x1b[2m",
-          "key": b"\x1b[1;38;5;220m", "chosen": b"\x1b[7m"}
+          "key": b"\x1b[1;38;5;220m", "chosen": b"\x1b[7m",
+          "cursor": b"\x1b[7m"}
 # The keys that move the highlight over a list of items: up (or left), down (or right); plain,
 # or in the cursor keys' application mode
 PREVIOUS_KEYS = (b"\x1b[A", b"\x1bOA", b"\x1b[D", b"\x1bOD")

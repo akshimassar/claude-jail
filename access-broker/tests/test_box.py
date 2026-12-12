@@ -5,7 +5,7 @@ import itertools
 import pytest
 
 from access_broker.box import (CURSOR_OFF, QUIET, SYNC_OFF, SYNC_ON, WIDTH, Overlay, answer_key,
-                               box_rows, tokens)
+                               box_lines, box_rows, entry_lines, input_keys, tokens)
 from access_broker.panel import cells
 
 # Prompts as the broker gives them: for a new rule, and for a call an ask rule decides on
@@ -377,6 +377,68 @@ def test_typing_counts_at_once_after_the_first_key_and_starts_anew_with_another_
     assert out.typed == "ab"
     out.prompt = {**SECRET_PROMPT, "id": 6}
     assert out.typed == "" and out.answer_key(b"c") is None and out.typed == ""
+
+
+@pytest.mark.parametrize("data, keys", [
+    (b"\x1b[D\x1bOC\x1b[1;5D\x1b[H\x1b[4~", ["left", "right", "ctrl+left", "home", "end"]),
+    (b"\x01\x05\x15\x0b\x17\x7f\x08", ["ctrl+a", "ctrl+e", "ctrl+u", "ctrl+k", "ctrl+w",
+                                       "backspace", "backspace"]),
+    (b"\x1bb\x1bf\x1b\x7f\x1b[3~", ["alt+b", "alt+f", "alt+backspace", "delete"]),
+    (b"\x1b[97;5u\x1b[127;5u\x1b[27;5;101~", ["ctrl+a", "ctrl+backspace", "ctrl+e"]),  # kitty,
+    (b"\x1b[13u\r\x1b[27u\x1b", ["enter", "enter", "esc", "esc"]),            # modifyOtherKeys
+])
+def test_editing_keys_are_named_in_any_form_the_terminal_sends(data, keys):
+    assert input_keys(data) == [("key", key) for key in keys]
+
+
+def test_letters_come_as_text_plain_or_as_csi_u():
+    assert input_keys(b"a\x1b[98u\x1b[99:67;2u") == [("text", "a"), ("text", "b"), ("text", "C")]
+
+
+def typed(*data):
+    out = overlay(SECRET_PROMPT)
+    for d in data:
+        assert out.answer_key(d) is None
+    return out.entry.text, out.entry.at
+
+
+def test_the_cursor_moves_and_text_goes_in_where_it_is():
+    assert typed(b"acd", b"\x1b[D\x1b[D", b"b") == ("abcd", 2)
+    assert typed(b"bc", b"\x01", b"\x1b[200~a\x1b[201~", b"\x05", b"d") == ("abcd", 4)
+    assert typed(b"ab", b"\x1b[D" * 5, b"\x1b[C" * 5) == ("ab", 2)  # stops at either end
+
+
+def test_keys_delete_around_the_cursor():
+    assert typed(b"abc", b"\x1b[D", b"\x7f") == ("ac", 1)
+    assert typed(b"abc", b"\x1b[D\x1b[D", b"\x1b[3~") == ("ac", 1)
+    assert typed(b"abc", b"\x1b[D", b"\x15") == ("c", 0)
+    assert typed(b"abc", b"\x1b[D", b"\x0b") == ("ab", 2)
+    assert typed(b"one two-three", b"\x17") == ("one ", 4)
+    assert typed(b"one two-three", b"\x1b\x7f") == ("one two-", 8)
+
+
+def test_word_moves_go_by_letters_and_digits():
+    assert typed(b"one two-three", b"\x1b[1;5D", b"\x1bb", b"X") == ("one Xtwo-three", 5)
+    assert typed(b"one two", b"\x01", b"\x1bf", b"!") == ("one! two", 4)
+
+
+def test_the_box_shows_the_cursor_inverted_where_it_is():
+    out = overlay(SECRET_PROMPT)
+    out.answer_key(b"abc")
+    out.answer_key(b"\x1b[D")
+    lines, _ = box_lines(out.shown(), 40, 120)
+    assert [("text", "ab"), ("cursor", "c"), ("text", "")] in [line[2:5] for line in lines]
+    assert b"\x1b[7mc" in out.paint()
+
+
+def test_a_long_text_shows_the_rows_around_the_cursor():
+    text = "x" * 9 + "y" * 9
+    assert entry_lines(text, 18, 3, 2) == [[("text", "yyy")], [("text", ""), ("cursor", " "),
+                                                                ("text", "")]]
+    assert entry_lines(text, 0, 3, 2) == [[("text", ""), ("cursor", "x"), ("text", "xx")],
+                                          [("text", "xxx")]]
+    assert entry_lines("", 0, 3, 2) == [[("text", ""), ("cursor", " "), ("text", "")]]
+    assert entry_lines("ab", 2, None, 6) == [[("text", "ab"), ("cursor", " "), ("text", "")]]
 
 
 # --- the highlight, Enter and Esc ---------------------------------------------------
