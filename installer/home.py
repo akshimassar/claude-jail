@@ -73,6 +73,7 @@ OBSOLETE = [
     ("find.js", SKILLS + "/session-review"),
     ("draft.js", SKILLS + "/session-review"),
     ("SKILL.md", SKILLS + "/autonomous"),
+    ("SKILL.md", SKILLS + "/be-precise"),
     ("independent-code-review.md", H + "/.claude/agents"),
 ]
 
