@@ -113,7 +113,7 @@ def ask_old_versions(plan, tree):
     if not old:
         return
     header(f"Claude desktop app: older versions {' '.join(old)}")
-    if ask(f"Remove them from {DEST}? [y/N]") != "y":
+    if ask(f"Remove them from {DEST}? [Y/n]") != "y":
         return
 
     def remove():

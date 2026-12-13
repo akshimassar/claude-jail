@@ -112,9 +112,9 @@ def ask_settings(plan, rule_paths):
         say("Permission rules the repo does not give, deleted above:")
         for l, x in extra:
             say(f"  {l}  {x}")
-        answer = ask(f"Write {path}? [y/N/k=write but keep these rules]")
+        answer = ask(f"Write {path}? [Y/n/k=write but keep these rules]")
     else:
-        answer = ask(f"Write {path}? [y/N]")
+        answer = ask(f"Write {path}? [Y/n]")
     if answer == "k" and extra:
         new = merged(old, rules, False)
     elif answer != "y":

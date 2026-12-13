@@ -141,7 +141,7 @@ def ask_files(plan, table, tree, old=None, from_=None):
         show_updated(updated, tree, old, from_, was)
         n = f"{len(updated)} files" if len(updated) > 1 else "1 file"
         while True:
-            answer = ask(f"Install {n}? [y/N/d=show the diffs]")
+            answer = ask(f"Install {n}? [Y/n/d=show the diffs]")
             if answer == "d":
                 for f in updated:
                     m = core.mode_change(f.dst, f.mode)
@@ -161,7 +161,7 @@ def ask_files(plan, table, tree, old=None, from_=None):
         dst = show_path(f.dst)
         header(f"{dst} (from {f.name}): changed outside the repo since the last install")
         while True:
-            answer = ask(f"Replace {dst} with {f.name}? [y/N/d=show the diff]")
+            answer = ask(f"Replace {dst} with {f.name}? [Y/n/d=show the diff]")
             if answer == "d":
                 core.show_diff(f.dst, f.name, f.dst, f.src)
             elif answer == "y":

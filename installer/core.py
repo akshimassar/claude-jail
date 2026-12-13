@@ -53,13 +53,16 @@ def warn(text):
 
 
 def ask(prompt):
-    """The answer to PROMPT, lower case, after a blank line; end of input counts as n."""
+    """The answer to PROMPT, lower case, after a blank line; an empty answer counts as y, end
+    of input as n."""
     say()
     sys.stdout.write(prompt + " ")
     sys.stdout.flush()
     other_output()
     line = sys.stdin.readline()
-    return line.strip().lower() if line else "n"
+    if not line:
+        return "n"
+    return line.strip().lower() or "y"
 
 
 def show_path(path):
@@ -184,7 +187,7 @@ def ask_removals(plan, obsolete):
     say("No longer installed:")
     for dst in found:
         say(f"  {dst}")
-    if ask("Remove them? [y/N]") != "y":
+    if ask("Remove them? [Y/n]") != "y":
         for dst in found:
             say(f"kept       {dst}")
         return
