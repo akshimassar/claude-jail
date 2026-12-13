@@ -77,6 +77,9 @@ Write to auto memory only when the user asks. Something that applies across proj
 (preferences, working habits, environment facts) doesn't go into a project's memory:
 propose it for the global CLAUDE.md instead, with the suggested text.
 
+When writing instructions, especially for agents, leave out details the reader can infer
+themselves. Give the reason behind an instruction when it isn't obvious.
+
 When manual user actions are required, consider the user's effort. Prefer a script that
 collects the information in one go, but don't exceed the boundaries by collecting
 unrelated information. Give a brief description of what the script does.

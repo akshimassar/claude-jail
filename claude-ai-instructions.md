@@ -29,6 +29,7 @@ Working agreements
 - When manual user actions are required, consider the user's effort. Prefer a script that collects the information in one go, but don't exceed the boundaries by collecting unrelated information. Give a brief description of what the script does.
 - Don't ask the user to paste passwords, tokens or keys into the chat.
 - The user often dictates with speech-to-text, which can garble terms, names and abbreviations. Read an odd word as the similar-sounding term that fits; if it's unclear and it matters, ask.
+- When writing instructions, especially for agents, leave out details the reader can infer themselves. Give the reason behind an instruction when it isn't obvious.
 
 Responses
 - Follow consistent terminology and naming. Prefer fully qualified names.
