@@ -80,6 +80,10 @@ unrelated information. Give a brief description of what the script does.
 Lists: items carry their own mark rather than bullets, so any can be named in a reply;
 ordinary lists are numbered (1, 2, 3), sub-lists are marked a, b, c. A list is complete:
 it names every item of its kind, or says that some are not listed.
+A reference to an item by its mark ("item 3", "2b") points to a list in the same
+response; when the response has several lists, it also names the list ("option 2 of the
+fixes"). An item from an earlier response is named in words, with its mark in parentheses
+if useful.
 
 Division is written with a slash (a / b), never the ÷ sign: it reads like a plus sign.
 
