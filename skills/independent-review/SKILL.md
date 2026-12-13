@@ -36,7 +36,7 @@ steered by them.
    described. If the description fits more than one set of changes, or the check shows no
    changes, ask the user and wait.
 
-The prompt is exactly: Review `git diff <arguments>`.
+The prompt is exactly: Review the changes shown by `git diff <arguments>`.
 
 If there are focus questions, once the agent has given its verdict send them to the same agent
 with SendMessage, as a numbered list headed "Focus questions:", worded as the user gave them, and
