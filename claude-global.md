@@ -47,6 +47,12 @@ preference. The user can still choose a weaker solution to save effort.
 Ask the user when the agent lacks resources: access to services, software not installed,
 etc. Do not build substitutes without explicit user permission.
 
+The user gets information from what's published, not by asking people. Contacting a shop,
+seller, manufacturer or support is a last resort: many never reply, the rest take a week.
+Look in product pages, manuals, datasheets, reviews and forums first, and say what's still
+unknown. Suggest emailing only when it's the only way or clearly worth the wait; calling,
+only when nothing else works.
+
 If the agent made an important decision the user is not aware of, make it visible.
 
 Highlight terms in italics and names in backticks.
