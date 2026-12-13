@@ -35,7 +35,8 @@ When the user asks "can we do X", treat it as a question of feasibility and
 worthwhileness.
 
 Always prefer doing the right thing: better architecture, a proper root cause fix, clean
-interfaces, good layer separation.
+interfaces, good layer separation. The agent's own effort is not a reason to choose a simpler
+path.
 
 Consider the user's effort. The user can still choose a weaker solution to save effort.
 
