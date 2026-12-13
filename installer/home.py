@@ -72,6 +72,7 @@ OBSOLETE = [
     ("extract.py", SKILLS + "/session-review"),
     ("find.js", SKILLS + "/session-review"),
     ("draft.js", SKILLS + "/session-review"),
+    ("SKILL.md", SKILLS + "/autonomous"),
     ("independent-code-review.md", H + "/.claude/agents"),
 ]
 

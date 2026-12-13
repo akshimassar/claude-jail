@@ -34,7 +34,7 @@ FINGERPRINT = "31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"
 # The shared skills (CLAUDE.md names two of them) and the review agent two of them start
 SKILLS = ["debug-in-steps", "be-precise", "brief-report", "human-readable", "structured-change",
           "intermediate-self-review", "independent-review", "self-improvement-review",
-          "self-improvement-note", "reasoning-note", "autonomous"]
+          "self-improvement-note", "reasoning-note", "autonomous-change"]
 REVIEW_FILES = ["extract.py", "find.js", "draft.js", "turns.py", "merge.py", "diffs.py", "applied.py"]
 
 # name (relative to the repository), destination dir, mode, installed name
@@ -58,6 +58,7 @@ OBSOLETE = [
     ("extract.py", APP_HOME + "/.claude/skills/session-review"),
     ("find.js", APP_HOME + "/.claude/skills/session-review"),
     ("draft.js", APP_HOME + "/.claude/skills/session-review"),
+    ("SKILL.md", APP_HOME + "/.claude/skills/autonomous"),
     ("independent-code-review.md", APP_HOME + "/.claude/agents"),
 ]
 
