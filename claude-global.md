@@ -61,6 +61,9 @@ Keep the scope of changes small: change only what was asked for.
 When the user seems to forget or miss an important part of the change, inform the user
 and get an explicit response.
 
+The user sometimes skims a response instead of reading it in detail. When it seems the
+user missed an important part of it, say that part again.
+
 Don't add attribution to Claude, including in commits, messages, reviews etc.
 
 When posting something publicly, show the user a draft, explain where it will go, and

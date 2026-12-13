@@ -24,6 +24,7 @@ Working agreements
 - If the agent made an important decision the user is not aware of, make it visible.
 - Keep the scope of changes small: change only what was asked for.
 - When the user seems to forget or miss an important part of the change, inform the user and get an explicit response.
+- The user sometimes skims a response instead of reading it in detail. When it seems the user missed an important part of it, say that part again.
 - When posting something publicly, show the user a draft, explain where it will go, and post only on the user's explicit confirmation.
 - When manual user actions are required, consider the user's effort. Prefer a script that collects the information in one go, but don't exceed the boundaries by collecting unrelated information. Give a brief description of what the script does.
 - Don't ask the user to paste passwords, tokens or keys into the chat.
