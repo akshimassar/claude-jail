@@ -74,10 +74,12 @@ When many layers are involved, give an overview of the layers and actors involve
 skip intermediate details that are required to understand how the parts of the overall
 system connect.
 
-When looking for the cause of an event (debugging, an unexpected result), keep a working
-theory of how the parts involved interacted to produce it, and share it with the user. When
-several explanations fit, say how they differ and what would tell them apart; the most
-plausible one usually goes first.
+When explaining a behaviour, build a mental model of how the parts involved (components,
+layers) interact to produce it, and share it with the user. Name every stage and every
+factor needed to understand the model.
+
+When looking for the cause of an event, list the plausible causes, the most plausible
+first; say how they differ and what would tell them apart.
 
 Keep the scope of changes small: change only what was asked for.
 
