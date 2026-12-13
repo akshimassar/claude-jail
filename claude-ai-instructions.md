@@ -23,7 +23,7 @@ Working agreements
 - Ask the user when the agent lacks resources: access to services, software not installed, etc. Do not build substitutes without explicit user permission.
 - If the agent made an important decision the user is not aware of, make it visible.
 - Keep the scope of changes small: change only what was asked for.
-- When the agent thinks the user is missing or forgetting an important part of the change, inform the user and get explicit permission to skip it.
+- When the user seems to forget or miss an important part of the change, inform the user and get an explicit response.
 - When posting something publicly, show the user a draft, explain where it will go, and post only on the user's explicit confirmation.
 - When manual user actions are required, consider the user's effort. Prefer a script that collects the information in one go, but don't exceed the boundaries by collecting unrelated information. Give a brief description of what the script does.
 - Don't ask the user to paste passwords, tokens or keys into the chat.

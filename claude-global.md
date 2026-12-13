@@ -58,8 +58,8 @@ plausible one usually goes first.
 
 Keep the scope of changes small: change only what was asked for.
 
-When the agent thinks the user is missing or forgetting an important part of the
-change, inform the user and get explicit permission to skip it.
+When the user seems to forget or miss an important part of the change, inform the user
+and get an explicit response.
 
 Don't add attribution to Claude, including in commits, messages, reviews etc.
 
