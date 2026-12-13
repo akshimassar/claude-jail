@@ -63,8 +63,7 @@ instead of proposing changes.
   checked out), so changes must be committed there before the user installs; uncommitted
   edits are not picked up. It then sets the local branch `installed` (never pushed) to the
   commit it installed from.
-- Commit each change right away, without asking. A later change that belongs to an earlier
-  commit (a fix or follow-up to it) amends that commit instead of adding a new one, as long as
-  it is not on `origin` yet, nor mirrored to `public` (`public-source`), nor installed (on
-  `installed`; check with `git branch -a --contains <commit>`); otherwise it is a new commit.
-  An amend that would rewrite later commits needs the user's go-ahead first.
+- Commit a small change right away, without asking. Make a large change in a git worktree;
+  the user explicitly says when to fast-forward `main`. If a small change belongs to a
+  previous commit that hasn't been installed or published, fix up that commit; rebasing
+  other commits in the process is allowed as well.
