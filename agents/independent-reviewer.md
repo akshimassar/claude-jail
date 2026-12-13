@@ -1,5 +1,5 @@
 ---
-name: independent-code-review
+name: independent-reviewer
 description: Reviews changes in the git repository of the current directory. Start it with exactly the prompt "Review the staged changes." for the staged changes, or "Review `git diff <args>`." (e.g. HEAD~2..HEAD, main...feature, abc123^!, optionally -- paths) for others, and nothing else. After its verdict, focus questions can be sent to it with SendMessage.
 tools: Read, Grep, Glob, Bash
 omitClaudeMd: true

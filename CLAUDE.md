@@ -44,14 +44,14 @@ instead of proposing changes.
   ("the agent" is Claude, as their opening line says); a change to such a part of claude-global.md
   goes into this file too, without asking.
 - Skills in `skills/<name>/SKILL.md` (with any files of their own next to it).
-  Each skill file is listed by hand in SKILLS (or REVIEW_FILES) of installer/desktop.py, which FILES of installer/home.py uses too (the app gets them and the independent-code-review agent in its own ~/.claude).
+  Each skill file is listed by hand in SKILLS (or REVIEW_FILES) of installer/desktop.py, which FILES of installer/home.py uses too (the app gets them and the independent-reviewer agent in its own ~/.claude).
 - Skills of the home setup only in `home-skills/<name>/SKILL.md`, listed in FILES of
   installer/home.py: bambulab-printers, planka, home-assistant. Each holds the helper usage
   and details of one system; claude-global.md keeps only the limits on using it (its
   "# Printers, Planka, Home Assistant") and names the skill.
 - Agents in `agents/<name>.md`, installed to ~/.claude/agents by the home install-claude.sh
   (hass-reviewer: reviews commits in the HA config clone, whose CLAUDE.md says when; the
-  home-assistant skill points to that CLAUDE.md; independent-code-review:
+  home-assistant skill points to that CLAUDE.md; independent-reviewer:
   the code step of the structured-change skill, and the independent-review skill, which passes it
   the changes to review as git diff arguments and any focus questions after its verdict).
 - Installed copies live in `~/local/bin`, `~/.config/firejail`, `~/.claude/CLAUDE.md` and `~/.claude/skills`.

@@ -175,8 +175,8 @@ Then:
 ### Step 5: Code
 
 1. Change the code according to the established architecture.
-2. Review by an independent agent: stage the changes and start the independent code review
-   agent (`independent-code-review`), which reviews them with a fresh context. On the verdict
+2. Review by an independent agent: stage the changes and start the independent reviewer agent
+   (`independent-reviewer`), which reviews them with a fresh context. On the verdict
    EDIT, look at the types of the defects found:
    1. If there is an architecture defect, present the findings to the user and wait for their
       decision.

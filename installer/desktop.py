@@ -48,7 +48,7 @@ FILES = [
     (f"skills/self-improvement-review/{f}", f"{APP_HOME}/.claude/skills/self-improvement-review", 0o644, f)
     for f in REVIEW_FILES
 ] + [
-    ("agents/independent-code-review.md", APP_HOME + "/.claude/agents", 0o644, "independent-code-review.md"),
+    ("agents/independent-reviewer.md", APP_HOME + "/.claude/agents", 0o644, "independent-reviewer.md"),
 ]
 
 # name, directory: files an earlier version installed, no longer used
@@ -58,6 +58,7 @@ OBSOLETE = [
     ("extract.py", APP_HOME + "/.claude/skills/session-review"),
     ("find.js", APP_HOME + "/.claude/skills/session-review"),
     ("draft.js", APP_HOME + "/.claude/skills/session-review"),
+    ("independent-code-review.md", APP_HOME + "/.claude/agents"),
 ]
 
 

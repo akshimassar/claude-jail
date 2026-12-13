@@ -4,7 +4,7 @@
 # firejail profile (claude-desktop.profile), ~/.config/xpra/xpra.conf and the app's global
 # CLAUDE.md (~/claude-desktop/home/.claude/CLAUDE.md: the sections of claude-global.md before its
 # "# Environment", then desktop/claude-desktop-global.md), the shared skills and the
-# independent-code-review agent (into the app's own ~/.claude). install-claude.sh does all this
+# independent-reviewer agent (into the app's own ~/.claude). install-claude.sh does all this
 # too; this script is for the app alone. The installer is the Python package installer/ (see
 # installer/desktop.py), run from a fresh clone: every question first (the files like
 # install-claude.sh asks them, the files no longer installed, the app's old versions), then

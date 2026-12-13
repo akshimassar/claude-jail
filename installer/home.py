@@ -59,7 +59,7 @@ FILES = [
     for s in ["bambulab-printers", "planka", "home-assistant"]
 ] + [
     ("agents/hass-reviewer.md", H + "/.claude/agents", 0o644, "hass-reviewer.md"),
-    ("agents/independent-code-review.md", H + "/.claude/agents", 0o644, "independent-code-review.md"),
+    ("agents/independent-reviewer.md", H + "/.claude/agents", 0o644, "independent-reviewer.md"),
 ]
 
 # name, directory: files an earlier version installed, no longer used
@@ -72,6 +72,7 @@ OBSOLETE = [
     ("extract.py", SKILLS + "/session-review"),
     ("find.js", SKILLS + "/session-review"),
     ("draft.js", SKILLS + "/session-review"),
+    ("independent-code-review.md", H + "/.claude/agents"),
 ]
 
 

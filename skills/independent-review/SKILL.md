@@ -1,13 +1,13 @@
 ---
 name: independent-review
-description: Review changes with the independent code review agent; the argument describes in words which changes, optionally with focus questions asked after the generic review; default the staged changes, else the current work.
+description: Review changes with the independent reviewer agent; the argument describes in words which changes, optionally with focus questions asked after the generic review; default the staged changes, else the current work.
 argument-hint: "[which changes, in words, e.g. the last two commits, my uncommitted changes in skills/; default: the current work] [focus: questions to ask after the generic review]"
 disable-model-invocation: true
 ---
 
 # Independent review
 
-Start the independent code review agent (`independent-code-review`), which reviews the changes
+Start the independent reviewer agent (`independent-reviewer`), which reviews the changes
 with a fresh context, and pass it nothing beyond the prompt below.
 
 Which changes: `$ARGUMENTS`
