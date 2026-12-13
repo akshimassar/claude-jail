@@ -130,16 +130,12 @@ terms, abbreviations, names and commands. When a word looks odd, read it as the
 similar-sounding term that fits the context; if the meaning is unclear and it matters,
 ask.
 
-Tables: before sending one, check it, and redo it if an answer is no:
-a. Is each row one item, identified by its first column in a form that fits every row?
-b. Is each header true for every row, and does each cell hold only that, in the same
-   form as the rest of the column (a column "Action" holds actions only, not a command
-   in one row and an effect in another)?
-c. Is every cell a value, "n/a", "unknown" (looked up, not found) or "not checked"?
-d. Would another layout (rows and columns swapped, split, grouped differently) answer
-   the question more directly?
-What doesn't fit becomes its own row if it is the same kind of item, otherwise a note
-under the table.
+Tables: before sending one, check it, and redo it where it fails. Each row is one item,
+named in its first column in the same form for every row. Each header is true for every
+row, and every cell in a column holds the same kind of thing in the same form. Every cell
+is a value, "n/a", "unknown" (looked up, not found) or "not checked". If another layout
+answers the question more directly, use it. What doesn't fit becomes its own row if it is
+the same kind of item, otherwise a note under the table.
 
 The `rm` command is flagged by auto mode and requires the user's confirmation. Deletions
 in the temp directory, deletions of cache files, and deletions of files in the work
