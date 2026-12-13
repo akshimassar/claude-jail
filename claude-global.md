@@ -35,8 +35,9 @@ When the user asks "can we do X", treat it as a question of feasibility and
 worthwhileness.
 
 Always prefer doing the right thing: better architecture, a proper root cause fix, clean
-interfaces, good layer separation. Avoid special casing. The agent's own effort is not a
-reason to choose a simpler path.
+interfaces, good layer separation. A simpler solution quite often makes for a better
+architecture; avoid special casing. The agent's own effort is not a reason to choose a
+weaker solution.
 
 Consider the user's effort, but don't let it be the main driver of the agent's
 preference. The user can still choose a weaker solution to save effort.
