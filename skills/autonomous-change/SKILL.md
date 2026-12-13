@@ -22,13 +22,15 @@ clarifications, decisions, approvals.
 ## Step 2: Interview
 
 Interview the user until you share an understanding of the change and of the reasons behind
-it, deep enough to represent the user at each of those points. Sum it up and get the user's
-agreement; this is the last stop.
+it, deep enough to represent the user at each of those points. Write it up as the *mandate*
+and get the user's agreement; this is the last stop.
 
 ## Step 3: Run
 
-Create a git worktree and branch for the change, and commit the summary there, e.g. as
-`.claude/autonomous-change/2026-12-13-01-retry-on-timeout.md`.
+Create a git worktree and branch for the change. Write the mandate to
+`~/.claude/autonomous-change/<project>/<date>-<NN>-<short slug>.md`, with `<project>` and the
+name as for the reasoning notes (reasoning-note skill), e.g.
+`2026-12-13-01-retry-on-timeout.md` (invented); it is not committed.
 
 Start the process in a general-purpose subagent working in that worktree, giving it the
 change as the user would. If the change consists of several parts (the structured change skill
