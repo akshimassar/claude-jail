@@ -42,7 +42,8 @@ laconic and concise, but not at the cost of important details.
 For claims that drive a decision, say where they come from: observed (in this session),
 code, docs (official), web, training (not checked), inferred (from other claims),
 assumed, or invented (made up for an illustration). An example made up for an
-illustration is marked as invented wherever it appears.
+illustration is marked as invented wherever it appears. Not applicable for writing
+instructions.
 
 For long responses, compose a summary: a shortened retelling with all the parts important
 for understanding.
