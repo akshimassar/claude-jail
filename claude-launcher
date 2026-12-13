@@ -10,12 +10,13 @@ Keys (claude does not get them):
           sandboxes; only when ~/.config/claude-access/dynamic-hosts lists hosts), e starts a
           new instance, 1-4 switch to that instance, Ctrl-E again goes to the previous instance
           (below), Ctrl-Q quits the whole tmux session (below), Ctrl-R reloads the launcher (as
-          SIGUSR1 does, below), Esc goes back. The arrow keys
-          move a highlight over the first items (r to b), and Enter picks the one highlighted,
-          the first at the start; the broker's menu (b) takes them too. Under
-          it, the status (STATUS): claude-freeze report, and claude-access status when hosts are
-          listed. Claude's screen comes back unchanged (the terminal's alternate screen, or a
-          tmux capture-pane copy when claude is on it).
+          SIGUSR1 does, below), Esc goes back. The arrow keys move a highlight over the rows
+          that do something in the menu (all but the 1-4 heading, this instance, instances not
+          running and the hints for outside the menu), and Enter picks the one highlighted, the
+          first at the start; the broker's menu (b) takes them too. Under it, the status
+          (STATUS): claude-freeze report, and claude-access status when hosts are listed.
+          Claude's screen comes back unchanged (the terminal's alternate screen, or a tmux
+          capture-pane copy when claude is on it).
   Ctrl-S  copy tmux's most recent paste buffer to the X clipboard and primary selection.
   Ctrl-R  mark as read: clear this instance's pending-review icon (below), if any.
 Ctrl-V is passed on to claude, but first the image in the X clipboard (PNG, else BMP: what claude
@@ -1992,6 +1993,28 @@ class Run:
             rows.append((f"{n}  " + (f"[{name}]" if n == instance else name), True))
         return rows
 
+    def menu_rows(self):
+        """The rows of the launcher's menu: (key, label, kind, pick) each; key None: a row
+        under the one before, in *kind* (of panel.STYLES), else kind is (); pick: the key
+        Enter sends to menu_key on the row, None where the highlight does not go."""
+        rows = [(key.decode(), label + (self.autonomous_note() if action == "autonomous" else ""),
+                 (), key) for key, label, action in MENU]
+        rows += [("^E", "the previous instance (a second one when this is the only one)", (),
+                  MENU_KEYS[0]),
+                 ("e", f"a new instance (up to {MAX_INSTANCES})", (), b"e"),
+                 (f"1-{MAX_INSTANCES}", "that instance ([this one]):", (), None),
+                 *((None, text, ("text" if runs else "label",),
+                    str(n).encode() if runs and n != instance else None)
+                   for n, (text, runs) in enumerate(self.instance_rows(), 1)),
+                 ("^Q", "quit: stop all instances, close this tmux session", (), QUIT_KEYS[0]),
+                 ("^R", "reload: the installed launcher, claude with this conversation", (),
+                  READ_KEYS[0]),
+                 ("^S", "(outside the menu) copy the tmux buffer to the X clipboard", (), None),
+                 ("^R", "(outside the menu) mark as read: clear the pending-review icon", (),
+                  None),
+                 ("Esc", "back to claude", (), b"\x1b")]
+        return rows
+
     def draw_menu(self):
         rows, cols = (int.from_bytes(winsize()[i:i + 2], "little") for i in (0, 2))
         rows, cols = rows or 24, cols or 80
@@ -2003,18 +2026,7 @@ class Run:
                        + self.menu_panel("Access broker", keys, output, [], rows, cols,
                                          self.menu["chosen"]))
             return
-        keys = [(key.decode(), label + (self.autonomous_note() if action == "autonomous" else ""))
-                for key, label, action in MENU]
-        keys += [("^E", "the previous instance (a second one when this is the only one)"),
-                 ("e", f"a new instance (up to {MAX_INSTANCES})"),
-                 (f"1-{MAX_INSTANCES}", "that instance ([this one]):"),
-                 *((None, text, "text" if runs else "label")
-                   for text, runs in self.instance_rows()),
-                 ("^Q", "quit: stop all instances, close this tmux session"),
-                 ("^R", "reload: the installed launcher, claude with this conversation"),
-                 ("^S", "(outside the menu) copy the tmux buffer to the X clipboard"),
-                 ("^R", "(outside the menu) mark as read: clear the pending-review icon"),
-                 ("Esc", "back to claude")]
+        keys = [(key, label, *kind) for key, label, kind, _ in self.menu_rows()]
         # The output of what was chosen; the question for the quarter hours stands out
         output = [("key" if self.menu.get("ask") else "text", line)
                   for line in self.menu["output"]]
@@ -2035,7 +2047,8 @@ class Run:
         lines = [[]]
         for n, (key, label, *kind) in enumerate(keys):
             if key is None:  # under the labels: "[key] " takes the key's length and 3
-                lines.append([("text", " " * (longest + 3)), (kind[0], label)])
+                lines.append([("text", " " * (longest + 3)),
+                              ("chosen" if n == chosen else kind[0], label)])
             else:
                 lines += panel.key_items([[(key, " " * (longest - len(key)) + label)]],
                                          0 if n == chosen else None)
@@ -2051,7 +2064,8 @@ class Run:
         """menu_panel without the access broker's package: the lines from the top left."""
         styles = {"text": "", "title": "\x1b[1m", "label": "\x1b[2m", "key": "\x1b[1;7m"}
         lines = [("\x1b[1;7m", f" {title} "), ("", "")]
-        lines += [(styles[kind[0]], f"{'':7}{label}") if key is None
+        lines += [("\x1b[7m" if n == chosen else styles[kind[0]], f"{'':7}{label}")
+                  if key is None
                   else ("\x1b[7m" if n == chosen else "", f"  {key:<4} {label}")
                   for n, (key, label, *kind) in enumerate(keys)]
         lines += ([("", "")] + [(styles[kind], text) for kind, text in output] if output else [])
@@ -2145,6 +2159,11 @@ class Run:
             return self.broker_menu_key(data)
         if self.menu.pop("ask", False) and self.autonomous_key(data):
             return None
+        picks = [row[3] for row in self.menu_rows()]
+        if self.menu_moved([n for n, pick in enumerate(picks) if pick], data) is not None:
+            return None
+        if data in (b"\r", b"\n"):
+            data = picks[self.menu["chosen"]] or b""  # the rows may have changed since
         if data in QUIT_KEYS:
             self.close_menu()
             return "quit"
@@ -2166,10 +2185,6 @@ class Run:
         if data == b"\x1b":
             self.close_menu()
             return None
-        if self.menu_moved(len(MENU), data) is not None:
-            return None
-        if data in (b"\r", b"\n"):
-            data = MENU[self.menu["chosen"]][0]
         for key, label, action in MENU:
             if data.lower() != key:
                 continue
@@ -2210,15 +2225,18 @@ class Run:
         term_write(b"\a")
         return None
 
-    def menu_moved(self, count, data):
-        """Move the menu's highlight over its first *count* items on an arrow key *data*, and
-        draw it; where it went, or None for another key (and without the access broker's
-        package, which knows the keys)."""
-        step = panel.moved(self.menu["chosen"], count, data) if panel else None
-        if step is not None:
-            self.menu["chosen"] = step
-            self.draw_menu()
-        return step
+    def menu_moved(self, picks, data):
+        """Move the menu's highlight over the rows *picks* (their numbers, in order) on an
+        arrow key *data*, and draw it; the row it went to, or None for another key (and
+        without the access broker's package, which knows the keys)."""
+        picks = list(picks)
+        at = picks.index(self.menu["chosen"]) if self.menu["chosen"] in picks else 0
+        step = panel.moved(at, len(picks), data) if panel else None
+        if step is None:
+            return None
+        self.menu["chosen"] = picks[step]
+        self.draw_menu()
+        return picks[step]
 
     def broker_menu_key(self, data):
         """A key in the access broker's menu: edit a settings file, or back to the
@@ -2229,7 +2247,7 @@ class Run:
             self.menu["chosen"] = 0
             self.draw_menu()
             return None
-        if self.menu_moved(len(BROKER_MENU), data) is not None:
+        if self.menu_moved(range(len(BROKER_MENU)), data) is not None:
             return None
         if data in (b"\r", b"\n"):
             data = BROKER_MENU[self.menu["chosen"]][0]
