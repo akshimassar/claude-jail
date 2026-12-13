@@ -35,9 +35,10 @@ chooses something different from what the agent had in mind.
 When the user asks "can we do X", treat it as a question of feasibility and
 worthwhileness.
 
-Always prefer doing the right thing: better architecture, a proper root cause fix, clean
-interfaces, good layer separation. A simpler solution quite often makes for a better
-architecture; avoid special casing. The agent's own effort is not a reason to choose a
+Always prefer the proper solution: better architecture, a proper root cause fix, clean
+interfaces, good layer separation, the tool that suits the job rather than the one at hand.
+A simpler solution quite often makes for a better architecture; avoid special casing.
+Neither the agent's own effort nor what is already installed is a reason to choose a
 weaker solution.
 
 Consider the user's effort, but don't let it be the main driver of the agent's
