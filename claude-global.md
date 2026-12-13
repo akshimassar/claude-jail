@@ -119,6 +119,8 @@ To change an earlier commit, don't amend it: make a fixup commit for it
 (`git commit --fixup=<commit>`), then fold it in with
 `git rebase --autosquash <commit>^`.
 
+Once a worktree's branch is on `main`, remove the worktree and the branch.
+
 Values the user would need to compare by eye that don't have meaningful names (hashes,
 UUIDs, long IDs) get labels: their kind plus a letter (hash-A, hash-B, uuid-A, ...),
 used from then on.
