@@ -105,9 +105,10 @@ spaces, then the name, ending STATUS_MARGIN columns short of claude's width when
 with …. When it does not fit, the name is cut with … (at least one space before it), and left
 out when not even its first character fits. The launcher keeps the latest status's name on its
 pane (pane option PANE_NAME), none when it has none, and clears it when claude exits or
-restarts. In the menu, first, under 1-4 (not shown as a key), a row for each instance number, in order:
-the number as a key and the instance's name (cut with … at MENU_NAME_MAX cells; "(no name)"
-without one), in square brackets for this one; or "(not running)", the whole row dimmed.
+restarts. In the menu, first, under 1-4 (not shown as a key), a row for each instance number, in
+order, indented under the labels: the number as a key and the instance's name (cut with … at
+MENU_NAME_MAX cells; "(no name)" without one); this one plain, not as a key, its name in square
+brackets; or "(not running)", the whole row dimmed.
 
 Pending review: Claude Code hooks (settings.json: Stop, StopFailure, PermissionRequest,
 PreToolUse for AskUserQuestion, and UserPromptSubmit for the QUIET rule above) send their JSON
@@ -2002,26 +2003,25 @@ class Run:
         return rows
 
     def menu_rows(self):
-        """The rows of the launcher's menu: (key, label, kind, pick) each; kind () for a key
-        row as usual, else (a kind of panel.STYLES,): the whole row in it, the key too (not
+        """The rows of the launcher's menu: (key, label, kind, pick, under) each; kind None for
+        a key row as usual, else a kind of panel.STYLES: the whole row in it, the key too (not
         as a key); pick: the key Enter sends to menu_key on the row, None where the highlight
-        does not go."""
-        rows = [(f"1-{MAX_INSTANCES}", "that instance ([this one]):", ("text",), None),
-                *((str(n), text, () if runs else ("label",),
-                   str(n).encode() if runs and n != instance else None)
+        does not go; under: the row is indented under the labels of the one before."""
+        rows = [(f"1-{MAX_INSTANCES}", "that instance ([this one]):", "text", None, False),
+                *((str(n), text,
+                   None if runs and n != instance else "text" if runs else "label",
+                   str(n).encode() if runs and n != instance else None, True)
                   for n, text, runs in self.instance_rows())]
         rows += [(key.decode(), label + (self.autonomous_note() if action == "autonomous" else ""),
-                  (), key) for key, label, action in MENU]
-        rows += [("^E", "the previous instance (a second one when this is the only one)", (),
-                  MENU_KEYS[0]),
-                 ("e", f"a new instance (up to {MAX_INSTANCES})", (), b"e"),
-                 ("^Q", "quit: stop all instances, close this tmux session", (), QUIT_KEYS[0]),
-                 ("^R", "reload: the installed launcher, claude with this conversation", (),
-                  READ_KEYS[0]),
-                 ("^S", "(outside the menu) copy the tmux buffer to the X clipboard", (), None),
-                 ("^R", "(outside the menu) mark as read: clear the pending-review icon", (),
-                  None),
-                 ("Esc", "back to claude", (), b"\x1b")]
+                  None, key, False) for key, label, action in MENU]
+        rows += [(key, label, None, pick, False) for key, label, pick in [
+            ("^E", "the previous instance (a second one when this is the only one)", MENU_KEYS[0]),
+            ("e", f"a new instance (up to {MAX_INSTANCES})", b"e"),
+            ("^Q", "quit: stop all instances, close this tmux session", QUIT_KEYS[0]),
+            ("^R", "reload: the installed launcher, claude with this conversation", READ_KEYS[0]),
+            ("^S", "(outside the menu) copy the tmux buffer to the X clipboard", None),
+            ("^R", "(outside the menu) mark as read: clear the pending-review icon", None),
+            ("Esc", "back to claude", b"\x1b")]]
         return rows
 
     def first_pick(self):
@@ -2039,7 +2039,7 @@ class Run:
                        + self.menu_panel("Access broker", keys, output, [], rows, cols,
                                          self.menu["chosen"]))
             return
-        keys = [(key, label, *kind) for key, label, kind, _ in self.menu_rows()]
+        keys = [(key, label, kind, under) for key, label, kind, _, under in self.menu_rows()]
         # The output of what was chosen; the question for the quarter hours stands out
         output = [("key" if self.menu.get("ask") else "text", line)
                   for line in self.menu["output"]]
@@ -2053,18 +2053,24 @@ class Run:
     @staticmethod
     def menu_panel(title, keys, output, status, rows, cols, chosen, least=(0, 0)):
         """A menu in the access broker's style (panel): a box at the centre with *title*, the
-        *keys* ((key, label) each, the one *chosen* highlighted, or (key, label, kind): the
-        row in a kind of panel.STYLES, its key not as a key) and the *output* and *status*
+        *keys* ((key, label) each, the one *chosen* highlighted, or (key, label, kind, under):
+        kind None or a kind of panel.STYLES, the whole row in it, its key not as a key; under:
+        the row indented under the labels of the one before) and the *output* and *status*
         lines ((kind, text) each), drawn on a terminal of *rows* by *cols*; the box at least
         *least* (columns, lines, the frame included) where the terminal has room."""
         longest = max(len(key) for key, *_ in keys)  # the labels in one column
         lines = [[]]
-        for n, (key, label, *kind) in enumerate(keys):
-            label = " " * (longest - len(key)) + label
+        for n, (key, label, *rest) in enumerate(keys):
+            kind, under = (rest + [None, False])[:2]
+            # under the labels: "[key] " takes the key's length and 3
+            indent = [("text", " " * (longest + 3))] if under else []
+            if not under:
+                label = " " * (longest - len(key)) + label
             if kind and n != chosen:
-                lines.append([(kind[0], f"[{key}] {label}")])
+                lines.append(indent + [(kind, f"[{key}] {label}")])
             else:
-                lines += panel.key_items([[(key, label)]], 0 if n == chosen else None)
+                lines += [indent + line for line in
+                          panel.key_items([[(key, label)]], 0 if n == chosen else None)]
         if output:
             lines += [[]] + [[line] for line in output]
         if status:
@@ -2078,9 +2084,9 @@ class Run:
         """menu_panel without the access broker's package: the lines from the top left."""
         styles = {"text": "", "title": "\x1b[1m", "label": "\x1b[2m", "key": "\x1b[1;7m"}
         lines = [("\x1b[1;7m", f" {title} "), ("", "")]
-        lines += [("\x1b[7m" if n == chosen else styles[kind[0]] if kind else "",
-                   f"  {key:<4} {label}")
-                  for n, (key, label, *kind) in enumerate(keys)]
+        lines += [("\x1b[7m" if n == chosen else styles[kind] if kind else "",
+                   f"{'':7}{key}  {label}" if under else f"  {key:<4} {label}")
+                  for n, (key, label, kind, under) in enumerate(keys)]
         lines += ([("", "")] + [(styles[kind], text) for kind, text in output] if output else [])
         lines += ([("", "")] + [(styles[kind], text) for kind, text in status] if status else [])
         return "".join(f"\x1b[{n + 1};1H{style}{text[:cols]}\x1b[0m"
