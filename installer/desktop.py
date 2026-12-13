@@ -22,7 +22,7 @@ import tempfile
 from pathlib import Path
 
 from . import core
-from .core import ask, say
+from .core import ask, header, say
 
 DEST = os.environ.get("CLAUDE_DESKTOP_DIR", core.HOME + "/claude-desktop/install")
 APP_HOME = core.HOME + "/claude-desktop/home"
@@ -111,8 +111,7 @@ def ask_old_versions(plan, tree):
     old = older_versions(version)
     if not old:
         return
-    say()
-    say(f"=== Claude desktop app: older versions {' '.join(old)}")
+    header(f"Claude desktop app: older versions {' '.join(old)}")
     if ask(f"Remove them from {DEST}? [y/N]") != "y":
         return
 

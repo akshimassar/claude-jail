@@ -18,7 +18,7 @@ import subprocess
 import tempfile
 
 from . import core, desktop, files, settings
-from .core import say
+from .core import header, say
 
 B, F, H = core.BIN_DIR, core.FJ_DIR, core.HOME
 SKILLS = H + "/.claude/skills"
@@ -134,8 +134,7 @@ def main(repo, tree):
             plan.apply()
             core.prune_backups()
             desktop.check_network_lists()
-            say()
-            say("=== Claude desktop app")
+            header("Claude desktop app")
             try:
                 desktop.install_app(tree)
             except (OSError, RuntimeError, subprocess.CalledProcessError) as e:

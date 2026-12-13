@@ -22,8 +22,30 @@ class Declined(Exception):
     """A file question was declined: the install stops."""
 
 
+# Whether the last line written is blank, so that blank lines do not pile up
+_blank = False
+
+
 def say(text=""):
+    """TEXT as a line; an empty one only when the last line is not blank already"""
+    global _blank
+    if not text and _blank:
+        return
     print(text, flush=True)
+    _blank = not text
+
+
+def other_output():
+    """Another program wrote to the terminal: its last line is not blank."""
+    global _blank
+    _blank = False
+
+
+def header(text):
+    """A section header, with a blank line before and after it"""
+    say()
+    say(f"=== {text}")
+    say()
 
 
 def warn(text):
@@ -34,6 +56,7 @@ def ask(prompt):
     """The answer to PROMPT, lower case; end of input counts as n."""
     sys.stdout.write(prompt + " ")
     sys.stdout.flush()
+    other_output()
     line = sys.stdin.readline()
     return line.strip().lower() if line else "n"
 
@@ -62,6 +85,7 @@ def show_diff(old_label, new_label, old, new):
         p.wait()
     else:
         subprocess.run(diff[:1] + ["--color=always"] + diff[1:])
+    other_output()
 
 
 def show_text_diff(old_label, new_label, old_text, new_text):
@@ -205,8 +229,7 @@ def run(ask_phase, apply_phase, stopped):
     except KeyboardInterrupt:
         warn("\nInterrupted: nothing installed")
         return 130
-    say()
-    say("=== Installing")
+    header("Installing")
     try:
         apply_phase(plan)
     except KeyboardInterrupt:

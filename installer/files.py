@@ -24,7 +24,7 @@ import subprocess
 from pathlib import Path
 
 from . import core
-from .core import ask, say, show_path
+from .core import ask, header, say, show_path
 
 
 def strip_in(name):
@@ -102,27 +102,28 @@ def sort(table, tree, old=None, from_=None):
 
 def show_updated(updated, tree, old, from_, was):
     """The updated files: the commits that change them, the rest as a line each"""
-    say()
     # The names for git: the files' own and, for those renamed, their old ones
     paths = [f.name for f in updated] + [was[f.name] for f in updated if f.name in was]
     covered = []
     if old:
         covered = core.git(tree, "diff", "--name-only", from_, "HEAD", "--", *paths).splitlines()
     if not old:
-        say("=== Files that differ from their installed copies")
+        header("Files that differ from their installed copies")
     elif not covered:
-        say("=== Files to install")
+        header("Files to install")
     else:
         ancestor = subprocess.run(["git", "-C", str(tree), "merge-base", "--is-ancestor", from_, "HEAD"],
                                   capture_output=True).returncode == 0
         if ancestor:
-            say("=== Commits since the last install that change the files it installs")
+            header("Commits since the last install that change the files it installs")
             subprocess.run(["git", "-C", str(tree), "log", f"{from_}..HEAD", "--", *paths])
-            say("=== The files they change")
+            core.other_output()
+            header("The files they change")
         else:
             short = core.git(tree, "rev-parse", "--short", from_)
-            say(f"=== Changes since the last install ({short}, not an ancestor of this commit)")
+            header(f"Changes since the last install ({short}, not an ancestor of this commit)")
         subprocess.run(["git", "-C", str(tree), "diff", "--stat", from_, "HEAD", "--", *paths])
+        core.other_output()
     # The log covers a file it names whose content changes.
     others = [stat_line(f.dst, f.src, f.mode) for f in updated
               if not (f.name in covered and not core.same_content(f.src, f.dst))]
@@ -144,7 +145,7 @@ def ask_files(plan, table, tree, old=None, from_=None):
             if answer == "d":
                 for f in updated:
                     m = core.mode_change(f.dst, f.mode)
-                    say(f"=== {show_path(f.dst)}" + (f" ({m})" if m else ""))
+                    header(f"{show_path(f.dst)}" + (f" ({m})" if m else ""))
                     if not (os.path.exists(f.dst) and core.same_content(f.dst, f.src)):
                         core.show_diff(f.dst, f.name, f.dst, f.src)
             elif answer == "y":
@@ -158,8 +159,7 @@ def ask_files(plan, table, tree, old=None, from_=None):
                 raise core.Declined(n)
     for f in changed:
         dst = show_path(f.dst)
-        say()
-        say(f"=== {dst} (from {f.name}): changed outside the repo since the last install")
+        header(f"{dst} (from {f.name}): changed outside the repo since the last install")
         while True:
             answer = ask(f"Replace {dst} with {f.name}? [y/N/d=show the diff]")
             if answer == "d":
