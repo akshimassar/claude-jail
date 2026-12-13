@@ -174,23 +174,28 @@ class Plan:
 
 
 def ask_removals(plan, obsolete):
-    """Ask about each (name, directory) in OBSOLETE that exists: files an earlier version
-    installed, no longer used. y removes it, kept as a backup."""
-    for name, directory in obsolete:
-        dst = f"{directory}/{name}"
-        if not os.path.lexists(dst):
-            continue
-        say()
-        if ask(f"Remove {dst} (no longer installed)? [y/N]") != "y":
+    """Ask once about all (name, directory) in OBSOLETE that exist: files an earlier version
+    installed, no longer used. y removes them, each kept as a backup."""
+    found = [f"{directory}/{name}" for name, directory in obsolete
+             if os.path.lexists(f"{directory}/{name}")]
+    if not found:
+        return
+    say()
+    say("No longer installed:")
+    for dst in found:
+        say(f"  {dst}")
+    if ask("Remove them? [y/N]") != "y":
+        for dst in found:
             say(f"kept       {dst}")
-            continue
+        return
 
-        def remove(dst=dst):
+    def remove():
+        for dst in found:
             bak = backup_path(dst)
             shutil.move(dst, bak)
             os.chmod(bak, file_mode(bak) & ~0o111)
             say(f"removed    {dst} (backup {bak})")
-        plan.add(remove)
+    plan.add(remove)
 
 
 def git(tree, *args, check=True):
