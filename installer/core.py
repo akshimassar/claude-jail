@@ -53,7 +53,8 @@ def warn(text):
 
 
 def ask(prompt):
-    """The answer to PROMPT, lower case; end of input counts as n."""
+    """The answer to PROMPT, lower case, after a blank line; end of input counts as n."""
+    say()
     sys.stdout.write(prompt + " ")
     sys.stdout.flush()
     other_output()
