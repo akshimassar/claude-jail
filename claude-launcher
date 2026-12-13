@@ -13,8 +13,10 @@ Keys (claude does not get them):
           SIGUSR1 does, below), Esc goes back. The arrow keys move a highlight over the rows
           that do something in the menu (all but the 1-4 heading, this instance, instances not
           running and the hints for outside the menu), and Enter picks the one highlighted, the
-          first at the start; the broker's menu (b) takes them too. Under it, the status
-          (STATUS): claude-freeze report, and claude-access status when hosts are listed.
+          first such at the start; the broker's menu (b) takes them too. Under it, the status
+          (STATUS): claude-freeze report, and claude-access status when hosts are listed. The
+          box opens at least MENU_SIZE (as far as the terminal has room), so that the status,
+          read meanwhile, mostly fits without a resize.
           Claude's screen comes back unchanged (the terminal's alternate screen, or a tmux
           capture-pane copy when claude is on it).
   Ctrl-S  copy tmux's most recent paste buffer to the X clipboard and primary selection.
@@ -103,7 +105,7 @@ spaces, then the name, ending STATUS_MARGIN columns short of claude's width when
 with …. When it does not fit, the name is cut with … (at least one space before it), and left
 out when not even its first character fits. The launcher keeps the latest status's name on its
 pane (pane option PANE_NAME), none when it has none, and clears it when claude exits or
-restarts. In the menu, under 1-4 (not shown as a key), a row for each instance number, in order:
+restarts. In the menu, first, under 1-4 (not shown as a key), a row for each instance number, in order:
 the number as a key and the instance's name (cut with … at MENU_NAME_MAX cells; "(no name)"
 without one), in square brackets for this one; or "(not running)", the whole row dimmed.
 
@@ -1143,6 +1145,10 @@ PANE_NAME = "@claude-session-name"
 STATUS_MARGIN = 4
 # In the menu, the session names are cut to this many cells
 MENU_NAME_MAX = 40
+# The least size of the Ctrl-E menu's box, frame included (columns, lines), so that the status,
+# which comes later, mostly fits without a resize: the box with a dozen sandboxes in the status
+# (123 by 33) and 15% more
+MENU_SIZE = (141, 38)
 # The session name's style in the status line: bright white, not dimmed
 NAME_STYLE = "\x1b[22;97m"
 # The icon for each hook event, as hook_event_name gives it; for PreToolUse, by tool_name
@@ -1963,9 +1969,10 @@ class Run:
         else:
             saved = None
             term_write(b"\x1b[?1049h")
-        self.menu = {"saved": saved, "output": [], "status": None, "chosen": 0,
+        self.menu = {"saved": saved, "output": [], "status": None,
                      "instances": (instance_names() if tmux_pane
                                    else {instance: self.session_name})}
+        self.menu["chosen"] = self.first_pick()
         self.draw_menu()
         self.read_status()
 
@@ -1999,15 +2006,15 @@ class Run:
         row as usual, else (a kind of panel.STYLES,): the whole row in it, the key too (not
         as a key); pick: the key Enter sends to menu_key on the row, None where the highlight
         does not go."""
-        rows = [(key.decode(), label + (self.autonomous_note() if action == "autonomous" else ""),
-                 (), key) for key, label, action in MENU]
+        rows = [(f"1-{MAX_INSTANCES}", "that instance ([this one]):", ("text",), None),
+                *((str(n), text, () if runs else ("label",),
+                   str(n).encode() if runs and n != instance else None)
+                  for n, text, runs in self.instance_rows())]
+        rows += [(key.decode(), label + (self.autonomous_note() if action == "autonomous" else ""),
+                  (), key) for key, label, action in MENU]
         rows += [("^E", "the previous instance (a second one when this is the only one)", (),
                   MENU_KEYS[0]),
                  ("e", f"a new instance (up to {MAX_INSTANCES})", (), b"e"),
-                 (f"1-{MAX_INSTANCES}", "that instance ([this one]):", ("text",), None),
-                 *((str(n), text, () if runs else ("label",),
-                    str(n).encode() if runs and n != instance else None)
-                   for n, text, runs in self.instance_rows()),
                  ("^Q", "quit: stop all instances, close this tmux session", (), QUIT_KEYS[0]),
                  ("^R", "reload: the installed launcher, claude with this conversation", (),
                   READ_KEYS[0]),
@@ -2016,6 +2023,10 @@ class Run:
                   None),
                  ("Esc", "back to claude", (), b"\x1b")]
         return rows
+
+    def first_pick(self):
+        """The first row of the launcher's menu the highlight goes to."""
+        return next(n for n, row in enumerate(self.menu_rows()) if row[3])
 
     def draw_menu(self):
         rows, cols = (int.from_bytes(winsize()[i:i + 2], "little") for i in (0, 2))
@@ -2035,16 +2046,17 @@ class Run:
         status = self.status_lines(cols - 4 if panel else cols)  # a panel's frame takes 4
         term_write(f"\x1b[0m\x1b[2J\x1b[?25l".encode() + (
             self.menu_panel("claude launcher", keys, output, status, rows, cols,
-                            self.menu["chosen"]) if panel
+                            self.menu["chosen"], MENU_SIZE) if panel
             else self.menu_plain("claude launcher", keys, output, status, rows, cols,
                                  self.menu["chosen"])))
 
     @staticmethod
-    def menu_panel(title, keys, output, status, rows, cols, chosen):
+    def menu_panel(title, keys, output, status, rows, cols, chosen, least=(0, 0)):
         """A menu in the access broker's style (panel): a box at the centre with *title*, the
         *keys* ((key, label) each, the one *chosen* highlighted, or (key, label, kind): the
         row in a kind of panel.STYLES, its key not as a key) and the *output* and *status*
-        lines ((kind, text) each), drawn on a terminal of *rows* by *cols*."""
+        lines ((kind, text) each), drawn on a terminal of *rows* by *cols*; the box at least
+        *least* (columns, lines, the frame included) where the terminal has room."""
         longest = max(len(key) for key, *_ in keys)  # the labels in one column
         lines = [[]]
         for n, (key, label, *kind) in enumerate(keys):
@@ -2057,7 +2069,8 @@ class Run:
             lines += [[]] + [[line] for line in output]
         if status:
             lines += [[]] + [[line] for line in status]
-        width = min(cols, max(panel.line_width(line) for line in lines) + 4)
+        lines += [[]] * (min(least[1], rows) - 2 - len(lines))  # the frame takes 2
+        width = min(cols, max([least[0] - 4] + [panel.line_width(line) for line in lines]) + 4)
         return panel.centred(panel.panel(title, "", lines, width), rows, cols)
 
     @staticmethod
@@ -2244,7 +2257,7 @@ class Run:
         if data == b"\x1b":
             self.menu["broker"] = False
             self.menu["output"] = []
-            self.menu["chosen"] = 0
+            self.menu["chosen"] = self.first_pick()
             self.draw_menu()
             return None
         if self.menu_moved(range(len(BROKER_MENU)), data) is not None:
