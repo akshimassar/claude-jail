@@ -6,6 +6,7 @@ import pytest
 
 from access_broker.box import (CURSOR_OFF, QUIET, SYNC_OFF, SYNC_ON, WIDTH, Overlay, answer_key,
                                box_lines, box_rows, entry_lines, input_keys, tokens)
+from access_broker import panel
 from access_broker.panel import cells
 
 # Prompts as the broker gives them: for a new rule, and for a call an ask rule decides on
@@ -444,9 +445,16 @@ def test_a_long_text_shows_the_rows_around_the_cursor():
 # --- the highlight, Enter and Esc ---------------------------------------------------
 
 
+def chosen(key, label):
+    """The answer *key* as the box draws it highlighted: an arrow, then the key."""
+    style = panel.STYLE.decode()
+    return (f"{style}{panel.STYLES['key'].decode()}>{style} {style}{panel.STYLES['chosen'].decode()}"
+            f"[{key}]{style} {label}")
+
+
 def test_enter_answers_with_the_first_answer_highlighted_at_first():
     out = overlay()
-    assert "\x1b[7m[p] allow in this project" in out.paint().decode()
+    assert chosen("p", "allow in this project") in out.paint().decode()
     assert out.answer_key(b"\r") == ("p", None)
 
 
@@ -460,7 +468,7 @@ def test_the_arrow_keys_move_the_highlight_and_stop_at_the_ends():
     out = overlay(CALL)
     for _ in range(5):
         out.answer_key(b"\x1b[B")
-    assert "\x1b[7m[x] deny" in out.paint().decode() and out.answer_key(b"\r") == ("x", None)
+    assert chosen("x", "deny") in out.paint().decode() and out.answer_key(b"\r") == ("x", None)
 
 
 def test_esc_denies():

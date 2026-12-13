@@ -9,7 +9,7 @@ STYLE = b"\x1b[0;38;5;255;48;5;236m"
 Line = list[tuple[str, str]]
 # The styles by what a part is, on top of STYLE
 STYLES = {"text": b"", "frame": b"", "title": b"\x1b[1m", "label": b"\x1b[2m",
-          "key": b"\x1b[1;38;5;220m", "chosen": b"\x1b[7m",
+          "key": b"\x1b[1;38;5;220m", "chosen": b"\x1b[1;38;5;220;7m",
           "cursor": b"\x1b[7m"}
 # The keys that move the highlight over a list of items: up (or left), down (or right); plain,
 # or in the cursor keys' application mode
@@ -121,11 +121,14 @@ def panel(title: str, right: str, lines: list[Line], width: int) -> list[Line]:
 
 
 def key_items(rows: list[list[tuple[str, str]]], chosen: int | None = None) -> list[Line]:
-    """Rows of (key, label) as lines of "[key] label" items, in columns where a row has
-    more than one; the item *chosen* (counted across the rows) highlighted."""
+    """Rows of (key, label) as lines of "  [key] label" items, in columns where a row has
+    more than one; the item *chosen* (counted across the rows) as "> [key] label", its key
+    highlighted."""
     numbers = iter(range(sum(len(row) for row in rows)))
-    items = [[[("key", f"[{key}]"), ("text", f" {label}")] if next(numbers) != chosen
-              else [("chosen", f"[{key}] {label}")] for key, label in row]
+    items = [[[("text", "  "), ("key", f"[{key}]"), ("text", f" {label}")]
+              if next(numbers) != chosen
+              else [("key", ">"), ("text", " "), ("chosen", f"[{key}]"), ("text", f" {label}")]
+              for key, label in row]
              for row in rows]
     columns = {}
     for row in items:

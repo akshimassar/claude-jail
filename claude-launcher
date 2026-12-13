@@ -2062,12 +2062,12 @@ class Run:
         lines = [[]]
         for n, (key, label, *rest) in enumerate(keys):
             kind, under = (rest + [None, False])[:2]
-            # under the labels: "[key] " takes the key's length and 3
-            indent = [("text", " " * (longest + 3))] if under else []
+            # under the labels: "  [key] " takes the key's length and 5
+            indent = [("text", " " * (longest + 5))] if under else []
             if not under:
                 label = " " * (longest - len(key)) + label
             if kind and n != chosen:
-                lines.append(indent + [(kind, f"[{key}] {label}")])
+                lines.append(indent + [(kind, f"  [{key}] {label}")])
             else:
                 lines += [indent + line for line in
                           panel.key_items([[(key, label)]], 0 if n == chosen else None)]
