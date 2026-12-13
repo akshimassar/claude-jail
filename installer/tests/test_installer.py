@@ -1,0 +1,182 @@
+"""Tests of the installer: python3 -m pytest installer/tests (from the repository)."""
+import io
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from installer import core, files, settings  # noqa: E402
+
+R1 = {"autoMode": {"allow": ["a"], "environment": ["e1"]},
+      "permissions": {"allow": ["Bash(ls)", "Bash(cat)"], "deny": ["Read(x)"], "defaultMode": "auto"},
+      "model": "opus"}
+R2 = {"autoMode": {"allow": ["b"]},
+      "permissions": {"allow": ["Bash(cat)", "Bash(git)"], "ask": ["Edit"]}, "theme": "dark"}
+S1 = {"theme": "light",
+      "permissions": {"allow": ["Bash(ls)", "Bash(extra)"], "deny": ["Read(x)", "Read(y)"],
+                      "defaultMode": "default", "additionalDirectories": ["/a"]},
+      "autoMode": {"soft_deny": ["s"]}, "env": {"X": "1"}}
+# What the earlier jq version (install-settings) wrote for S1 with R1 and R2, answers y and k
+S1_Y = ('{"theme":"dark","permissions":{"allow":["Bash(ls)","Bash(cat)","Bash(git)"],'
+        '"deny":["Read(x)"],"defaultMode":"auto","additionalDirectories":["/a"],"ask":["Edit"]},'
+        '"autoMode":{"soft_deny":["s"],"allow":["b"],"environment":["e1"]},"env":{"X":"1"},"model":"opus"}')
+S1_K = ('{"theme":"dark","permissions":{"allow":["Bash(ls)","Bash(extra)","Bash(cat)","Bash(git)"],'
+        '"deny":["Read(x)","Read(y)"],"defaultMode":"auto","additionalDirectories":["/a"],"ask":["Edit"]},'
+        '"autoMode":{"soft_deny":["s"],"allow":["b"],"environment":["e1"]},"env":{"X":"1"},"model":"opus"}')
+
+
+@pytest.fixture
+def answers(monkeypatch):
+    """answers("y", "n"): the replies to the questions, in order"""
+    monkeypatch.setattr(core, "show_diff", lambda *a: None)
+    return lambda *replies: monkeypatch.setattr(sys, "stdin", io.StringIO("".join(r + "\n" for r in replies)))
+
+
+@pytest.fixture
+def rules(tmp_path):
+    paths = []
+    for i, r in enumerate((R1, R2)):
+        p = tmp_path / f"r{i}.json"
+        p.write_text(json.dumps(r))
+        paths.append(str(p))
+    return paths
+
+
+def compact(path):
+    return json.dumps(json.loads(Path(path).read_text()), separators=(",", ":"))
+
+
+@pytest.mark.parametrize("reply, expected", [("y", S1_Y), ("k", S1_K)])
+def test_settings_as_jq_wrote_them(tmp_path, monkeypatch, answers, rules, reply, expected):
+    target = tmp_path / "settings.json"
+    target.write_text(json.dumps(S1))
+    monkeypatch.setenv("CLAUDE_SETTINGS", str(target))
+    answers(reply)
+    plan = core.Plan()
+    settings.ask_settings(plan, rules)
+    assert json.loads(target.read_text()) == S1  # nothing written before apply()
+    plan.apply()
+    assert compact(target) == expected
+
+
+def test_settings_skipped_on_n(tmp_path, monkeypatch, answers, rules):
+    target = tmp_path / "settings.json"
+    target.write_text(json.dumps(S1))
+    monkeypatch.setenv("CLAUDE_SETTINGS", str(target))
+    answers("n")
+    plan = core.Plan()
+    settings.ask_settings(plan, rules)
+    assert plan.actions == []
+
+
+def test_settings_rules_checked(tmp_path):
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"permissions": {"allow": "Bash"}}')
+    with pytest.raises(RuntimeError):
+        settings.load_rules(str(bad))
+
+
+def git(tree, *args):
+    subprocess.run(["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                   check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    """A tree at its second commit, OLD at its first, and installed copies (DST) of each kind"""
+    tree, old, dst = tmp_path / "tree", tmp_path / "old", tmp_path / "dst"
+    tree.mkdir()
+    git(tree, "init", "-q")
+    for name in ("same", "updated", "modeonly", "renamed-old", "local"):
+        (tree / name).write_text(f"{name} v1\n")
+    git(tree, "add", ".")
+    git(tree, "commit", "-qm", "one")
+    from_ = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"],
+                           capture_output=True, text=True).stdout.strip()
+    core.extract(tree, from_, old)
+    dst.mkdir()
+    for name in ("same", "updated", "modeonly", "local"):
+        (dst / name).write_text(f"{name} v1\n")
+        os.chmod(dst / name, 0o644)
+    (dst / "renamed").write_text("renamed-old v1\n")
+    os.chmod(dst / "modeonly", 0o600)
+    (dst / "local").write_text("edited here\n")
+    (tree / "updated").write_text("updated v2\n")
+    (tree / "local").write_text("local v2\n")
+    git(tree, "mv", "renamed-old", "renamed")
+    (tree / "renamed").write_text("renamed-old v1\nrenamed v2\n")
+    (tree / "new").write_text("new v1\n")
+    git(tree, "add", "-A")
+    git(tree, "commit", "-qm", "two")
+    table = [(n, str(dst), 0o644, None) for n in ("same", "updated", "modeonly", "renamed", "local", "new")]
+    return tree, old, dst, from_, table
+
+
+def test_files_sorted(repo):
+    tree, old, dst, from_, table = repo
+    updated, changed, was = files.sort(table, tree, str(old), from_)
+    assert [f.name for f in updated] == ["updated", "modeonly", "renamed", "new"]
+    assert [f.name for f in changed] == ["local"]
+    assert was == {"renamed": "renamed-old"}
+
+
+def test_files_installed_after_all_questions(repo, answers):
+    tree, old, dst, from_, table = repo
+    answers("y", "y")
+    plan = core.Plan()
+    files.ask_files(plan, table, tree, str(old), from_)
+    assert (dst / "local").read_text() == "edited here\n"
+    plan.apply()
+    for name in ("updated", "modeonly", "renamed", "local", "new"):
+        assert (dst / name).read_text() == (tree / name).read_text()
+        assert core.file_mode(dst / name) == 0o644
+    assert len(list(dst.glob("local.bak.*"))) == 1
+
+
+def test_decline_stops_with_nothing_planned(repo, answers):
+    tree, old, dst, from_, table = repo
+    answers("y", "n")
+    plan = core.Plan()
+    with pytest.raises(core.Declined):
+        files.ask_files(plan, table, tree, str(old), from_)
+    assert core.run(lambda: files.ask_files(core.Plan(), table, tree, str(old), from_),
+                    lambda plan: pytest.fail("nothing is written"), "") == 1
+
+
+def test_end_of_input_declines(repo, answers):
+    tree, old, dst, from_, table = repo
+    answers()
+    with pytest.raises(core.Declined):
+        files.ask_files(core.Plan(), table, tree, str(old), from_)
+
+
+def test_without_old_tree_all_differing_are_updated(repo):
+    tree, old, dst, from_, table = repo
+    updated, changed, _ = files.sort(table, tree)
+    assert [f.name for f in updated] == ["updated", "modeonly", "renamed", "local", "new"]
+    assert changed == []
+
+
+def test_unrendered_template_skipped(tmp_path):
+    updated, changed, _ = files.sort([("x.in", str(tmp_path / "dst"), 0o644, "x")], tmp_path)
+    assert updated == changed == []
+
+
+def test_command_backups_out_of_path(tmp_path, monkeypatch):
+    monkeypatch.setattr(core, "BIN_DIR", str(tmp_path))
+    assert core.backup_path(tmp_path / "cmd") == f"{tmp_path}/backup/cmd.bak.{core.STAMP}"
+    assert core.backup_path(tmp_path / "sub" / "f") == f"{tmp_path}/sub/f.bak.{core.STAMP}"
+
+
+def test_old_backups_pruned(tmp_path, monkeypatch):
+    monkeypatch.setattr(core, "BIN_DIR", str(tmp_path))
+    (tmp_path / "backup").mkdir()
+    (tmp_path / "backup" / "a.bak.20000101-000000").write_text("")
+    (tmp_path / "backup" / f"b.bak.{core.STAMP}").write_text("")
+    core.prune_backups()
+    assert [p.name for p in (tmp_path / "backup").iterdir()] == [f"b.bak.{core.STAMP}"]

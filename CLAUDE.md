@@ -7,14 +7,14 @@ working here is the separate agent that maintains it, so it edits these sources 
 instead of proposing changes.
 - Home setup in `./`: claude-launcher (the launcher, installed as claude), claude-jail-wrapper (starts Claude Code inside the jail, installed as claude-bin), claude-freeze, hass-curl, hass-sync, curl-bambulab, planka-curl, render-template (fills in the .in templates at install, variables from template-options.ini, addresses last looked up cached in the untracked hosts-cache.ini), claude-access
   (dynamic access: fills the DYNAMIC_ALLOW chain from dynamic-hosts, empty at home), claude-share,
-  jail-bin/ (utilities only the jail uses, installed to ~/.claude-code/bin, read-only in the jail and first in its PATH via claude-bin; xclip-standin, installed as xclip: serves the image the launcher saves on Ctrl-V), claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), claude-global.md, grafana-dashboard-rules.md (installed to ~/.claude), install-files (installs the files of all three installers), install-settings (+ automode.json: auto mode
+  jail-bin/ (utilities only the jail uses, installed to ~/.claude-code/bin, read-only in the jail and first in its PATH via claude-bin; xclip-standin, installed as xclip: serves the image the launcher saves on Ctrl-V), claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), claude-global.md, grafana-dashboard-rules.md (installed to ~/.claude), installer/ (the Python package the installers run, see its __init__.py; tests: `python3 -m pytest installer/tests`), the settings (automode.json: auto mode
   classifier sections, permissions.json: permission rules, settings.json: other settings, all
   installed into ~/.claude/settings.json).
 - Access broker in `access-broker/`: the MCP server on the host through which the agent asks for
   access to what is outside the sandbox, and the user approves in a box the launcher draws over
   claude's screen. SPEC.md has the Brief of the whole and the Spec of each part built so far;
   the package access_broker/ is installed to ~/.claude-code/access-broker (each file listed
-  in the FILES table of install-claude.sh).
+  in FILES of installer/home.py).
   The settings are ~/.claude-code/broker/global.json and
   ~/.claude-code/broker/projects/<project path, / as _>.json (the installer puts nothing in
   them), each with the resources (each with
@@ -30,7 +30,7 @@ instead of proposing changes.
   MCP Python SDK 2.x and jsonschema on the host (Arch: python-mcp, python-jsonschema), and socat
   in the sandbox. The launcher needs socat in its sandbox anyway: Claude Code's
   hooks and status line reach the launcher through its launcher socket with it.
-- Claude desktop app in `desktop/`: install-claude-desktop.sh (also run by the home install-claude.sh)
+- Claude desktop app in `desktop/`: install-claude-desktop.sh (its part of installer/, installer/desktop.py, runs in the home install-claude.sh too)
   unpacks the official .deb pinned in `version` into ~/claude-desktop/install/<version>, with a
   `current` symlink; `--bump` re-pins from the signed apt index (key.asc). It also installs
   claude-desktop-launcher (installed as claude-desktop; controller: starts the jail; control window, with the app embedded under xpra,
@@ -44,9 +44,9 @@ instead of proposing changes.
   ("the agent" is Claude, as their opening line says); a change to such a part of claude-global.md
   goes into this file too, without asking.
 - Skills in `skills/<name>/SKILL.md` (with any files of their own next to it).
-  Each skill file is listed by hand in the FILES table of both install-claude.sh and in files_table of desktop/install-claude-desktop.sh (the app gets them and the independent-code-review agent in its own ~/.claude).
-- Skills of the home setup only in `home-skills/<name>/SKILL.md`, listed in the FILES table of the
-  home install-claude.sh: bambulab-printers, planka, home-assistant. Each holds the helper usage
+  Each skill file is listed by hand in SKILLS (or REVIEW_FILES) of installer/desktop.py, which FILES of installer/home.py uses too (the app gets them and the independent-code-review agent in its own ~/.claude).
+- Skills of the home setup only in `home-skills/<name>/SKILL.md`, listed in FILES of
+  installer/home.py: bambulab-printers, planka, home-assistant. Each holds the helper usage
   and details of one system; claude-global.md keeps only the limits on using it (its
   "# Printers, Planka, Home Assistant") and names the skill.
 - Agents in `agents/<name>.md`, installed to ~/.claude/agents by the home install-claude.sh
@@ -57,8 +57,8 @@ instead of proposing changes.
 - Installed copies live in `~/local/bin`, `~/.config/firejail`, `~/.claude/CLAUDE.md` and `~/.claude/skills`.
   Edit the copies here, not the installed ones (`~/.claude/CLAUDE.md` is writable from the
   sandbox, but a direct edit gets overwritten). The user installs them on the host with
-  `install-claude.sh` (shows the files updated since the last install as git log and git diff --stat under one
-  question, each file changed outside the repo with its own diff and question; backs up) and restarts the session.
+  `install-claude.sh` (asks everything first: the files updated since the last install as git log and git diff --stat under
+  one question, each file changed outside the repo with its own question; then writes, with backups) and restarts the session.
   The installer installs from a fresh clone of the last commit on `main` (whichever branch is
   checked out), so changes must be committed there before the user installs; uncommitted
   edits are not picked up. It then sets the local branch `installed` (never pushed) to the
