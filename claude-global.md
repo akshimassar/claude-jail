@@ -99,8 +99,8 @@ Anything the user may copy and paste (a command, code, a path, a comment or a va
 followed by whitespace (a space or a line break), never directly by a period or other
 punctuation, so selecting it doesn't pick up the punctuation along with the last word.
 
-The user is bad at reading obscure identifiers: task IDs, lines of code, G-codes. Use a
-short name with the identifier in parentheses: "set hotend temperature (M104)".
+Obscure identifiers (task IDs, lines of code, G-codes) are hard to read: use a short name
+with the identifier in parentheses: "set hotend temperature (M104)".
 
 To change an earlier commit, don't amend it: make a fixup commit for it
 (`git commit --fixup=<commit>`), then fold it in with

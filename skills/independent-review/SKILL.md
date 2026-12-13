@@ -1,22 +1,21 @@
 ---
 name: independent-review
-description: Review changes with the independent reviewer agent; the argument describes in words which changes, optionally with focus questions asked after the generic review; default the staged changes, else the current work.
-argument-hint: "[which changes, in words, e.g. the last two commits, my uncommitted changes in skills/; default: the current work] [focus: questions to ask after the generic review]"
+description: Review changes with the independent reviewer agent; the argument describes in words which changes, optionally what they are reviewed against and focus questions; default the staged changes, else the current work.
+argument-hint: "[which changes, in words, e.g. the last two commits, my uncommitted changes in skills/; default: the current work] [against: the requirements, e.g. a spec; default: the specs in the repository for the affected area] [focus: questions to check in particular]"
 disable-model-invocation: true
 ---
 
 # Independent review
 
-Start the independent reviewer agent (`independent-reviewer`), which reviews the changes
-with a fresh context, and pass it nothing beyond the prompt below.
+Start the independent reviewer agent (`independent-reviewer`), which reviews the changes with a
+fresh context, and pass it nothing beyond the prompt below.
 
 Which changes: `$ARGUMENTS`
 
-The description may include focus questions, things the reviewer should check in particular
-(e.g. "focus: the client-facing behaviour stays intact"). Separate them from the part that says
-which changes; if the description has nothing else, the default below applies. Keep them out of
-the first prompt: the agent reviews the changes without them first, so its generic review is not
-steered by them.
+The description may include the requirements the changes are reviewed against ("against: …")
+and focus questions, things the reviewer should check in particular (e.g. "focus: the
+client-facing behaviour stays intact"). Separate them from the part that says which changes; if
+the description has nothing else, the default below applies.
 
 1. With no description, take the first of these that applies:
    1. Something is staged: the staged changes (`--cached`).
@@ -36,14 +35,27 @@ steered by them.
    described. If the description fits more than one set of changes, or the check shows no
    changes, ask the user and wait.
 
-The prompt is exactly: Review the changes shown by `git diff <arguments>`.
+The requirements are the ones given, as paths or as the text itself; without them, the paths of
+the specs in the repository for the affected area. If there are none, ask the user and wait.
 
-If there are focus questions, once the agent has given its verdict send them to the same agent
-with SendMessage, as a numbered list headed "Focus questions:", worded as the user gave them, and
-nothing else.
+The context is a copy of the repository's working tree in a new directory under TMPDIR, without
+`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude/` at any depth: the reviewer must get no
+instructions beyond its own. Leave out what the review doesn't need either, such as caches,
+installed packages and build output. Remove the copy once the review is done.
 
-When it finishes, show the user the `git diff` arguments used, with the commits they cover (short
-hash and subject), and the agent's findings and verdict in full. With focus questions, then show
-its answers to them and its updated verdict in full, apart from the first review, so the user sees
-what the generic review missed. Then stop. Apart from the staging above, don't change anything or
-propose fixes; the user decides what to do next.
+The prompt is exactly these three lines:
+
+    Diff: `git diff <arguments>`
+    Requirements: <the requirements>
+    Context: <the copy>
+
+With focus questions, start two agents in parallel: one with the prompt above, and one whose
+requirements are followed by the focus questions, as a numbered list headed "Focus questions:",
+worded as the user gave them.
+
+When they finish, show the user the `git diff` arguments used, with the commits they cover (short
+hash and subject), the requirements, and one report: the findings of both agents merged, a
+finding both made given once, each marked with the review that made it (generic, focused or
+both) so the user sees what the generic review missed; the answers to the focus questions; and
+the verdict, REJECT if either agent rejects. Then stop. Apart from the staging above, don't
+change anything or propose fixes; the user decides what to do next.

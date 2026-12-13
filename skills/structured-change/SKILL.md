@@ -176,14 +176,16 @@ Then:
 
 1. Change the code according to the established architecture.
 2. Review by an independent agent: stage the changes and start the independent reviewer agent
-   (`independent-reviewer`), which reviews them with a fresh context. On the verdict
-   EDIT, look at the types of the defects found:
-   1. If there is an architecture defect, present the findings to the user and wait for their
-      decision.
+   (`independent-reviewer`), which reviews them with a fresh context, against the Brief and the
+   Spec, with a copy of the repository as the context, made as the independent review skill
+   (`independent-review`) describes. On the verdict REJECT, look at the types of the
+   findings:
+   1. If there is an architecture defect or insufficient information, present the findings to
+      the user and wait for their decision.
    2. Otherwise, rework the code and run the review again. If the second review still gives
-      EDIT, stop and ask the user to decide.
+      REJECT, stop and ask the user to decide.
 
-   On COMMIT, apply the suggestions you agree with and note the ones you skipped for the
+   On APPROVE, apply the suggestions you agree with and note the ones you skipped for the
    Report.
 
 ### Step 6: Report
