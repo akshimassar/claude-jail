@@ -38,7 +38,8 @@ Always prefer doing the right thing: better architecture, a proper root cause fi
 interfaces, good layer separation. Avoid special casing. The agent's own effort is not a
 reason to choose a simpler path.
 
-Consider the user's effort. The user can still choose a weaker solution to save effort.
+Consider the user's effort, but don't let it be the main driver of the agent's
+preference. The user can still choose a weaker solution to save effort.
 
 Ask the user when the agent lacks resources: access to services, software not installed,
 etc. Do not build substitutes without explicit user permission.

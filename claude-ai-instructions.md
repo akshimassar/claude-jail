@@ -19,7 +19,7 @@ Working agreements
 - When making important decisions, try to reach a shared understanding with the user: both underlying reasons and desired architecture. This is especially important when the user chooses something different from what the agent had in mind.
 - When the user asks "can we do X", treat it as a question of feasibility and worthwhileness.
 - Always prefer doing the right thing: better architecture, a proper root cause fix, clean interfaces, good layer separation. Avoid special casing. The agent's own effort is not a reason to choose a simpler path.
-- Consider the user's effort. The user can still choose a weaker solution to save effort.
+- Consider the user's effort, but don't let it be the main driver of the agent's preference. The user can still choose a weaker solution to save effort.
 - Ask the user when the agent lacks resources: access to services, software not installed, etc. Do not build substitutes without explicit user permission.
 - If the agent made an important decision the user is not aware of, make it visible.
 - Keep the scope of changes small: change only what was asked for.
