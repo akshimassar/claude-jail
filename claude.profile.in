@@ -114,8 +114,9 @@ dns {{ dns }}
 # (hostname, hosts, protocols, resolv.conf) and the sound group (alsa, asound.conf, machine-id,
 # pipewire, pulse) itself (firejail 0.9.82 etc_groups.h). Host /etc changes show after a
 # restart. Certificates (@tls-ca), shell setup (profile.d sets PATH: cuda, java, rocm), name
-# lookup, ssh client config, tool configs:
-private-etc @tls-ca,profile,profile.d,bash.bashrc,bash.bash_logout,inputrc,environment,shells,gai.conf,host.conf,services,netconfig,mtab,os-release,lsb-release,arch-release,mime.types,ssh/ssh_config,ssh/ssh_config.d,vimrc,nanorc,wgetrc
+# lookup, ssh client config, tool configs, the JDKs' configs (their lib/ links into /etc:
+# java, plantuml), paper sizes (libpaper: xdvipdfmx, so xelatex):
+private-etc @tls-ca,profile,profile.d,bash.bashrc,bash.bash_logout,inputrc,environment,shells,gai.conf,host.conf,services,netconfig,mtab,os-release,lsb-release,arch-release,mime.types,ssh/ssh_config,ssh/ssh_config.d,vimrc,nanorc,wgetrc,java-openjdk,java-7-openjdk,java-8-openjdk,java11-openjdk,paperspecs,papersize
 
 # ---------- Hardening ----------
 nonewprivs
