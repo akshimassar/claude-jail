@@ -103,9 +103,9 @@ spaces, then the name, ending STATUS_MARGIN columns short of claude's width when
 with …. When it does not fit, the name is cut with … (at least one space before it), and left
 out when not even its first character fits. The launcher keeps the latest status's name on its
 pane (pane option PANE_NAME), none when it has none, and clears it when claude exits or
-restarts. In the menu, under 1-4, a row for each instance number, in order: the number and the
-instance's name (cut with … at MENU_NAME_MAX cells; "(no name)" without one), in square brackets
-for this one; or "(not running)", the whole row dimmed.
+restarts. In the menu, under 1-4 (not shown as a key), a row for each instance number, in order:
+the number as a key and the instance's name (cut with … at MENU_NAME_MAX cells; "(no name)"
+without one), in square brackets for this one; or "(not running)", the whole row dimmed.
 
 Pending review: Claude Code hooks (settings.json: Stop, StopFailure, PermissionRequest,
 PreToolUse for AskUserQuestion, and UserPromptSubmit for the QUIET rule above) send their JSON
@@ -1983,29 +1983,31 @@ class Run:
         threading.Thread(target=read, daemon=True).start()
 
     def instance_rows(self):
-        """The menu's rows under 1-4, one per instance number: (text, whether it runs)."""
+        """The menu's rows under 1-4, one per instance number: (its number, the text, whether
+        it runs)."""
         rows = []
         for n in range(1, MAX_INSTANCES + 1):
             if n not in self.menu["instances"]:
-                rows.append((f"{n}  (not running)", False))
+                rows.append((n, "(not running)", False))
                 continue
             name = cut(self.menu["instances"][n] or "(no name)", MENU_NAME_MAX)
-            rows.append((f"{n}  " + (f"[{name}]" if n == instance else name), True))
+            rows.append((n, f"[{name}]" if n == instance else name, True))
         return rows
 
     def menu_rows(self):
-        """The rows of the launcher's menu: (key, label, kind, pick) each; key None: a row
-        under the one before, in *kind* (of panel.STYLES), else kind is (); pick: the key
-        Enter sends to menu_key on the row, None where the highlight does not go."""
+        """The rows of the launcher's menu: (key, label, kind, pick) each; kind () for a key
+        row as usual, else (a kind of panel.STYLES,): the whole row in it, the key too (not
+        as a key); pick: the key Enter sends to menu_key on the row, None where the highlight
+        does not go."""
         rows = [(key.decode(), label + (self.autonomous_note() if action == "autonomous" else ""),
                  (), key) for key, label, action in MENU]
         rows += [("^E", "the previous instance (a second one when this is the only one)", (),
                   MENU_KEYS[0]),
                  ("e", f"a new instance (up to {MAX_INSTANCES})", (), b"e"),
-                 (f"1-{MAX_INSTANCES}", "that instance ([this one]):", (), None),
-                 *((None, text, ("text" if runs else "label",),
+                 (f"1-{MAX_INSTANCES}", "that instance ([this one]):", ("text",), None),
+                 *((str(n), text, () if runs else ("label",),
                     str(n).encode() if runs and n != instance else None)
-                   for n, (text, runs) in enumerate(self.instance_rows(), 1)),
+                   for n, text, runs in self.instance_rows()),
                  ("^Q", "quit: stop all instances, close this tmux session", (), QUIT_KEYS[0]),
                  ("^R", "reload: the installed launcher, claude with this conversation", (),
                   READ_KEYS[0]),
@@ -2040,18 +2042,17 @@ class Run:
     @staticmethod
     def menu_panel(title, keys, output, status, rows, cols, chosen):
         """A menu in the access broker's style (panel): a box at the centre with *title*, the
-        *keys* ((key, label) each, the one *chosen* highlighted, or (None, text, kind): a row
-        under the one before, with the labels, in a kind of panel.STYLES) and the *output* and
-        *status* lines ((kind, text) each), drawn on a terminal of *rows* by *cols*."""
-        longest = max(len(key) for key, *_ in keys if key)  # the labels in one column
+        *keys* ((key, label) each, the one *chosen* highlighted, or (key, label, kind): the
+        row in a kind of panel.STYLES, its key not as a key) and the *output* and *status*
+        lines ((kind, text) each), drawn on a terminal of *rows* by *cols*."""
+        longest = max(len(key) for key, *_ in keys)  # the labels in one column
         lines = [[]]
         for n, (key, label, *kind) in enumerate(keys):
-            if key is None:  # under the labels: "[key] " takes the key's length and 3
-                lines.append([("text", " " * (longest + 3)),
-                              ("chosen" if n == chosen else kind[0], label)])
+            label = " " * (longest - len(key)) + label
+            if kind and n != chosen:
+                lines.append([(kind[0], f"[{key}] {label}")])
             else:
-                lines += panel.key_items([[(key, " " * (longest - len(key)) + label)]],
-                                         0 if n == chosen else None)
+                lines += panel.key_items([[(key, label)]], 0 if n == chosen else None)
         if output:
             lines += [[]] + [[line] for line in output]
         if status:
@@ -2064,9 +2065,8 @@ class Run:
         """menu_panel without the access broker's package: the lines from the top left."""
         styles = {"text": "", "title": "\x1b[1m", "label": "\x1b[2m", "key": "\x1b[1;7m"}
         lines = [("\x1b[1;7m", f" {title} "), ("", "")]
-        lines += [("\x1b[7m" if n == chosen else styles[kind[0]], f"{'':7}{label}")
-                  if key is None
-                  else ("\x1b[7m" if n == chosen else "", f"  {key:<4} {label}")
+        lines += [("\x1b[7m" if n == chosen else styles[kind[0]] if kind else "",
+                   f"  {key:<4} {label}")
                   for n, (key, label, *kind) in enumerate(keys)]
         lines += ([("", "")] + [(styles[kind], text) for kind, text in output] if output else [])
         lines += ([("", "")] + [(styles[kind], text) for kind, text in status] if status else [])
