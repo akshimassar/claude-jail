@@ -1,7 +1,6 @@
 ---
 name: structured-change
-description: Make a change to software (code and its interfaces) that the user requested in steps (Brief, Spec, Tests, Architecture, Code, Report, Commit), each reviewed: the user agrees the Brief, the rest runs on the recommended choices and is reported at the end. Only for software development, not for other kinds of changes (documents, configuration of devices or services, plans).
-disable-model-invocation: true
+description: Make a change to software (code and its interfaces) that the user requested in steps (Brief, Spec, Tests, Architecture, Code, Report, Commit), each reviewed: the user agrees the Brief, the rest runs on the recommended choices and is reported at the end. Only for software development, not for other kinds of changes (documents, configuration of devices or services, plans). Do not use unless explicitly asked.
 ---
 
 # Structured change
