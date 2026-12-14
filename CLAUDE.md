@@ -58,10 +58,13 @@ instead of proposing changes.
   home-assistant skill points to that CLAUDE.md; independent-reviewer:
   the code step of the structured-change skill, and the independent-review skill, which passes it
   the git diff command that shows the changes, the requirements and the context, and starts a
-  second one in parallel for any focus questions). Its "# General rules" are composed by hand from the part of
-  CLAUDE.global.md before "# Environment": the generic and styling rules copied, the ones
-  about talking with the user left out or adjusted for an agent no user is present with; a
-  change to such a rule in CLAUDE.global.md goes into them too, without asking.
+  second one in parallel for any focus questions). Its "# General rules" are composed by hand from
+  CLAUDE.global.md without its final import, by meaning: copied where a rule means the same
+  for a reviewer (mentions of the user included), adjusted where it means something else,
+  left out where it means nothing. E.g. an assumption the reviewer has to make means the
+  requirements or the context lack information, which may show communication between
+  layers that shouldn't happen. A change to such a rule in CLAUDE.global.md goes into
+  them too, without asking; the user is told when it was adjusted or left out.
 - Installed copies live in `~/local/bin`, `~/.config/firejail`, `~/.claude/CLAUDE.md`, `~/.claude/CLAUDE.host.md` and `~/.claude/skills`.
   Edit the copies here, not the installed ones (`~/.claude/CLAUDE.md` is writable from the
   sandbox, but a direct edit gets overwritten). The user installs them on the host with
