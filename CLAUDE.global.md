@@ -179,6 +179,4 @@ own ports are not reachable over the network from the jail.
 Not available by design: tmux server, D-Bus, X11, `/run/user` sockets (ssh agent,
 keyring), GPU devices.
 
-The notes specific to this host, from `~/.claude/CLAUDE.host.md`, follow.
-
 @~/.claude/CLAUDE.host.md
