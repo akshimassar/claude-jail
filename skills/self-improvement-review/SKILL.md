@@ -6,6 +6,11 @@ disable-model-invocation: true
 
 # Self-improvement review
 
+**Outdated, needs an update before the next run:** the global instructions are now
+`CLAUDE.global.md` (installed as `~/.claude/CLAUDE.md`) plus the `~/.claude/CLAUDE.host.md`
+it imports, but `extract.py` still rebuilds them from `claude-global.md` alone. Tell the
+user before going on.
+
 Find where past dialogues went badly because of the instructions Claude follows (the global
 CLAUDE.md, the CLAUDE.md files of the session's project and the skills), and produce a changed set of those instructions, each change tested
 by replaying the dialogues it came from. The result is written to the working directory; this
