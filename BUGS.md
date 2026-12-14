@@ -32,3 +32,17 @@ Still to find out:
 1. What the focus problems are exactly (which window loses or keeps focus, when).
 2. The app's state when Chromium hangs (running, frozen, hover off), and whether only quitting
    helps or thawing / hover on does too.
+
+## Launcher: the pending-review icon stays after a restart
+
+After Ctrl-E n (new conversation), the 💡 stayed on the instance's icon. Ctrl-E r (restart) most
+likely does the same (not checked).
+
+Likely cause (from the code, not tested): each start of claude makes a new `Run`, whose
+`self.pending` and `self.icon` start as None. The tmux pane option `@claude-pending`
+(`PANE_PENDING`) still holds the old icon, and `show_icon` calls `mark_pending` only when the
+icon differs from `self.icon`, so setting None never unsets the option. Nothing unsets it
+when a `Run` ends either.
+
+Fix: unset the pane option when claude stops or restarts (e.g. `mark_pending(None)` in
+`Run.stop`, or when a new `Run` starts).
