@@ -2,7 +2,7 @@
 # Install the Claude desktop app (Anthropic's official .deb) for this user, without dpkg or root,
 # and its files: the launcher (claude-desktop), the in-jail script (claude-desktop-session), the
 # firejail profile (claude-desktop.profile), ~/.config/xpra/xpra.conf and the app's global
-# CLAUDE.md (~/claude-desktop/home/.claude/CLAUDE.md: the sections of claude-global.md before its
+# CLAUDE.md (~/claude-desktop/home/.claude/CLAUDE.md: the sections of CLAUDE.global.md before its
 # "# Environment", then desktop/claude-desktop-global.md), the shared skills and the
 # independent-reviewer agent (into the app's own ~/.claude). install-claude.sh does all this
 # too; this script is for the app alone. The installer is the Python package installer/ (see

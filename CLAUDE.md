@@ -1,13 +1,13 @@
 # This directory
 
 Sources of the sandbox Claude runs in (the environment itself is described in the global
-`~/.claude/CLAUDE.md`, installed from `claude-global.md` here).
+`~/.claude/CLAUDE.md`, installed from `CLAUDE.global.md` here).
 This repository is the central source the global "managed centrally" rule refers to; an agent
 working here is the separate agent that maintains it, so it edits these sources directly
 instead of proposing changes.
 - Home setup in `./`: claude-launcher (the launcher, installed as claude), claude-jail-wrapper (starts Claude Code inside the jail, installed as claude-bin), claude-freeze, hass-curl, hass-sync, curl-bambulab, planka-curl, render-template (fills in the .in templates at install, variables from template-options.ini, addresses last looked up cached in the untracked hosts-cache.ini), claude-access
   (dynamic access: fills the DYNAMIC_ALLOW chain from dynamic-hosts, empty at home), claude-share,
-  jail-bin/ (utilities only the jail uses, installed to ~/.claude-code/bin, read-only in the jail and first in its PATH via claude-bin; xclip-standin, installed as xclip: serves the image the launcher saves on Ctrl-V), claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), claude-global.md, grafana-dashboard-rules.md (installed to ~/.claude), installer/ (the Python package the installers run, see its __init__.py; tests: `python3 -m pytest installer/tests`), the settings (automode.json: auto mode
+  jail-bin/ (utilities only the jail uses, installed to ~/.claude-code/bin, read-only in the jail and first in its PATH via claude-bin; xclip-standin, installed as xclip: serves the image the launcher saves on Ctrl-V), claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), CLAUDE.global.md, grafana-dashboard-rules.md (installed to ~/.claude), installer/ (the Python package the installers run, see its __init__.py; tests: `python3 -m pytest installer/tests`), the settings (automode.json: auto mode
   classifier sections, permissions.json: permission rules, settings.json: other settings, all
   installed into ~/.claude/settings.json).
 - Access broker in `access-broker/`: the MCP server on the host through which the agent asks for
@@ -36,18 +36,18 @@ instead of proposing changes.
   claude-desktop-launcher (installed as claude-desktop; controller: starts the jail; control window, with the app embedded under xpra,
   and terminal keys for freeze/thaw, paste in, quit), claude-desktop-session (runs inside the
   jail), claude-desktop.profile, ~/.config/xpra/xpra.conf and the app's global CLAUDE.md
-  (claude-global.md up to its "# Environment", then desktop/claude-desktop-global.md); the app
+  (CLAUDE.global.md up to its "# Environment", then desktop/claude-desktop-global.md); the app
   gets its own HOME, ~/claude-desktop/home.
-- claude.ai chat instructions in `claude-ai-instructions.md`: the user pastes them into
+- claude.ai chat instructions in `CLAUDE.chat.md`: the user pastes them into
   claude.ai (Settings → Your Claude → Instructions), not installed; Claude Code doesn't load
-  them. They are the rules of claude-global.md before its "# Environment", word for word, all
+  them. They are the rules of CLAUDE.global.md before its "# Environment", word for word, all
   of them (chats run commands too); "the agent" is Claude, as their opening line says. A change
   to those rules goes into this file too, without asking.
 - Skills in `skills/<name>/SKILL.md` (with any files of their own next to it).
   Each skill file is listed by hand in SKILLS (or REVIEW_FILES, or as an entry of its own in FILES) of installer/desktop.py, which FILES of installer/home.py uses too (the app gets them and the independent-reviewer agent in its own ~/.claude).
 - Skills of the home setup only in `home-skills/<name>/SKILL.md`, listed in FILES of
   installer/home.py: bambulab-printers, planka, home-assistant. Each holds the helper usage
-  and details of one system; claude-global.md keeps only the limits on using it (its
+  and details of one system; CLAUDE.global.md keeps only the limits on using it (its
   "# Printers, Planka, Home Assistant") and names the skill.
 - Agents in `agents/<name>.md`, installed to ~/.claude/agents by the home install-claude.sh
   (hass-reviewer: reviews commits in the HA config clone, whose CLAUDE.md says when; the
@@ -55,9 +55,9 @@ instead of proposing changes.
   the code step of the structured-change skill, and the independent-review skill, which passes it
   the git diff command that shows the changes, the requirements and the context, and starts a
   second one in parallel for any focus questions). Its "# General rules" are composed by hand from the part of
-  claude-global.md before "# Environment": the generic and styling rules copied, the ones
+  CLAUDE.global.md before "# Environment": the generic and styling rules copied, the ones
   about talking with the user left out or adjusted for an agent no user is present with; a
-  change to such a rule in claude-global.md goes into them too, without asking.
+  change to such a rule in CLAUDE.global.md goes into them too, without asking.
 - Installed copies live in `~/local/bin`, `~/.config/firejail`, `~/.claude/CLAUDE.md` and `~/.claude/skills`.
   Edit the copies here, not the installed ones (`~/.claude/CLAUDE.md` is writable from the
   sandbox, but a direct edit gets overwritten). The user installs them on the host with

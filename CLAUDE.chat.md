@@ -2,7 +2,7 @@
 
 Everything below the line goes into claude.ai, Settings → Your Claude → Instructions, and
 applies to chats in the browser and the desktop app. Claude Code doesn't load it; it gets
-the same rules from claude-global.md.
+the same rules from CLAUDE.global.md.
 
 ---
 

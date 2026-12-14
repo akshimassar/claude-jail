@@ -47,7 +47,7 @@ FILES = [
     for f in ["__init__.py", "rules.py", "settings.py", "curl.py", "broker.py", "server.py",
               "service.py", "box.py", "panel.py"]
 ] + [
-    ("claude-global.md", H + "/.claude", 0o644, "CLAUDE.md"),
+    ("CLAUDE.global.md", H + "/.claude", 0o644, "CLAUDE.md"),
     ("grafana-dashboard-rules.md", H + "/.claude", 0o644, None),
 ] + [
     (f"skills/{s}/SKILL.md", f"{SKILLS}/{s}", 0o644, "SKILL.md") for s in desktop.SKILLS

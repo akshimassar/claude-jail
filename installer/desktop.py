@@ -72,7 +72,7 @@ def prepare(tree):
     """Generate TREE/desktop/CLAUDE.md. The working agreements and response rules are shared
     with the CLI sandboxes; the environment part is the desktop's own."""
     shared = []
-    for line in Path(tree, "claude-global.md").read_text().splitlines(keepends=True):
+    for line in Path(tree, "CLAUDE.global.md").read_text().splitlines(keepends=True):
         if line.rstrip("\n") == "# Environment":
             break
         shared.append(line)
