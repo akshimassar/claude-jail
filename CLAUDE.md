@@ -71,3 +71,6 @@ instead of proposing changes.
   the user explicitly says when to fast-forward `main`. If a small change belongs to a
   previous commit that hasn't been installed or published, fix up that commit; rebasing
   other commits in the process is allowed as well.
+- Notes in `notes/`: to-dos and records of earlier work. Before working on a topic, look there
+  for an entry on it: it may record additional details. When the work on an entry is completed,
+  remove the entry.
