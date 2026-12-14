@@ -44,7 +44,8 @@ FILES = [
     ("desktop/claude-desktop-session", core.BIN_DIR, 0o755, "claude-desktop-session"),
     ("desktop/claude-desktop.profile", core.FJ_DIR, 0o644, "claude-desktop.profile"),
     ("desktop/xpra.conf", core.HOME + "/.config/xpra", 0o644, "xpra.conf"),
-    ("desktop/CLAUDE.md", APP_HOME + "/.claude", 0o644, "CLAUDE.md"),
+    ("CLAUDE.global.md", APP_HOME + "/.claude", 0o644, "CLAUDE.md"),
+    ("desktop/CLAUDE.host.md", APP_HOME + "/.claude", 0o644, "CLAUDE.host.md"),
 ] + [(f"skills/{s}/SKILL.md", f"{APP_HOME}/.claude/skills/{s}", 0o644, "SKILL.md") for s in SKILLS] + [
     (f"skills/self-improvement-review/{f}", f"{APP_HOME}/.claude/skills/self-improvement-review", 0o644, f)
     for f in REVIEW_FILES
@@ -66,18 +67,6 @@ OBSOLETE = [
     ("SKILL.md", APP_HOME + "/.claude/skills/be-precise"),
     ("independent-code-review.md", APP_HOME + "/.claude/agents"),
 ]
-
-
-def prepare(tree):
-    """Generate TREE/desktop/CLAUDE.md. The working agreements and response rules are shared
-    with the CLI sandboxes; the environment part is the desktop's own."""
-    shared = []
-    for line in Path(tree, "CLAUDE.global.md").read_text().splitlines(keepends=True):
-        if line.rstrip("\n") == "# Environment":
-            break
-        shared.append(line)
-    own = Path(tree, "desktop/claude-desktop-global.md").read_text()
-    Path(tree, "desktop/CLAUDE.md").write_text("".join(shared) + own)
 
 
 def pin(tree, key):
@@ -268,15 +257,10 @@ def main(repo, tree, args):
         core.warn("usage: install-claude-desktop.sh [--bump]")
         return 1
     with tempfile.TemporaryDirectory() as tmp:
-        prepare(tree)
         old, from_ = None, core.installed_commit(tree)
         if from_:
             old = f"{tmp}/old"
             core.extract(tree, from_, old)
-            try:
-                prepare(old)
-            except OSError:
-                pass
 
         def ask_phase():
             plan = core.Plan()

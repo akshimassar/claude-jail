@@ -154,20 +154,17 @@ separate command, not inside a longer sequence of commands.
 The agent runs inside a firejail sandbox, started by the `claude` launcher.
 
 The sandbox setup (launcher, firejail profile, firewall, helper scripts) and Claude's
-own configuration (this file, the installed skills and settings) are managed centrally
-by the user, from one source repository maintained by a separate agent; they are not
-part of any project. Don't edit the installed copies: the next install overwrites them.
-When a change there would help, or something gets in the way, propose it instead: a
-short description of what to change and why, plus the suggested text or diff, written so
-the user can pass it on to that agent as is.
+own configuration (this file, `CLAUDE.host.md`, the installed skills and settings) are
+managed centrally by the user, from one source repository maintained by a separate agent;
+they are not part of any project. Don't edit the installed copies: the next install
+overwrites them. When a change there would help, or something gets in the way, propose it
+instead: a short description of what to change and why, plus the suggested text or diff,
+written so the user can pass it on to that agent as is.
 
 Nothing host-side can run from inside: no sudo, firejail, iptables. For host-side
 checks, give the user the command; they can drop output into the shared TMPDIR.
 
 `/tmp` is private; only `TMPDIR=/tmp/ai-<name>` is shared with the host.
-
-TMPDIR (in RAM) is for temporary files only; anything that may be reused, or is over
-about 0.5 GB, goes under the project directory.
 
 The user can share host directories into a running jail with `claude-share <dir>...`
 (host-side). Each appears in TMPDIR under its path relative to the user's home with `/`
@@ -179,34 +176,9 @@ socket `$TMPDIR/localhost_<port>.sock` (e.g.
 `curl --unix-socket "$TMPDIR/localhost_<port>.sock" http://localhost/...`); the host's
 own ports are not reachable over the network from the jail.
 
-No SSH keys or ssh agent here, so `git push` over SSH fails. Pushing is done by the
-user, host-side: commit locally and say what is ready to push (branch, remote, commit).
-Don't push another way, e.g. over HTTPS with the `gh` login, unless the user asks for
-it.
-
 Not available by design: tmux server, D-Bus, X11, `/run/user` sockets (ssh agent,
-keyring), GPU devices, LAN and other private/CGNAT IPv4 ranges (except Home Assistant
-and the Bambu Lab printers, below). Public internet is open.
+keyring), GPU devices.
 
-# Printers, Planka, Home Assistant
+The notes specific to this host, from `~/.claude/CLAUDE.host.md`, follow.
 
-Each has a skill with the helper's usage and the details; load it before the first use.
-The limits here apply whether or not the skill is loaded.
-
-Bambu Lab printers (`curl-bambulab`, skill `bambulab-printers`): use them only when the
-user directly requested it. Uploads, deletes and renames need their own ask naming the
-file and the action.
-
-Planka (task tracker on this host; `planka-curl`, skill `planka`): reading and changing
-it is fine when the user asked for Planka or task work; deleting anything (DELETE
-requests) only when the user directly asked for that deletion.
-
-Home Assistant (API with `hass-curl`, Grafana add-on with `hass-grafana-curl`, config
-clone `~/.hass-config-git-for-ai`; skill `home-assistant`): use it only when the user
-directly requested it. If it was not directly requested but seems needed, ask the user
-for direct confirmation first. Changing or deleting Grafana dashboards, alerts or
-datasources needs a direct request.
-
-Their access codes, keys and tokens are in `~/.*.curlrc.for.ai` (read-only in the
-sandbox), which the helpers pass to curl themselves; never read or print them or send
-them anywhere else.
+@~/.claude/CLAUDE.host.md

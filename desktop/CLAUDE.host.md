@@ -1,4 +1,4 @@
-# Environment
+# Host environment
 
 The agent runs in the Claude desktop app inside a firejail sandbox, started on the host by the
 `claude-desktop` controller.

@@ -48,6 +48,7 @@ FILES = [
               "service.py", "box.py", "panel.py"]
 ] + [
     ("CLAUDE.global.md", H + "/.claude", 0o644, "CLAUDE.md"),
+    ("CLAUDE.host.md", H + "/.claude", 0o644, None),
     ("grafana-dashboard-rules.md", H + "/.claude", 0o644, None),
 ] + [
     (f"skills/{s}/SKILL.md", f"{SKILLS}/{s}", 0o644, "SKILL.md") for s in desktop.SKILLS
@@ -81,18 +82,13 @@ OBSOLETE = [
 
 
 def prepare(repo, tree, table, quiet):
-    """Render the templates and generate the desktop app's CLAUDE.md in TREE. Errors are shown
-    unless QUIET (for the tree as last installed)."""
+    """Render the templates in TREE. Errors are shown unless QUIET (for the tree as last
+    installed)."""
     err = subprocess.DEVNULL if quiet else None
     for name, *_ in table:
         if name.endswith(".in"):
             subprocess.run([f"{tree}/render-template", "--hosts-cache", f"{repo}/hosts-cache.ini",
                             f"{tree}/{name}", f"{tree}/{name[:-3]}"], stderr=err)
-    try:
-        desktop.prepare(tree)
-    except OSError:
-        if not quiet:
-            raise
 
 
 def record(repo, tree):
