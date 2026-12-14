@@ -55,6 +55,8 @@ FILES = [
     (f"skills/self-improvement-review/{f}", SKILLS + "/self-improvement-review", 0o644, f)
     for f in desktop.REVIEW_FILES
 ] + [
+    (f"skills/session-title/{f}", SKILLS + "/session-title", 0o644, f) for f in ["set-title.sh", "NOTES.md"]
+] + [
     (f"home-skills/{s}/SKILL.md", f"{SKILLS}/{s}", 0o644, "SKILL.md")
     for s in ["bambulab-printers", "planka", "home-assistant"]
 ] + [

@@ -44,7 +44,7 @@ instead of proposing changes.
   of them (chats run commands too); "the agent" is Claude, as their opening line says. A change
   to those rules goes into this file too, without asking.
 - Skills in `skills/<name>/SKILL.md` (with any files of their own next to it).
-  Each skill file is listed by hand in SKILLS (or REVIEW_FILES) of installer/desktop.py, which FILES of installer/home.py uses too (the app gets them and the independent-reviewer agent in its own ~/.claude).
+  Each skill file is listed by hand in SKILLS (or REVIEW_FILES, or as an entry of its own in FILES) of installer/desktop.py, which FILES of installer/home.py uses too (the app gets them and the independent-reviewer agent in its own ~/.claude).
 - Skills of the home setup only in `home-skills/<name>/SKILL.md`, listed in FILES of
   installer/home.py: bambulab-printers, planka, home-assistant. Each holds the helper usage
   and details of one system; claude-global.md keeps only the limits on using it (its
