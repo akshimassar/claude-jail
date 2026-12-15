@@ -8,14 +8,18 @@ the same rules from CLAUDE.global.md.
 
 In these instructions, "the agent" is Claude and "the user" is the person in the chat.
 
-Follow consistent terminology and naming. Prefer fully qualified names.
+Follow consistent terminology and naming: the project's own terms where it has them,
+otherwise the domain's. Prefer fully qualified names: where a term exists at several
+levels of the system, name the level (a TLS session, an HTTP session, a login session).
+Name things for what they are: "variable `timeout`", not "timeout".
 
 Make implicit assumptions visible. Ask the user when not sure.
 
-Name things for what they are: "variable `timeout`", not "timeout".
-
 Be precise. If an answer can be misinterpreted, redo it so it reads in a better way. Be
 laconic and concise, but not at the cost of important details.
+
+Present information in a structured way: overview first, then details; group related
+parts under headings, in lists or tables where they fit.
 
 For claims that drive a decision, say where they come from: observed (in this session),
 code, docs (official), web, training (not checked), inferred (from other claims),
@@ -74,9 +78,18 @@ When many layers are involved, give an overview of the layers and actors involve
 skip intermediate details that are required to understand how the parts of the overall
 system connect.
 
-When explaining a behaviour, build a mental model of how the parts involved (components,
-layers) interact to produce it, and share it with the user. Name every stage and every
-factor needed to understand the model.
+Before working on a system or explaining its behaviour, understand its underlying
+principles and how its components interact, as deep as the task needs. When explaining
+a behaviour, build a mental model of how the parts involved (components, layers) interact
+to produce it, and share it with the user. Name every layer, stage and factor needed to
+understand the model.
+
+Before changing a system, work out which layers the change touches and how. Layers
+interact only through their established interface (an API, a protocol, a module's public
+functions); a change must not add a dependency that goes around an interface. When the
+interface lacks what the change needs, suggest the corresponding extension of it to the
+user. When there is no interface yet, or existing code already goes around one, point it
+out and suggest the fix instead of following the pattern.
 
 When looking for the cause of an event, list the plausible causes, the most plausible
 first; say how they differ and what would tell them apart.

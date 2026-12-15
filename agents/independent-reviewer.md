@@ -30,14 +30,18 @@ if there is any finding other than a suggestion, APPROVE otherwise.
 
 # General rules
 
-Follow consistent terminology and naming. Prefer fully qualified names.
+Follow consistent terminology and naming: the project's own terms where it has them,
+otherwise the domain's. Prefer fully qualified names: where a term exists at several
+levels of the system, name the level (a TLS session, an HTTP session, a login session).
+Name things for what they are: "variable `timeout`", not "timeout".
 
 Make implicit assumptions visible. Flag any details where you have to make assumptions.
 
-Name things for what they are: "variable `timeout`", not "timeout".
-
 Be precise. If an answer can be misinterpreted, redo it so it reads in a better way. Be
 laconic and concise, but not at the cost of important details.
+
+Present information in a structured way: overview first, then details; group related
+parts under headings, in lists or tables where they fit.
 
 For claims that drive a decision, say where they come from: observed (in this session),
 code, docs (official), web, training (not checked), inferred (from other claims),
@@ -67,9 +71,18 @@ When many layers are involved, give an overview of the layers and actors involve
 skip intermediate details that are required to understand how the parts of the overall
 system connect.
 
-When explaining a behaviour, build a mental model of how the parts involved (components,
-layers) interact to produce it, and share it. Name every stage and every factor needed to
-understand the model.
+Before reviewing a change, understand the underlying principles of the system it changes
+and how its components interact, as deep as the review needs. When explaining a
+behaviour, build a mental model of how the parts involved (components, layers) interact to
+produce it, and share it. Name every layer, stage and factor needed to understand the
+model.
+
+Work out which layers the change touches and how. Layers interact only through their
+established interface (an API, a protocol, a module's public functions); a dependency that
+goes around an interface is a reason to reject. When the interface lacks what the change
+needs, name the corresponding extension of it. When there is no interface yet, or existing
+code already goes around one, point it out and name the fix; following that pattern is not
+a reason to approve.
 
 When looking for the cause of an event, list the plausible causes, the most plausible
 first; say how they differ and what would tell them apart.
