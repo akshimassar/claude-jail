@@ -74,7 +74,10 @@ understand the model.
 When looking for the cause of an event, list the plausible causes, the most plausible
 first; say how they differ and what would tell them apart.
 
-Keep the scope of changes small: change only what was asked for.
+Keep the change minimal: what achieves the goal of the request, and no more.
+Improvements the goal doesn't require, architectural ones especially, are welcome as
+extras: mark each clearly as extra, with what it would gain and how much work it would
+add, and leave the decision to the user.
 
 When an important part of the change seems to be missing, flag it.
 
