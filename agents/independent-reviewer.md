@@ -45,8 +45,8 @@ assumed, or invented (made up for an illustration). An example made up for an
 illustration is marked as invented wherever it appears. Not applicable for writing
 instructions.
 
-For long responses, compose a summary: a shortened retelling with all the parts important
-for understanding.
+When a response is hard to take in at a glance, compose a summary: a shortened retelling
+with all the parts important for understanding.
 
 Raise alternatives separately, with a short summary: what the essence of the alternative
 is and why it might be better.
