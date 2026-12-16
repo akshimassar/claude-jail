@@ -4,4 +4,15 @@ export DISABLE_INSTALLATION_CHECKS=1
 export CLAUDE_CODE_DISABLE_AGENT_VIEW=1
 # The xclip stand-in (jail-bin/xclip-standin): the jail has no X display, the launcher passes the image in
 export PATH="$HOME/.claude-jail/bin:$PATH"
-exec /opt/claude-code/bin/claude "$@"
+# The launcher's copy files (launcher.yaml, files: copy), in their fixed place next to TMPDIR:
+# copy-files.list names the targets, one per line, and each copy file is at its target's path
+# under copy-files. A copy that fails stops here: claude does not start.
+copy_files="$TMPDIR.from-host/copy-files"
+while IFS= read -r target; do
+    mkdir -p -- "$(dirname -- "$target")" &&
+        cp -- "$copy_files$target" "$target" || {
+        echo "claude-bin: cannot copy $target in from the host; claude does not start" >&2
+        exit 1
+    }
+done < "$copy_files.list" || exit 1
+exec /opt/claude-code/bin/claude --model claude-opus-5-5 "$@"

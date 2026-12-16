@@ -1,0 +1,12 @@
+# The launcher's settings (claude-launcher: Settings file), read at its start: what of the
+# host the sandbox gets beyond the firejail profile. Values may use $VAR and ${VAR} from the
+# launcher's environment; the home directory is $HOME.
+files:
+  # Copied into the sandbox before each start: host file -> path in the sandbox
+  copy: {}
+  # Host paths visible in the sandbox, read-only
+  read: []
+  # Host paths visible in the sandbox, writable
+  write: []
+# Extra environment variables in the sandbox
+env: {}

@@ -30,6 +30,7 @@ BROKER = H + "/.claude-jail/access-broker/access_broker"
 FILES = [
     ("claude-launcher", B, 0o755, "claude"),
     ("claude-jail-wrapper", B, 0o755, "claude-bin"),
+    ("launcher.yaml", H + "/.claude-jail", 0o644, None),
     ("jail-bin/xclip-standin", H + "/.claude-jail/bin", 0o755, "xclip"),
     ("claude-freeze", B, 0o755, None),
     ("hass-curl", B, 0o755, None),

@@ -166,6 +166,26 @@ input chunk too (all that is typed, so off by default).
 Claude Code subcommands (SUBCOMMANDS, as the first argument: claude mcp list, ...) run in a
 sandbox of their own (ai-<name>-cmd), in the foreground, without tmux, keys or restarts. A
 directory of that name in the current directory wins: claude starts there as usual.
+
+Settings file: ~/.claude-jail/launcher.yaml (SETTINGS_PATH; each setup's installer puts its own
+there), which no sandbox sees, read once at the launcher's start: what of the host every sandbox
+of this launcher gets (the subcommands' too), beyond the firejail profile.
+  files: copy   host file -> path in the sandbox, copied before each start
+  files: read   host paths visible in the sandbox live, read-only (firejail --whitelist
+                plus --read-only)
+  files: write  the same, writable (firejail --whitelist)
+  env           extra environment variables in the sandbox (strings)
+The file's form is SETTINGS_SCHEMA (a JSON Schema). Values may use $VAR and ${VAR} from the
+launcher's environment (the home directory: $HOME). A missing or unreadable file or an undefined
+variable stops the launcher; a part that does not fit the schema (an unknown key, a value of the
+wrong type) is a warning and is left out; a read or write path missing at start is a warning, and it is passed on all the same.
+Before each start of a sandbox, the launcher copies each copy source to
+/tmp/ai-<name>.from-host/copy-files/<its target's path> (mode 600; the directory is the project's,
+shared by its instances, read-only in the sandboxes): the copy file. It removes the copy files
+there the settings no longer list, and writes the targets to copy-files.list next to it; a missing
+source stops the launcher. The jail wrapper (claude-bin) finds them in the same fixed place,
+$TMPDIR.from-host/copy-files (TMPDIR is /tmp/ai-<name> in the sandbox), and copies each to its
+target first thing in the sandbox; when one fails, claude does not start.
 """
 import fcntl
 import datetime
@@ -183,9 +203,13 @@ import time
 import tty
 import unicodedata
 from pathlib import Path
+from types import SimpleNamespace
 import shlex
 import socket
 import stat
+
+import jsonschema
+import yaml
 
 # Keys for the launcher, not passed on. Each plain, as tmux sends it while claude has extended
 # keys on (modifyOtherKeys: ESC [ 27 ; 5 ; <code> ~), and as CSI u.
@@ -242,6 +266,86 @@ try:
 except Exception:  # not installed: the menus are drawn plain
     panel = None
 cwd = Path.cwd().resolve()
+
+
+# The launcher's settings (Settings file in the docstring)
+SETTINGS_PATH = home / ".claude-jail" / "launcher.yaml"
+# What the settings file may hold; read_settings makes each object with properties a node of the
+# config tree (config.files.copy, config.env), with the missing ones empty
+STRINGS = {"type": "array", "items": {"type": "string"}}
+STRING_MAP = {"type": "object", "additionalProperties": {"type": "string"}}
+SETTINGS_SCHEMA = {
+    "type": "object", "additionalProperties": False,
+    "properties": {
+        "files": {
+            "type": "object", "additionalProperties": False,
+            "properties": {"copy": STRING_MAP, "read": STRINGS, "write": STRINGS},
+        },
+        "env": STRING_MAP,
+    },
+}
+VAR_RE = re.compile(r"\$(?:(\w+)|\{(\w+)\})", re.ASCII)
+
+
+class SettingsError(Exception):
+    """The settings file cannot be used: the launcher stops."""
+
+
+def expand(value):
+    """*value* with $VAR and ${VAR} replaced from the launcher's environment; an undefined
+    variable is a SettingsError."""
+    def var(m):
+        name = m.group(1) or m.group(2)
+        if name not in os.environ:
+            raise SettingsError(f"'{value}': ${name} is not defined")
+        return os.environ[name]
+    return VAR_RE.sub(var, value)
+
+
+def read_settings(path=SETTINGS_PATH):
+    """(config, warnings): the settings in *path* as a tree after SETTINGS_SCHEMA, the strings
+    with the variables expanded, and the warnings: on each part that does not fit the schema,
+    which is left out, and on read and write paths that are missing. A SettingsError when the
+    file cannot be read or a variable is not defined."""
+    try:
+        data = yaml.safe_load(path.read_text())
+    except (OSError, yaml.YAMLError) as e:
+        raise SettingsError(f"cannot read the launcher's settings {path}: {e}") from None
+    if data is None:  # an empty file
+        data = {}
+    warnings = []
+    validator = jsonschema.Draft202012Validator(SETTINGS_SCHEMA)
+    while error := next(validator.iter_errors(data), None):
+        where = ": ".join(map(str, error.absolute_path)) or "the top level"
+        warnings.append(f"{path}: {where}: {error.message}; ignored")
+        parent, key = data, None
+        for key in list(error.absolute_path)[:-1]:
+            parent = parent[key]
+        if error.validator == "additionalProperties":
+            node = parent[error.absolute_path[-1]] if error.absolute_path else data
+            for extra in set(node) - set(error.schema["properties"]):
+                del node[extra]
+        elif error.absolute_path:
+            del parent[error.absolute_path[-1]]
+        else:
+            data = {}
+
+    def tree(schema, value):
+        if "properties" in schema:
+            return SimpleNamespace(**{name: tree(sub, (value or {}).get(name))
+                                      for name, sub in schema["properties"].items()})
+        if schema["type"] == "object":
+            return {expand(k): expand(v) for k, v in (value or {}).items()}
+        return [expand(v) for v in value or []]
+    try:
+        config = tree(SETTINGS_SCHEMA, data)
+    except SettingsError as e:
+        raise SettingsError(f"{path}: {e}") from None
+    for key in ("read", "write"):
+        for value in getattr(config.files, key):
+            if not os.path.exists(value):
+                warnings.append(f"{path}: files: {key}: '{value}' does not exist (yet)")
+    return config, warnings
 
 
 def validate_dir(path, home, label="directory", interactive=True):
@@ -489,12 +593,79 @@ if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
           file=sys.stderr)
     sys.exit(1)
 os.chmod(from_host, 0o700)
+# The copy files of files: copy (prepare_copy_files), for the jail wrapper to put at their targets
+copy_files_dir = from_host / "copy-files"
+
+
+def fail(text):
+    print(f"Error: {text}", file=sys.stderr)
+    sys.exit(1)
+
+
+try:
+    config, settings_warnings = read_settings()
+except SettingsError as e:
+    fail(e)
+for text in settings_warnings:
+    print(f"Warning: {text}", file=sys.stderr)
+# What the settings give each sandbox (files: read, write; env), and from_host, read-only, with
+# the copy files
+settings_args = [
+    *(arg for p in config.files.read for arg in (f"--whitelist={p}", f"--read-only={p}")),
+    *(f"--whitelist={p}" for p in config.files.write),
+    *(f"--env={name}={value}" for name, value in config.env.items()),
+    f"--whitelist={from_host}",
+    f"--read-only={from_host}",
+]
+
+
+def prepare_copy_files(report=fail):
+    """The copy files for the next start of a sandbox: the copy file of each of
+    config.files.copy (host path: target) in copy_files_dir at its target's path (mode 600),
+    the copy files not among them removed, and the list of targets, one per line, in
+    copy-files.list next to it, for the jail wrapper. On an error (e.g. a missing or unreadable
+    source), *report* it, which ends the launcher."""
+    try:
+        copy_files_dir.mkdir(mode=0o700, exist_ok=True)
+        targets = set()
+        for source, target in config.files.copy.items():
+            dest = copy_files_dir / target.lstrip("/")
+            try:
+                data = Path(source).read_bytes()
+            except OSError as e:
+                raise SettingsError(f"files: copy: cannot read '{source}': {e}") from None
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            with open(fd, "wb") as f:
+                os.fchmod(fd, 0o600)
+                f.write(data)
+            targets.add(str(dest))
+        # The copy files the settings no longer list: from_host is visible in every sandbox of
+        # the project, and a copy file is often a secret
+        for root, dirs, names in os.walk(copy_files_dir, topdown=False):
+            for name in names:
+                if os.path.join(root, name) not in targets:
+                    os.unlink(os.path.join(root, name))
+            for name in dirs:
+                try:
+                    os.rmdir(os.path.join(root, name))
+                except OSError:  # not empty
+                    pass
+        list_path = copy_files_dir.with_name(copy_files_dir.name + ".list")
+        fd = os.open(list_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with open(fd, "w") as f:
+            f.write("".join(f"{target}\n" for target in config.files.copy.values()))
+    except (SettingsError, OSError) as e:
+        report(e)
+
 
 if subcommand:
     # Not one of the instances' sandboxes; firejail exits with claude-bin's status
+    prepare_copy_files()
     os.execvp("firejail", [
         "firejail", "--quiet", "--profile=claude", f"--name={jail_name}-cmd",
         f"--whitelist={cwd}", f"--whitelist={jail_tmp}", f"--env=TMPDIR={jail_tmp}",
+        *settings_args,
         "--", CLAUDE_BIN, *remaining_args,
     ])
 
@@ -595,8 +766,7 @@ def build_cmd(args, mcp_config=None):
         f"--whitelist={cwd}",
         f"--whitelist={jail_tmp}",
         f"--env=TMPDIR={jail_tmp}",
-        f"--whitelist={from_host}",
-        f"--read-only={from_host}",
+        *settings_args,
         *([f"--whitelist={broker_socket}"] if mcp_config else []),
         *([f"--whitelist={launcher_socket}",
            f"--env=CLAUDE_LAUNCHER_SOCKET={launcher_socket}"] if launcher_socket else []),
@@ -637,6 +807,7 @@ start_msg = (f"Starting sandboxed app in '{work_dir}' (jail={jail_name}, TMPDIR=
 # Without a terminal there is nothing to pass through: run the sandbox in place, as claude does
 if not sys.stdin.isatty() or not sys.stdout.isatty():
     print(start_msg, file=sys.stderr)
+    prepare_copy_files()
     refresh_access()
     os.execvp(cmd[0], cmd)
 
@@ -2550,6 +2721,13 @@ def wait_restart(code, ran, session_id):
                 return split_args()
 
 
+def copy_failed(error):
+    """prepare_copy_files' *error* in the proxy: the launcher stops."""
+    message(f"Error: {error}; stopping")
+    log(f"copy failed: {error}")
+    sys.exit(1)
+
+
 close_freeze_window()
 old_tty = termios.tcgetattr(in_fd)
 run = None
@@ -2568,6 +2746,7 @@ try:
         # The broker first: claude connects to it when it starts, and is told of it only
         # when it listens
         run_broker, mcp_config = start_broker()
+        prepare_copy_files(copy_failed)
         run = Run(build_cmd(args, mcp_config), run_broker)
         refresh_access()  # each start is a new sandbox
         action = run.loop()
