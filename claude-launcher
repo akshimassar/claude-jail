@@ -22,11 +22,14 @@ Keys (claude does not get them):
   Ctrl-S  copy tmux's most recent paste buffer to the X clipboard and primary selection.
   Ctrl-R  mark as read: clear this instance's pending-review icon (below), if any.
 Ctrl-V is passed on to claude, but first the image in the X clipboard (PNG, else BMP: what claude
-asks for), if any, is saved to /tmp/ai-<name>.from-host/<jail>.clipboard-image.png (or .bmp), the
+asks for), if any, is saved to /tmp/ai-<name>.from-host/clipboard-image.png (or .bmp), the
 one before removed: a directory the sandbox sees read-only, so it cannot put a symlink there for
 the launcher to write through.
-The sandbox has no X display; the xclip stand-in (jail-bin/xclip-standin), first in its PATH, serves that file to claude's
-clipboard reads, so its image paste works as outside the sandbox.
+The sandbox has no X display; the xclip stand-in (jail-bin/xclip-standin), first in its PATH,
+serves that file, from its fixed place ($TMPDIR.from-host/clipboard-image.png), to claude's
+clipboard reads, so its image paste works as outside the sandbox. One image per project, shared
+by its instances: Ctrl-V writes it in the instance it is pressed in, whose claude reads it
+right away.
 The menu lists Ctrl-S and Ctrl-R too: Ctrl-S as a hint, there it does nothing; Ctrl-R there
 reloads the launcher, outside the menu it marks as read.
 While frozen, FROZEN is written over the cursor's line, from the cursor on; the rest of claude's
@@ -595,6 +598,8 @@ if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
 os.chmod(from_host, 0o700)
 # The copy files of files: copy (prepare_copy_files), for the jail wrapper to put at their targets
 copy_files_dir = from_host / "copy-files"
+# Where Ctrl-V saves the X clipboard's image for the sandbox's xclip stand-in (Ctrl-V)
+clipboard_path = from_host / "clipboard-image"
 
 
 def fail(text):
@@ -738,8 +743,6 @@ def refresh_access():
 
 # The launcher socket (Launcher socket); only with the proxy below, which serves it
 launcher_socket = None
-# Where Ctrl-V saves the X clipboard's image for the sandbox (Ctrl-V); also only with the proxy
-clipboard_path = None
 
 
 def build_cmd(args, mcp_config=None):
@@ -770,7 +773,6 @@ def build_cmd(args, mcp_config=None):
         *([f"--whitelist={broker_socket}"] if mcp_config else []),
         *([f"--whitelist={launcher_socket}",
            f"--env=CLAUDE_LAUNCHER_SOCKET={launcher_socket}"] if launcher_socket else []),
-        *([f"--env=CLAUDE_LAUNCHER_CLIPBOARD={clipboard_path}"] if clipboard_path else []),
         # Full-screen mode always: without it, a start can fall back to the classic one
         "--env=CLAUDE_CODE_NO_FLICKER=1",
         # A tool call of the access broker waits for the user's answer, however long: no move
@@ -830,7 +832,6 @@ finally:
     os.umask(umask)
 listener.listen()
 listener.setblocking(False)
-clipboard_path = from_host / f"{jail_name}.clipboard-image"
 tmux_pane = os.environ.get("TMUX_PANE")
 keylog = os.environ.get("CLAUDE_KEYLOG") == "1"
 # The access broker: its socket, which this sandbox connects to, outside TMPDIR so that the
