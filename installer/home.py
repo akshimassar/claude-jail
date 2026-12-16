@@ -19,12 +19,11 @@ import os
 import subprocess
 import tempfile
 
-from . import core, desktop, files, packages, settings
+from . import broker, core, desktop, files, packages, settings
 from .core import header, say
 
 B, F, H = core.BIN_DIR, core.FJ_DIR, core.HOME
 SKILLS = H + "/.claude/skills"
-BROKER = H + "/.claude-jail/access-broker/access_broker"
 
 # name, destination dir, mode, installed name (None: name)
 FILES = [
@@ -45,11 +44,7 @@ FILES = [
     ("non-local-and-ha.net.in", F, 0o644, "non-local-and-ha.net"),
     ("non-local6.net", F, 0o644, None),
     ("dynamic-hosts", H + "/.config/claude-access", 0o644, None),
-] + [
-    (f"access-broker/access_broker/{f}", BROKER, 0o644, f)
-    for f in ["__init__.py", "rules.py", "settings.py", "curl.py", "broker.py", "server.py",
-              "service.py", "box.py", "panel.py"]
-] + [
+] + broker.FILES + [
     ("CLAUDE.global.md", H + "/.claude", 0o644, "CLAUDE.md"),
     ("CLAUDE.host.md", H + "/.claude", 0o644, None),
     ("grafana-dashboard-rules.md", H + "/.claude", 0o644, None),
