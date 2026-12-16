@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from installer import core, files, settings  # noqa: E402
+from installer import core, files, packages, settings  # noqa: E402
 
 R1 = {"autoMode": {"allow": ["a"], "environment": ["e1"]},
       "permissions": {"allow": ["Bash(ls)", "Bash(cat)"], "deny": ["Read(x)"], "defaultMode": "auto"},
@@ -180,3 +180,81 @@ def test_old_backups_pruned(tmp_path, monkeypatch):
     (tmp_path / "backup" / f"b.bak.{core.STAMP}").write_text("")
     core.prune_backups()
     assert [p.name for p in (tmp_path / "backup").iterdir()] == [f"b.bak.{core.STAMP}"]
+
+
+@pytest.fixture
+def pacman(tmp_path, monkeypatch):
+    """pacman(missing, check_status=None, install_status=0, sudo=True): PATH with only a fake
+    pacman and (with SUDO) sudo. pacman -T prints MISSING and exits 127 when there are any
+    (CHECK_STATUS overrides); both log their arguments, pacman to tmp_path/pacman.log, sudo to
+    the returned file, and sudo exits INSTALL_STATUS."""
+    bin_dir, log = tmp_path / "bin", tmp_path / "sudo.log"
+    bin_dir.mkdir()
+    monkeypatch.setenv("PATH", str(bin_dir))
+
+    def make(missing, check_status=None, install_status=0, sudo=True):
+        status = check_status if check_status is not None else (127 if missing else 0)
+        (bin_dir / "pacman").write_text(
+            f'#!/bin/sh\necho "$@" >> {tmp_path}/pacman.log\n'
+            + "".join(f"echo '{m}'\n" for m in missing) + f"exit {status}\n")
+        os.chmod(bin_dir / "pacman", 0o755)
+        if sudo:
+            (bin_dir / "sudo").write_text(f'#!/bin/sh\necho "$@" >> {log}\nexit {install_status}\n')
+            os.chmod(bin_dir / "sudo", 0o755)
+        return log
+    return make
+
+
+def test_packages_none_missing_no_question(tmp_path, pacman, answers):
+    log = pacman([])
+    answers()  # a question would read end of input and decline
+    assert packages.ensure(["a", "b>=2"]) is True
+    assert (tmp_path / "pacman.log").read_text() == "-T a b>=2\n"
+    assert not log.exists()
+
+
+@pytest.mark.parametrize("reply", ["y", ""])
+def test_packages_missing_listed_and_installed_on_yes(pacman, answers, capsys, reply):
+    log = pacman(["b", "c>=2"])
+    answers(reply)
+    assert packages.ensure(["a", "b", "c>=2"]) is True
+    assert "b c>=2" in capsys.readouterr().out
+    assert log.read_text() == "pacman -S --needed b c>=2\n"
+
+
+@pytest.mark.parametrize("replies", [("n",), ()])
+def test_packages_declined_stops(pacman, answers, replies):
+    log = pacman(["b"])
+    answers(*replies)
+    assert packages.ensure(["a", "b"]) is False
+    assert not log.exists()
+
+
+def test_packages_failed_install_stops(pacman, answers):
+    pacman(["b"], install_status=1)
+    answers("y")
+    assert packages.ensure(["a", "b"]) is False
+
+
+def test_packages_without_sudo_stops(pacman, answers):
+    pacman(["b"], sudo=False)
+    answers("y")
+    assert packages.ensure(["a", "b"]) is False
+
+
+def test_packages_failed_check_stops(pacman, answers):
+    log = pacman([], check_status=1)
+    answers()
+    assert packages.ensure(["a"]) is False
+    assert not log.exists()
+
+
+def test_packages_without_pacman_warns_and_goes_on(tmp_path, monkeypatch, answers, capsys):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    answers()
+    assert packages.ensure(["a", "b"]) is True
+    assert "a b" in capsys.readouterr().err
+
+
+def test_packages_lists_combined_in_order_once():
+    assert packages.combine(["a", "b"], ["c", "a"]) == ["a", "b", "c"]

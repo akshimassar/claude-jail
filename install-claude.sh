@@ -3,7 +3,10 @@
 # state of this directory's main branch, whichever branch is checked out; uncommitted changes
 # are not installed.
 # The installer itself is the Python package installer/ (see installer/home.py), run from a
-# fresh clone: it asks every question first and writes nothing until all are answered. The
+# fresh clone. First it checks the Arch packages the Claude Code and desktop parts need (pacman
+# -T) and offers the missing ones (sudo pacman -S --needed); declining, or pacman failing, stops
+# the install; without pacman it warns and goes on (see installer/packages.py). Then it asks
+# every question first and writes nothing until all are answered. The
 # files updated since the last install (the local branch installed) are shown as git log and
 # git diff --stat under one question; each one changed outside the repo gets a question of its
 # own (d shows its diff). Declining one, or Ctrl-C, stops with nothing installed. Then the files

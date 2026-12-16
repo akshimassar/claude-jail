@@ -68,7 +68,7 @@ instead of proposing changes.
 - Installed copies live in `~/local/bin`, `~/.config/firejail`, `~/.claude/CLAUDE.md`, `~/.claude/CLAUDE.host.md` and `~/.claude/skills`.
   Edit the copies here, not the installed ones (`~/.claude/CLAUDE.md` is writable from the
   sandbox, but a direct edit gets overwritten). The user installs them on the host with
-  `install-claude.sh` (asks everything first: the files updated since the last install as git log and git diff --stat under
+  `install-claude.sh` (first offers the missing Arch packages, see installer/packages.py; then asks everything: the files updated since the last install as git log and git diff --stat under
   one question, each file changed outside the repo with its own question; then writes, with backups) and restarts the session.
   The installer installs from a fresh clone of the last commit on `main` (whichever branch is
   checked out), so changes must be committed there before the user installs; uncommitted

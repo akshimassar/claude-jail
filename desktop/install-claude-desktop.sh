@@ -6,9 +6,10 @@
 # CLAUDE.host.md (from desktop/CLAUDE.host.md), the shared skills and the
 # independent-reviewer agent (into the app's own ~/.claude). install-claude.sh does all this
 # too; this script is for the app alone. The installer is the Python package installer/ (see
-# installer/desktop.py), run from a fresh clone: every question first (the files like
-# install-claude.sh asks them, the files no longer installed, the app's old versions), then
-# the writes.
+# installer/desktop.py), run from a fresh clone: first the Arch packages it needs (also before
+# --bump), the missing ones offered (see installer/packages.py); then every question first (the
+# files like install-claude.sh asks them, the files no longer installed, the app's old
+# versions), then the writes.
 #
 # Reads desktop/version and desktop/key.asc from the main branch of this repository, like
 # install-claude.sh; uncommitted changes are not used.

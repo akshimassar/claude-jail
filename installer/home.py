@@ -1,12 +1,14 @@
-"""install-claude.sh: the files (FILES here and desktop.FILES), the obsolete ones, the settings
-and the desktop app, from TREE, a fresh clone of the repository REPO's main branch.
+"""install-claude.sh: first the packages of the Claude Code part and the desktop part
+(packages.CLAUDE_CODE, desktop.PACKAGES; see packages.py), then the files (FILES here and
+desktop.FILES), the obsolete ones, the settings and the desktop app, from TREE, a fresh clone of
+the repository REPO's main branch.
 The files are sorted against the tree as last installed (the local branch installed) and asked
-about (see files.py). A name ending in .in is a Jinja2 template, rendered first (render-template:
-ip("<host>") is the host's address, template-options.ini gives the variables), in the commit
-installed and in the one installed last alike. Addresses looked up are saved in hosts-cache.ini
-(untracked, in REPO) and used for a host that does not resolve (e.g. a printer switched off);
-if the render fails (a host neither resolves nor is saved, a variable is missing), that file is
-skipped.
+about (see files.py). A name ending in .in is a Jinja2 template, rendered before the questions
+(render-template: ip("<host>") is the host's address, template-options.ini gives the variables),
+in the commit installed and in the one installed last alike. Addresses looked up are saved in
+hosts-cache.ini (untracked, in REPO) and used for a host that does not resolve (e.g. a printer
+switched off); if the render fails (a host neither resolves nor is saved, a variable is missing),
+that file is skipped.
 Then the questions on the files no longer installed (OBSOLETE, desktop.OBSOLETE), the settings
 (automode.json, permissions.json and settings.json, those that exist; see settings.py) and the
 desktop app's old versions. Then everything is written, the desktop app installed (a failure
@@ -17,7 +19,7 @@ import os
 import subprocess
 import tempfile
 
-from . import core, desktop, files, settings
+from . import core, desktop, files, packages, settings
 from .core import header, say
 
 B, F, H = core.BIN_DIR, core.FJ_DIR, core.HOME
@@ -108,6 +110,8 @@ def record(repo, tree):
 
 def main(repo, tree):
     say(f"installing {core.git(tree, 'log', '--oneline', '-1', '--decorate')}")
+    if not packages.ensure(packages.combine(packages.CLAUDE_CODE, desktop.PACKAGES)):
+        return 1
     table = FILES + desktop.FILES
     prepare(repo, tree, table, quiet=False)
     rules = [f"{tree}/{f}" for f in ("automode.json", "permissions.json", "settings.json")

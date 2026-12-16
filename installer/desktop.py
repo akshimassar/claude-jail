@@ -8,7 +8,9 @@ is kept for rollback; older ones are removed after asking.
 Its files (FILES) are installed like the others; see files.py. The profile uses non-local.net
 and non-local6.net, which install-claude.sh installs.
 bump() re-pins desktop/version (the working tree) from Anthropic's signed apt index, checked
-against desktop/key.asc."""
+against desktop/key.asc.
+Before either, the packages the desktop part needs (PACKAGES) are checked and the missing ones
+offered (packages.py)."""
 from __future__ import annotations
 
 import email.utils
@@ -38,6 +40,9 @@ SKILLS = ["debug-in-steps", "brief-report", "human-readable", "structured-change
           "session-title", "layered-architecture", "ubiquitous-language",
           "architecture-review"]
 REVIEW_FILES = ["extract.py", "find.js", "draft.js", "turns.py", "merge.py", "diffs.py", "applied.py"]
+
+# The Arch packages the desktop part needs (see packages.py)
+PACKAGES = ["xpra", "libarchive", "gnupg", "firejail", "socat", "xclip", "curl"]
 
 # name (relative to the repository), destination dir, mode, installed name
 FILES = [
@@ -247,16 +252,18 @@ def bump(repo, tree):
 
 
 def main(repo, tree, args):
-    """install-claude-desktop.sh: [--bump]. Without it: the app, its files and the obsolete ones,
-    the files against the tree as last installed (the local branch installed, which
-    install-claude.sh sets) when there is one."""
-    from . import files
+    """install-claude-desktop.sh: [--bump]. First the packages (PACKAGES), in either mode.
+    Without --bump: the app, its files and the obsolete ones, the files against the tree as last
+    installed (the local branch installed, which install-claude.sh sets) when there is one."""
+    from . import files, packages
+    if args not in ([], ["--bump"]):
+        core.warn("usage: install-claude-desktop.sh [--bump]")
+        return 1
+    if not packages.ensure(PACKAGES):
+        return 1
     if args == ["--bump"]:
         bump(repo, tree)
         return 0
-    if args:
-        core.warn("usage: install-claude-desktop.sh [--bump]")
-        return 1
     with tempfile.TemporaryDirectory() as tmp:
         old, from_ = None, core.installed_commit(tree)
         if from_:
