@@ -1,7 +1,7 @@
 ---
 name: independent-review
-description: Review changes with the independent reviewer agent; the argument describes in words which changes, optionally what they are reviewed against and focus questions; default the staged changes, else the current work.
-argument-hint: "[which changes, in words, e.g. the last two commits, my uncommitted changes in skills/; default: the current work] [against: the requirements, e.g. a spec; default: the specs in the repository for the affected area] [focus: questions to check in particular]"
+description: Review changes with the independent reviewer agent; the argument describes in words which changes, optionally what they are reviewed against, focus questions and a review of the layers; default the staged changes, else the current work.
+argument-hint: "[which changes, in words, e.g. the last two commits, my uncommitted changes in skills/; default: the current work] [against: the requirements, e.g. a spec; default: the specs in the repository for the affected area] [focus: questions to check in particular] [layers: also review the separation into layers]"
 disable-model-invocation: true
 ---
 
@@ -14,8 +14,9 @@ Which changes: `$ARGUMENTS`
 
 The description may include the requirements the changes are reviewed against ("against: …")
 and focus questions, things the reviewer should check in particular (e.g. "focus: the
-client-facing behaviour stays intact"). Separate them from the part that says which changes; if
-the description has nothing else, the default below applies.
+client-facing behaviour stays intact"), and "layers", a review of the separation into layers.
+Separate them from the part that says which changes; if the description has nothing else, the
+default below applies.
 
 1. With no description, take the first of these that applies:
    1. Something is staged: the staged changes (`--cached`).
@@ -49,13 +50,16 @@ The prompt is exactly these three lines:
     Requirements: <the requirements>
     Context: <the copy>
 
-With focus questions, start two agents in parallel: one with the prompt above, and one whose
-requirements are followed by the focus questions, as a numbered list headed "Focus questions:",
-worded as the user gave them.
+Start the agents in parallel: one with the prompt above, and one more for each of these that
+is given:
+1. Focus questions: its requirements are followed by the focus questions, as a numbered list
+   headed "Focus questions:", worded as the user gave them.
+2. "layers": its requirements also include the skill file
+   `~/.claude/skills/layered-architecture/SKILL.md`, as an absolute path.
 
 When they finish, show the user the `git diff` arguments used, with the commits they cover (short
-hash and subject), the requirements, and one report: the findings of both agents merged, a
-finding both made given once, each marked with the review that made it (generic, focused or
-both) so the user sees what the generic review missed; the answers to the focus questions; and
-the verdict, REJECT if either agent rejects. Then stop. Apart from the staging above, don't
+hash and subject), the requirements, and one report: the findings of all agents merged, a
+finding several made given once, each marked with the reviews that made it (generic, focused,
+layers) so the user sees what the generic review missed; the answers to the focus questions; and
+the verdict, REJECT if any agent rejects. Then stop. Apart from the staging above, don't
 change anything or propose fixes; the user decides what to do next.
