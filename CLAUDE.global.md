@@ -182,6 +182,10 @@ checks, give the user the command; they can drop output into the shared TMPDIR.
 
 `/tmp` is private; only `TMPDIR=/tmp/ai-<name>` is shared with the host.
 
+Work that must persist stays in the project directory, git worktrees too (in
+`.claude/worktrees/<branch>`): the rest of the home directory is in RAM and private to the
+sandbox.
+
 The user can share host directories into a running jail with `claude-share <dir>...`
 (host-side). Each appears in TMPDIR under its path relative to the user's home with `/`
 replaced by `_` (`~/.config/kicad` → `$TMPDIR/.config_kicad`), not at its real path, and
