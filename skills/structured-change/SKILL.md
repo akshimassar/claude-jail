@@ -57,9 +57,9 @@ Decide which steps the change needs, and tell the user in one line which ones yo
 
 ### Self-review
 
-The Spec, Tests and Architecture steps end with a Self-review with the intermediate
-self-review skill (`intermediate-self-review`): pass it the step's questions, and that the
-user's approval is required only when something is questionable.
+The Spec and Tests steps end with a Self-review with the intermediate self-review skill
+(`intermediate-self-review`): pass it the step's questions, and that the user's approval is
+required only when something is questionable.
 
 ### Step 1: Brief
 
@@ -112,33 +112,25 @@ can't cover, tell the user when you find it, and again in the Report.
 
 ### Step 4: Architecture
 
-1. Determine the architecture of the change: the layers of abstraction involved, the actors
-   on each layer, and who calls whom with what. Name them with the terms the code or its
-   domain already uses; where there is none, propose one. Decide where the change belongs.
+1. Determine the architecture of the change, as the skill `layered-architecture` describes:
+   the Layers involved, the Actors on each, and the Dependencies between them. Name them as
+   the skill `ubiquitous-language` describes. Decide where the change belongs.
    For a Bug fix, address the root cause at the right depth; special cases added on top of
    shared code are a sign the fix is not deep enough.
 2. Settle every choice that the code and the Spec leave open as "The user's part" says.
 3. Write the architecture down in the code as interfaces: the signatures of the new or
    changed functions, types and modules, each with a short comment on what it does, the
    bodies left unimplemented.
-4. Self-review. Questions:
-   1. Does the proposed architecture break abstraction layers?
-   2. Can it be reworked into a better, cleaner architecture?
-   3. Can it be simplified?
-   4. Does it have too many or too few abstraction layers?
-   5. Does the change involve multiple architecture levels? Does it mix concerns of different
-      architecture levels?
-   6. Does it need a compensating change in an unrelated place?
-   7. Do the names of the interfaces make it apparent and unequivocal what each of them does?
-   8. Does it address the problem at the right depth, or does it patch a symptom?
+4. Stage the interfaces and review them with the architecture review skill
+   (`architecture-review`), against the Brief and the Spec.
 
 ### Step 5: Code
 
 1. Change the code according to the established architecture.
 2. Stage the changes and have them reviewed by the independent reviewer agent
    (`independent-reviewer`): against the Brief and the Spec, with a copy of the repository
-   as the context, made as the independent review skill (`independent-review`) describes. On
-   REJECT:
+   as the context, made as the independent review skill (`independent-review`) describes,
+   with the review of the layers. On REJECT:
    1. If there is an architecture defect or insufficient information, present the findings to
       the user and wait for their decision.
    2. Otherwise, rework the code and run the review again. If it still gives REJECT, stop and
