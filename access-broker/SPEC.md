@@ -296,8 +296,8 @@ Claude's screen. Claude's screen keeps its size and keeps updating under and aro
 
 Two files, both JSON objects with one section, `resources`:
 
-- the global one, `~/.claude-code/broker/global.json`;
-- the project's, `~/.claude-code/broker/projects/<the project directory's path, / as _>.json`
+- the global one, `~/.claude-jail/broker/global.json`;
+- the project's, `~/.claude-jail/broker/projects/<the project directory's path, / as _>.json`
   (for `/home/user/app`: `_home_user_app.json`). Two projects whose paths differ only in
   `/` against `_` (`/home/a_b`, `/home/a/b`) share one file.
 

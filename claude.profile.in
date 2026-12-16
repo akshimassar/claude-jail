@@ -3,7 +3,7 @@
 
 
 whitelist-ro ${HOME}/local/bin/claude-bin
-whitelist-ro ${HOME}/.claude-code/bin
+whitelist-ro ${HOME}/.claude-jail/bin
 whitelist ${HOME}/.claude
 whitelist ${HOME}/.claude.json
 whitelist ${HOME}/.config/claude

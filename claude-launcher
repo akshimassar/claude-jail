@@ -132,7 +132,7 @@ kept across its restarts; one that has ended is started again with the next run,
 is not installed or does not start is reported in a [launcher] line. Claude reaches it as the
 MCP server access-broker (named in the JSON passed with --mcp-config): socat in the sandbox
 connects to the broker's socket, /tmp/<jail name>.sock, which only this sandbox sees. Its settings
-(~/.claude-code/broker/global.json, ~/.claude-code/broker/projects/) hold the resources'
+(~/.claude-jail/broker/global.json, ~/.claude-jail/broker/projects/) hold the resources'
 secrets; no sandbox sees them. When the broker has a request for the user, its prompt shows as
 a box at the centre, over claude's screen, which keeps its size and keeps updating (the box is drawn into claude's
 output: all of it passes through the box's Overlay). While the box is up, the cursor is hidden
@@ -159,7 +159,7 @@ install), or Ctrl-R in the Ctrl-E menu, restarts the launcher itself with the sa
 sandbox as on quit, then runs the launcher file again (the installed one, new code included) in the
 same pane, as the same instance (jail name, in CLAUDE_LAUNCHER_JAIL), resuming the conversation the
 same way. Events and claude's screen mode switches are logged to
-~/.claude-code/logs/<jail name>.log, which no sandbox sees (in TMPDIR the sandbox could put a link
+~/.claude-jail/logs/<jail name>.log, which no sandbox sees (in TMPDIR the sandbox could put a link
 there and have the log written into a host file); with CLAUDE_KEYLOG=1 in the environment, every
 input chunk too (all that is typed, so off by default).
 
@@ -235,7 +235,7 @@ CLAUDE_BIN = str(home / "local" / "bin" / "claude-bin")
 # The access broker's package (access-broker/ in the sources), not visible in the sandbox;
 # the broker is imported only for a run that has one (start_broker): the MCP SDK takes a
 # while to load. Its panel module, which draws the menus, loads nothing else.
-BROKER_DIR = home / ".claude-code" / "access-broker"
+BROKER_DIR = home / ".claude-jail" / "access-broker"
 sys.path.append(str(BROKER_DIR))
 try:
     from access_broker import panel
@@ -645,7 +645,7 @@ if not sys.stdin.isatty() or not sys.stdout.isatty():
 # ---------------------------------------------------------------------------
 unit = f"{jail_name}.scope"
 in_fd, out_fd = sys.stdin.fileno(), sys.stdout.fileno()
-log_path = home / ".claude-code" / "logs" / f"{jail_name}.log"
+log_path = home / ".claude-jail" / "logs" / f"{jail_name}.log"
 log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 # The launcher socket, made anew at each start, outside TMPDIR so that the other instances'
 # sandboxes do not see it (as the access broker's, below)

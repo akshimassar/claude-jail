@@ -8,7 +8,7 @@ working here is the separate agent that maintains it, so it edits these sources 
 instead of proposing changes.
 - Home setup in `./`: claude-launcher (the launcher, installed as claude), claude-jail-wrapper (starts Claude Code inside the jail, installed as claude-bin), claude-freeze, hass-curl, hass-sync, curl-bambulab, planka-curl, render-template (fills in the .in templates at install, variables from template-options.ini, addresses last looked up cached in the untracked hosts-cache.ini), claude-access
   (dynamic access: fills the DYNAMIC_ALLOW chain from dynamic-hosts, empty at home), claude-share,
-  jail-bin/ (utilities only the jail uses, installed to ~/.claude-code/bin, read-only in the jail and first in its PATH via claude-bin; xclip-standin, installed as xclip: serves the image the launcher saves on Ctrl-V), claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), CLAUDE.global.md and CLAUDE.host.md (see below), grafana-dashboard-rules.md (installed to ~/.claude), installer/ (the Python package the installers run, see its __init__.py; tests: `python3 -m pytest installer/tests`), the settings (automode.json: auto mode
+  jail-bin/ (utilities only the jail uses, installed to ~/.claude-jail/bin, read-only in the jail and first in its PATH via claude-bin; xclip-standin, installed as xclip: serves the image the launcher saves on Ctrl-V), claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), CLAUDE.global.md and CLAUDE.host.md (see below), grafana-dashboard-rules.md (installed to ~/.claude), installer/ (the Python package the installers run, see its __init__.py; tests: `python3 -m pytest installer/tests`), the settings (automode.json: auto mode
   classifier sections, permissions.json: permission rules, settings.json: other settings, all
   installed into ~/.claude/settings.json).
 - Global instructions: `CLAUDE.global.md`, installed as ~/.claude/CLAUDE.md, the same in
@@ -18,10 +18,10 @@ instead of proposing changes.
 - Access broker in `access-broker/`: the MCP server on the host through which the agent asks for
   access to what is outside the sandbox, and the user approves in a box the launcher draws over
   claude's screen. SPEC.md has the Brief of the whole and the Spec of each part built so far;
-  the package access_broker/ is installed to ~/.claude-code/access-broker (each file listed
+  the package access_broker/ is installed to ~/.claude-jail/access-broker (each file listed
   in FILES of installer/home.py).
-  The settings are ~/.claude-code/broker/global.json and
-  ~/.claude-code/broker/projects/<project path, / as _>.json (the installer puts nothing in
+  The settings are ~/.claude-jail/broker/global.json and
+  ~/.claude-jail/broker/projects/<project path, / as _>.json (the installer puts nothing in
   them), each with the resources (each with
   its secret and its rules; a project's file may hold its own rule set for a global
   resource); no sandbox sees them, and the broker writes what the user approves (in the

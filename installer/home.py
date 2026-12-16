@@ -22,13 +22,13 @@ from .core import header, say
 
 B, F, H = core.BIN_DIR, core.FJ_DIR, core.HOME
 SKILLS = H + "/.claude/skills"
-BROKER = H + "/.claude-code/access-broker/access_broker"
+BROKER = H + "/.claude-jail/access-broker/access_broker"
 
 # name, destination dir, mode, installed name (None: name)
 FILES = [
     ("claude-launcher", B, 0o755, "claude"),
     ("claude-jail-wrapper", B, 0o755, "claude-bin"),
-    ("jail-bin/xclip-standin", H + "/.claude-code/bin", 0o755, "xclip"),
+    ("jail-bin/xclip-standin", H + "/.claude-jail/bin", 0o755, "xclip"),
     ("claude-freeze", B, 0o755, None),
     ("hass-curl", B, 0o755, None),
     ("hass-grafana-curl", B, 0o755, None),

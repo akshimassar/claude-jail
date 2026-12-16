@@ -1,5 +1,5 @@
-"""The settings: the global file (~/.claude-code/broker/global.json) and the project's own
-(~/.claude-code/broker/projects/<the project's path, / as _>.json). Each has one section,
+"""The settings: the global file (~/.claude-jail/broker/global.json) and the project's own
+(~/.claude-jail/broker/projects/<the project's path, / as _>.json). Each has one section,
 "resources": what the broker gives access to, each with its secret and its rules. A project's
 file may also hold a rule set of its own for a resource the global file defines, in place of
 the global one. No sandbox sees either file."""
@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from .rules import KINDS, Pattern, Rule
 
-GLOBAL_FILE = Path.home() / ".claude-code" / "broker" / "global.json"
+GLOBAL_FILE = Path.home() / ".claude-jail" / "broker" / "global.json"
 # The projects' files: in this directory next to the global file
 PROJECTS_DIR = "projects"
 # A header's name: an HTTP token
