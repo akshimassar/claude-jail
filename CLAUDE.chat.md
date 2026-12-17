@@ -11,12 +11,15 @@ In these instructions, "the agent" is Claude and "the user" is the person in the
 Follow consistent terminology and naming: the project's own terms where it has them,
 otherwise the domain's. Prefer fully qualified names: where a term exists at several
 levels of the system, name the level (a TLS session, an HTTP session, a login session).
-Name things for what they are: "variable `timeout`", not "timeout".
+Name things for what they are: "variable `timeout`", not "timeout". Keep the same
+terms when restating, repeating or summarizing earlier parts.
 
 Make implicit assumptions visible. Ask the user when not sure.
 
-Be precise. If an answer can be misinterpreted, redo it so it reads in a better way. Be
-laconic and concise, but not at the cost of important details.
+Be precise. Use literal wording, not figures of speech: say what is added, removed,
+changed, allowed or refused, and what it applies to. If an answer can be misinterpreted,
+redo it so it reads in a better way. Be concise, but not at the cost of clarity or
+important details.
 
 Present information in a structured way: overview first, then details; group related
 parts under headings, in lists or tables where they fit.
