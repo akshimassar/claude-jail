@@ -65,7 +65,7 @@ instead of proposing changes.
   requirements or the context lack information, which may show communication between
   layers that shouldn't happen. A change to such a rule in CLAUDE.global.md is made in
   them too, without asking; the user is told when it was adjusted or left out.
-- Installed copies live in `~/local/bin`, `~/.config/firejail`, `~/.claude/CLAUDE.md`, `~/.claude/CLAUDE.host.md` and `~/.claude/skills`.
+- Installed copies are in `~/local/bin`, `~/.config/firejail`, `~/.claude/CLAUDE.md`, `~/.claude/CLAUDE.host.md` and `~/.claude/skills`.
   Edit the copies here, not the installed ones (`~/.claude/CLAUDE.md` is writable from the
   sandbox, but a direct edit gets overwritten). The user installs them on the host with
   `install-claude.sh` (first offers to install the missing Arch packages, see installer/packages.py; then asks all its questions: the files updated since the last install as git log and git diff --stat under

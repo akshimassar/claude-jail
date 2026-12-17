@@ -18,14 +18,14 @@ client-facing behaviour stays intact"), and "layers", a review of the separation
 Separate them from the part that says which changes; if the description has nothing else, the
 default below applies.
 
-1. With no description, take the first of these that applies:
+1. With no description, use the first of these that applies:
    1. Something is staged: the staged changes (`--cached`).
    2. Nothing is staged, but the working tree has changes: stage what belongs in the next
       commit, i.e. the changes made for the current work, including new files it created, but
       not unrelated files (logs, build output, caches, other work in progress). If it is unclear
       whether a file belongs, ask the user and wait. Then review the staged changes.
    3. No changes, and the current branch is a topic branch (not `main` or `master`): its
-      changes since it left `main` (or `master`, whichever exists), i.e. `main...HEAD`.
+      changes since it branched off `main` (or `master`, whichever exists), i.e. `main...HEAD`.
    4. No changes, on `main` or `master`: the last commit (`HEAD^!`), unless a remote branch
       already contains it (`git branch -r --contains HEAD`); then tell the user there is
       nothing unpushed to review, ask which changes to review and wait.
@@ -40,9 +40,9 @@ The requirements are the ones given, as paths or as the text itself; without the
 the specs in the repository for the affected area. If there are none, ask the user and wait.
 
 The context is a copy of the repository's working tree in a new directory under TMPDIR, without
-`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude/` at any depth: the reviewer must get no
-instructions beyond its own. Leave out what the review doesn't need either, such as caches,
-installed packages and build output. Remove the copy once the review is done.
+`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude/` at any depth: the reviewer must
+receive no instructions beyond its own. Leave out what the review doesn't need either, such as
+caches, installed packages and build output. Remove the copy once the review is done.
 
 The prompt is exactly these three lines:
 

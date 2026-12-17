@@ -1,6 +1,6 @@
 ---
 name: self-improvement-note
-description: Write a note for a later self-improvement review when the user gives feedback on how Claude works (not on the work's content) - corrects or criticises Claude's behaviour, says what it should have done, shows frustration with how it went, or asks to mark something for review. The note holds what happened and where to find it, so the review can pick it up after the transcript is gone.
+description: Write a note for a later self-improvement review when the user gives feedback on how Claude works (not on the work's content) - corrects or criticises Claude's behaviour, says what it should have done, shows frustration with how it went, or asks to mark something for review. The note contains what happened and where to find it, so the review can use it after the transcript is deleted.
 ---
 
 # Self-improvement note
@@ -18,7 +18,7 @@ One Markdown file per piece of feedback, in `~/.claude/self-review/<project>/`, 
 `<project>` the name of the session's directory under `~/.claude/projects` (the working
 directory with each `/` as `-`). The file name is `<date>-<first 8 characters of the session
 id>-<short slug>.md`. The session id is the name of the newest transcript in
-`~/.claude/projects/<project>/` (the current session's, written as it goes).
+`~/.claude/projects/<project>/` (the current session's, written while the session runs).
 
 ````
 # <title: the problem in a few words>
@@ -52,8 +52,8 @@ mine, marked as my reading>
 <optional: what a rule could say, in a sentence or two>
 ````
 
-The dialogue records let the review replay the turn that went wrong, even when the session is
-outside its range or deleted. Print them with
+The dialogue records let the review replay the turn that went wrong, even when the
+session is outside its range or deleted. Print them with
 `python3 -I ~/.claude/skills/self-improvement-review/extract.py --excerpt <the transcript>
 --find '<the phrase of "Find the message">'`: the user's message and the 8 records before it,
 back to the start of a turn, in the review's extract format (what each side said and the

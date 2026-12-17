@@ -29,11 +29,11 @@ user to install one.
 Gotchas:
 - No text from `pdftotext` usually means a scanned PDF: OCR it.
 - Check what a PDF looks like after a change by rendering the page and reading the image.
-- A checkbox or radio field takes one of its own state names (`/On`, `/Yes`, ...; listed by
-  the field tools), not `True` or "X". Have the filled values' appearance regenerated
-  (`pypdf`: `auto_regenerate`), or some viewers show them empty.
+- The value of a checkbox or radio field is one of its own state names (`/On`, `/Yes`, ...;
+  listed by the field tools), not `True` or "X". Have the filled values' appearance
+  regenerated (`pypdf`: `auto_regenerate`), or some viewers show them empty.
 - A form without fillable fields needs the text placed at coordinates (an overlay or
-  annotations). Take them from the text layer (`pdfplumber` `extract_words()`,
+  annotations). Read the coordinates from the text layer (`pdfplumber` `extract_words()`,
   `pdftotext -bbox-layout`), in points with the origin at the bottom left. Coordinates
   measured on a page rendered at `-r <dpi>` are pixels from the top left: multiply by
   72 / dpi and flip y.

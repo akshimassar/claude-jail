@@ -9,7 +9,7 @@ When the conversation moves on to a subject the session title doesn't cover, set
 then mention it in one line ("Session renamed: <title>"). A subtopic or a step of the same
 task is not a new subject.
 
-The title: at most about 70 characters, naming the subject as it now stands, in sentence
+The title: at most about 70 characters, naming the current subject, in sentence
 case, like the generated ones (e.g. "Mic not working through USB hub").
 
 Set it with:

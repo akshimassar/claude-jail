@@ -1,6 +1,6 @@
 ---
 name: structured-change
-description: Make a change to software (code and its interfaces) that the user requested in steps (Brief, Spec, Tests, Architecture, Code, Report, Commit), each reviewed: the user agrees the Brief, the rest runs on the recommended choices and is reported at the end. Only for software development, not for other kinds of changes (documents, configuration of devices or services, plans). Do not use unless explicitly asked.
+description: Make a change to software (code and its interfaces) that the user requested in steps (Brief, Spec, Tests, Architecture, Code, Report, Commit), each reviewed: the user agrees the Brief, the rest is done with the recommended choices and is reported at the end. Only for software development, not for other kinds of changes (documents, configuration of devices or services, plans). Do not use unless explicitly asked.
 ---
 
 # Structured change
@@ -23,7 +23,7 @@ field the Spec doesn't name, is informational only, and Clients should not rely 
 3. **Refactoring**: changes the code without changing the Spec.
 
 A change can be of more than one type, e.g. a Refactoring that fixes a bug on the way.
-Improving the architecture of the code a Feature or a Bug fix touches is encouraged: the user
+Improving the architecture of the code a Feature or a Bug fix modifies is encouraged: the user
 rarely finds time for a pure Refactoring.
 
 If the request splits cleanly into independent changes, or into consecutive steps when it is
@@ -33,8 +33,8 @@ big, propose the split to the user and wait for an answer.
 
 ### The user's part
 
-The user agrees the Brief. After that the change runs to the end without the user's approval
-of the single steps; the user approves the Report (step 6), and the change is committed
+The user agrees the Brief. After that the steps are done to the end without the user's approval
+of each one; the user approves the Report (step 6), and the change is committed
 (step 7).
 
 1. Where a step leaves a point open (a detail of the Spec, how to test something, a choice
@@ -65,7 +65,7 @@ required only when something is questionable.
 
 The Brief says in plain words what the change does for the Clients: what it does, the
 guarantees they rely on, and who it is for; no technical details (exact formats, limits,
-codes), which the Spec adds. When the change does not touch the Spec, the Brief says what is
+codes), which the Spec adds. When the change does not modify the Spec, the Brief says what is
 being changed.
 
 It also gives the Rationale, what caused the change, whenever it is not obvious: a plain Bug
@@ -78,8 +78,8 @@ or issue), if there is one.
    the Spec step.
 2. Find out how the program is tested: an established way (a test suite, CI, a documented
    command) or none.
-3. Write the Brief and get the user's approval; after that it stays as agreed. A Brief that
-   does not touch the Spec is only shown; go on without waiting, unless you had to ask for
+3. Write the Brief and get the user's approval; after that it is not changed. A Brief that
+   does not modify the Spec is only shown; go on without waiting, unless you had to ask for
    the Rationale.
 4. Ask the round of questions described in "The user's part".
 
@@ -87,8 +87,8 @@ or issue), if there is one.
 
 1. Update the Spec of the affected area, adding it if there is none, with the details below
    the Brief. Settle every point the Brief leaves open or that can be read more than one way
-   (inputs, outputs, edge cases, errors, what stays out of scope) as "The user's part" says.
-   For a Bug fix in a grey area of the Spec, clarify the Spec.
+   (inputs, outputs, edge cases, errors, what is out of scope) as "The user's part" says.
+   For a Bug fix in a case the Spec doesn't define clearly, clarify the Spec.
 2. Self-review. Questions:
    1. Does the Spec fully reflect the behaviour the user expects?
    2. Does it have any unnecessary details?
@@ -115,8 +115,8 @@ can't cover, tell the user when you find it, and again in the Report.
 1. Determine the architecture of the change, as the skill `layered-architecture` describes:
    the Layers involved, the Actors on each, and the Dependencies between them. Name them as
    the skill `ubiquitous-language` describes. Decide where the change belongs.
-   For a Bug fix, address the root cause at the right depth; special cases added on top of
-   shared code are a sign the fix is not deep enough.
+   For a Bug fix, fix the root cause in the Layer where it arises; special cases added to the
+   code that uses a shared mechanism are a sign the fix is in a Layer above it.
 2. Settle every choice that the code and the Spec leave open as "The user's part" says.
 3. Write the architecture down in the code as interfaces: the signatures of the new or
    changed functions, types and modules, each with a short comment on what it does, the
@@ -133,8 +133,8 @@ can't cover, tell the user when you find it, and again in the Report.
    with the review of the layers. On REJECT:
    1. If there is an architecture defect or insufficient information, present the findings to
       the user and wait for their decision.
-   2. Otherwise, rework the code and run the review again. If it still gives REJECT, stop and
-      ask the user to decide.
+   2. Otherwise, rework the code and run the review again. If its verdict is still REJECT, stop
+      and ask the user to decide.
 
    On APPROVE, apply the suggestions you agree with and note the ones you skipped for the
    Report.

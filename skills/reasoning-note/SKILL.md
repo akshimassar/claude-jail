@@ -1,6 +1,6 @@
 ---
 name: reasoning-note
-description: Record the user's reasoning behind a decision in ~/.claude/reasoning/<project>/ when the user explains why they choose something during the work (a part, a design, an approach, a value, what to leave out) - not when they only state the choice, and not feedback on how Claude works. The note keeps the decision, its scope and the user's reasons, so they can be looked up later.
+description: Record the user's reasoning behind a decision in ~/.claude/reasoning/<project>/ when the user explains why they choose something during the work (a part, a design, an approach, a value, what to leave out) - not when they only state the choice, and not feedback on how Claude works. The note contains the decision, its scope and the user's reasons, so they can be looked up later.
 ---
 
 # Reasoning note
@@ -16,7 +16,7 @@ note in any case.
 One Markdown file per decision, in `~/.claude/reasoning/<project>/`, with `<project>` the
 project directory with each `/` as `-`: the root of the git repository the working directory
 is in (its main checkout, also from a worktree), otherwise the working directory. The notes
-stay out of the repository, so they are never committed or published. The file name is `<date>-<NN>-<short slug>.md`: the date as YYYY-MM-DD, NN the next free two-digit
+are outside the repository, so they are never committed or published. The file name is `<date>-<NN>-<short slug>.md`: the date as YYYY-MM-DD, NN the next free two-digit
 number for that date in the directory (01, 02, ...), the slug a few words naming the decision
 (e.g. `2026-01-15-01-choosing-resistor.md`, invented).
 

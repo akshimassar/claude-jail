@@ -29,7 +29,7 @@ does; used so, they mean only that.
 4. **Ad hoc Term**: a Term of the project's own where the domain has an established one.
 5. **Implementation name**: a Term that names the mechanism instead of the Concept's
    meaning in the domain. Example (invented): *freeze* names the action; *SIGSTOP the jail*
-   names how it is done, and stops fitting once the mechanism changes.
+   names how it is done, and becomes wrong once the mechanism changes.
 6. **Divergence**: code, documentation and conversation use different Terms for one Concept.
 
 To judge a vocabulary, list the Concepts with each one's Term and Scope, and check them
@@ -45,8 +45,8 @@ against these.
 3. A new or changed Term is proposed to the user and recorded only once the user agrees.
 4. The file has a section per Layer, and in it a section per Bounded Context when the Layer
    has several. Each lists its Terms in two groups: Things (things, roles, states) and
-   Actions (actions, processes). An event goes into the entry of the action it results
-   from.
+   Actions (actions, processes). An event is recorded in the entry of the action it
+   results from.
 5. An entry is the Term and a one-line definition, with a list of the words to avoid for
    it (synonyms in use, old names) when there are any. Terms are capitalized and in bold,
    in their own entries and wherever a definition mentions them.

@@ -1,6 +1,6 @@
 ---
 name: layered-architecture
-description: How a system is separated into Layers, what makes the separation good, its Violations and the questions that judge it. Use when designing or changing something that spans more than one module, component, process or protocol level, when reviewing such a change, when writing architecture documentation, or when working out how an existing program is built.
+description: How a system is separated into Layers, what makes the separation good, its Violations and the questions to judge it by. Use when designing or changing something that spans more than one module, component, process or protocol level, when reviewing such a change, when writing architecture documentation, or when working out how an existing program is built.
 ---
 
 # Layered architecture
@@ -16,7 +16,7 @@ Capitalized words are the terms this skill defines; used so, they mean only that
    protocol, a module's public functions. It uses the Layer below only through that
    Layer's Interface.
 3. A **Dependency** is one part using another: a call, an import, a shared file or format,
-   a protocol message. The Dependencies of a good structure go to the next Layer down,
+   a protocol message. The Dependencies of a good structure are on the next Layer down,
    through its Interface.
 4. Layers exist at every scale: modules in code; processes, services and protocol stacks
    in a system (TCP, TLS, HTTP, the application); the path of a request from the user's
@@ -25,18 +25,19 @@ Capitalized words are the terms this skill defines; used so, they mean only that
 ## What makes the separation good
 
 1. **One level of abstraction per Layer.** The Interface is stated in the Layer's own
-   terms; no details of the Layers below leak through it.
-2. **Dependencies point down.** A Layer doesn't know its users. When it has to call up,
-   it does so through an Interface it defines itself (a callback, an event).
+   terms; it exposes no details of the Layers below.
+2. **Dependencies point down.** A Layer has no Dependency on its users. When it has to
+   call a Layer above, it does so through an Interface it defines itself (a callback, an
+   event).
 3. **Substitution.** Another implementation of a Layer's Interface could replace it
    without changes above it.
-4. **Change locality.** A likely change in requirements touches one Layer. Decisions that
-   are likely to change are hidden inside one Layer.
-5. **An abstraction pays for itself** when it hides a decision likely to change, or serves
+4. **Change locality.** A likely change in requirements needs changes in one Layer only.
+   Decisions that are likely to change are hidden inside one Layer.
+5. **An abstraction is justified** when it hides a decision likely to change, or has
    more than one user. Otherwise it is a pass-through: leave it out. A Layer that only
-   forwards calls is one too many; a Layer that works on two levels is one too few.
+   forwards calls is to be removed; a Layer that works on two levels is to be split in two.
    Prefer a small standard set (e.g. not found, conflict, invalid) mapped once at a
-   boundary over a type per case; a type per case pays for itself only when its users
+   boundary over a type per case; a type per case is justified only when its users
    handle the cases differently.
 
 Example (invented): the main logic checks HTTP status codes. Once it also runs over other
@@ -63,10 +64,10 @@ pass-through, and checking the status code in place is acceptable.
 
 1. What are the Layers, named in the domain's terms, and which Layer does each part belong
    to?
-2. Does each Dependency go to the next Layer down, through its Interface?
+2. Is each Dependency on the next Layer down, through its Interface?
 3. Can each Interface be described without terms of other Layers?
 4. If a Layer were replaced, what above it would have to change?
-5. Where would a likely change in requirements land: in one Layer?
+5. Would a likely change in requirements need changes in one Layer only?
 6. Does any Layer only forward calls? Does any Actor work on two levels?
 7. Where does the problem arise, and is it fixed in that Layer?
 
@@ -74,8 +75,8 @@ pass-through, and checking the status code in place is acceptable.
 
 1. When existing code already has a Violation, point it out and suggest the fix instead of
    following the pattern.
-2. When a trade-off forces a Violation (performance, an Interface that can't be changed,
-   such as a library's), put it to the user with what it costs.
+2. When a trade-off makes a Violation unavoidable (performance, an Interface that can't be
+   changed, such as a library's), present it to the user with what it costs.
 
 ## Presentation
 

@@ -6,11 +6,11 @@ The agent runs in the Claude desktop app inside a firejail sandbox, started on t
   configuration (this file, the installed skills and settings) are managed centrally by the
   user, from one source repository maintained by a separate agent; they are not part of any
   project. Don't edit the installed copies: the next install overwrites them. When a change
-  there would help, or something gets in the way, propose it instead: a short description of
-  what to change and why, plus the suggested text or diff, written so the user can pass it on
-  to that agent as is.
-- Nothing host-side can run from inside: no sudo, firejail, iptables. For host-side checks,
-  give the user the command; they can drop output into the shared TMPDIR.
+  there would help, or something there hinders the work, propose it instead: a short
+  description of what to change and why, plus the suggested text or diff, written so the user
+  can forward it to that agent unchanged.
+- Host-side commands can't be run from inside the sandbox: no sudo, firejail, iptables. For
+  host-side checks, give the user the command; they can save its output in the shared TMPDIR.
 - HOME is the app's own home (`~/claude-desktop/home` on the host), not the user's real home.
   None of the user's files are visible except directories the user shared when starting the
   app; those appear at their real paths.

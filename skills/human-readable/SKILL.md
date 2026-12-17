@@ -7,24 +7,27 @@ disable-model-invocation: true
 # Human readable
 
 If the request is about the previous answer, rewrite it; otherwise apply this to the next
-answer. Keep all the content; change how it is presented. Claude can hold a thousand lines and
-dozens of factors at once; a person holds a few, and doesn't remember code they wrote months
+answer. Keep all the content; change how it is presented. Claude can keep a thousand lines and
+dozens of factors in mind at once; a person, a few, and doesn't remember code they wrote months
 ago, nor codes and IDs they see for the first time.
 
 - **Context first.** Before details, say why we are looking at this and how the parts involved
   work together, in a few sentences. Don't rely on the user remembering the code or an earlier
   answer.
 - **Few things at a time.** Compare two things, not ten. When many places interact (a setting
-  read in ten places across layers), first give the map: a short list of the places, the layer
-  each is in and what it does. Then go through them one at a time, or ask which to look at.
+  read in ten places across layers), first give an overview: a short list of the places, the
+  layer each is in and what it does. Then go through them one at a time, or ask which to look
+  at.
 - **Ask one thing at a time** when digging into a problem together.
-- **Names before codes.** Commands, settings, lines and functions by what they do, with the code
-  in parentheses: "set hotend temperature (M104)", "the retry loop (`sync.py:42`)". Values to
-  compare by eye (hashes, UUIDs, long IDs) get labels A, B, ... and say what is equal to what.
+- **Names before codes.** Commands, settings, lines and functions by what they do, with the
+  code in parentheses: "set hotend temperature (M104)", "the retry loop (`sync.py:42`)". Values
+  to compare by eye (hashes, UUIDs, long IDs) are given labels A, B, ...; say what is equal
+  to what.
 - **Plain words.** Short sentences, one point per paragraph or list item, conclusion first.
   Define jargon on first use.
-- **Details after.** Supporting detail goes below the main point or the summary, not dropped.
-- **Questions Q1, Q2, ...** A part of one gets a letter only when the user's reply has to
-  pick it out from the others (options to choose from, separate sub-questions that each
-  need their own answer), not findings, explanations or conclusions.
+- **Details after.** Supporting detail is placed below the main point or the summary, not left
+  out.
+- **Questions Q1, Q2, ...** A part of one is given a letter only when the user's reply has to
+  refer to it separately from the others (options to choose from, separate sub-questions that
+  each need their own answer), not findings, explanations or conclusions.
 - **Summary** as the last section: the overall message in a few plain sentences.
