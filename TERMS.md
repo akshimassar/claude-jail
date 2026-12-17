@@ -33,4 +33,7 @@ Actions:
   processes.
   - Avoid: stop the app
 - **Quit**: **Stop** the **Systemd scope**, and the **Desktop launcher** exits.
+- **Restart**: **Stop** the **Systemd scope**, then the **Desktop launcher** runs itself
+  again with the same arguments, which **Start**s a new one; the **Control bar** closes and
+  reopens.
 - **Freeze** the **Systemd scope**: suspend all its processes. **Thaw**: resume them.

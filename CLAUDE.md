@@ -39,7 +39,7 @@ instead of proposing changes.
   unpacks the official .deb pinned in `version` into ~/claude-desktop/install/<version>, with a
   `current` symlink; `--bump` re-pins from the signed apt index (key.asc). It also installs
   claude-desktop-launcher (installed as claude-desktop; controller: starts the jail; control window, with the app embedded under xpra,
-  and terminal keys for freeze/thaw, paste in, quit), claude-desktop-session (runs inside the
+  and terminal keys for freeze/thaw, paste in, restart, quit), claude-desktop-session (runs inside the
   jail), claude-desktop.profile, ~/.config/xpra/xpra.conf, CLAUDE.global.md and
   desktop/CLAUDE.host.md; the app gets its own HOME, ~/claude-desktop/home.
 - claude.ai chat instructions in `CLAUDE.chat.md`: the user pastes them into

@@ -7,9 +7,11 @@
 
 This program stays running as the parent of the sandbox, outside its systemd user scope
 (ai-desktop.scope), so freezing the scope never freezes it. It opens a control window (one line:
-state, CPU, memory, Freeze/Thaw, Paste in, Quit), which works whether or not there is a terminal. When
-started from a terminal, it also shows a status line there and reads single keys:
-  f freeze   t thaw   space toggle   l show the end of the app log   q quit   h help
+state, CPU, memory, Freeze/Thaw, Paste in, Restart, Quit), which works whether or not there is a
+terminal. When started from a terminal, it also shows a status line there and reads single keys:
+  f freeze   t thaw   space toggle   l show the end of the app log   r restart   q quit   h help
+  r restart: stop the systemd scope as for quit, then run this program again with the same
+    arguments (a new control window, and a newly installed version of this program if any)
   p paste in: copy the desktop's current clipboard into the app's clipboard and primary
     selection (paste there with Ctrl-V or the middle button); the app never reads the desktop
     clipboard itself, it only gets what p sends. Text if the clipboard offers it, else a PNG
@@ -77,7 +79,7 @@ log_path = jail_tmp / "app.log"
 # How long systemd waits for the scope's processes to exit after SIGTERM before SIGKILL
 STOP_TIMEOUT = 15
 
-KEYS_HELP = "f freeze  t thaw  space toggle  p paste in  l log  q quit  h help"
+KEYS_HELP = "f freeze  t thaw  space toggle  p paste in  l log  r restart  q quit  h help"
 # Keys that alone do not thaw and are not input to the app (keysyms, the same in Tk and X; Win is
 # Super, on some layouts Meta or Hyper)
 MODIFIER_KEYS = {f"{k}_{side}" for k in ("Shift", "Control", "Alt", "Meta", "Super", "Hyper")
@@ -1307,6 +1309,7 @@ class Controller:
         self.prev_cpu = self.prev_t = None
         self.display, self.seen_window, self.no_window_since = None, False, None
         self.finished = False
+        self.reason = None  # why finish() was called; "restart" makes main() run this again
 
         # One line: the counters, a message in the middle (both colored by state), the buttons
         self.root = r = tkinter.Tk(className="ai-desktop-control")  # no "claude": see APP_WINDOW_CLASS
@@ -1323,6 +1326,8 @@ class Controller:
         self.toggle_button.pack(side="left", padx=(4, 0))
         tkinter.Button(self.bar, text="Paste in", command=self.paste).pack(side="left",
                                                                            padx=(4, 0))
+        tkinter.Button(self.bar, text="Restart", command=lambda: self.finish("restart")).pack(
+            side="left", padx=(4, 0))
         tkinter.Button(self.bar, text="Quit", command=lambda: self.finish("quit")).pack(
             side="left", padx=(4, 0))
         self.area = None
@@ -1351,7 +1356,7 @@ class Controller:
 
     def finish(self, reason):
         if not self.finished:
-            self.finished = True
+            self.finished, self.reason = True, reason
             event(reason)
             self.root.quit()
 
@@ -1586,6 +1591,8 @@ class Controller:
             self.paste()
         elif key == "l":
             show_log()
+        elif key == "r":
+            self.finish("restart")
         elif key == "q":
             self.finish("quit")
         elif key == "h":
@@ -1789,6 +1796,13 @@ def main():
                 if p is not None and p.poll() is None:
                     p.kill()
                 controller.root.destroy()
+    if controller is not None and controller.reason == "restart":
+        # After stop(): only one instance at a time. The new one fails with a message if the
+        # scope is still active.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        script = os.path.abspath(__file__)
+        os.execv(sys.executable, [sys.executable, script, *sys.argv[1:]])
 
 
 if __name__ == "__main__":
