@@ -22,17 +22,15 @@ Things:
 ## Sandbox layer
 
 Things:
-- **Sandbox**: the isolated environment an **Application** runs a program in: one per
-  **Launcher instance**, and one for **Original Claude desktop**.
-  - Avoid: jail
-- **Systemd scope**: the processes of one **Sandbox**, with those frozen and stopped along
-  with it.
-  - Avoid: scope (alone), unit
+- **Sandbox**: the environment an **Application** runs a program in, isolated from the
+  **Host**'s files and network, whose processes are frozen and stopped as one group: one
+  per **Launcher instance**, and one for **Original Claude desktop**.
+  - Avoid: jail; systemd scope (the mechanism of the group)
 - **Firejail profile**: the settings a **Sandbox** starts with.
 - **Firewall rules**: the rules that limit which network addresses a **Sandbox** can reach.
-- **`DYNAMIC_ALLOW` chain**: the part of the **Firewall rules** that allows hosts whose
+- **Dynamic chain**: the part of the **Firewall rules** that allows hosts whose
   addresses are looked up while the **Sandbox** runs.
-  - Avoid: dynamic access
+  - Avoid: dynamic access, `DYNAMIC_ALLOW` chain
 - **Curl wrapper**: a command on the **Host** that calls one service and adds its
   **Secret**.
   - Avoid: helper
@@ -42,8 +40,8 @@ Things:
   - Avoid: project, workdir, work directory
 
 Actions:
-- **Freeze** a **Systemd scope**: suspend all its processes.
-- **Thaw** a **Systemd scope**: resume them.
+- **Freeze** a **Sandbox**: suspend all its processes.
+- **Thaw** a **Sandbox**: resume them.
 
 ## Launcher layer
 
@@ -97,15 +95,15 @@ Things:
 - **xpra server**: the display server in the **Sandbox** that **Original Claude desktop**
   draws on.
 - **xpra client**: what shows **Original Claude desktop**'s windows on the **Host**'s
-  desktop.
+  desktop; frozen and stopped with the **Sandbox**, but not isolated by it.
 
 Actions:
-- **Start** the **Systemd scope**: the **Desktop launcher** starts **Original Claude
-  desktop** in a new **Sandbox** in a new **Systemd scope**.
-- **Stop** the **Systemd scope**: end all its processes.
+- **Start** the **Sandbox**: the **Desktop launcher** starts **Original Claude
+  desktop** in a new **Sandbox**.
+- **Stop** the **Sandbox**: end all its processes.
   - Avoid: stop the app
-- **Quit**: **Stop** the **Systemd scope**, and the **Desktop launcher** exits.
-- **Restart** the **Desktop launcher**: it **Stop**s its **Systemd scope** and starts
+- **Quit**: **Stop** the **Sandbox**, and the **Desktop launcher** exits.
+- **Restart** the **Desktop launcher**: it **Stop**s its **Sandbox** and starts
   again with the same arguments.
 
 ## Agent layer
