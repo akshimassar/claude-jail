@@ -1,7 +1,7 @@
 # Terms
 
-The project's vocabulary (skill `ubiquitous-language`). Not covered yet: the access
-broker's own terms, and what happens inside an Original Claude Code process (skills,
+The project's vocabulary (skill `ubiquitous-language`). Not covered yet: the **Access
+broker**'s own terms, and what happens inside an Original Claude Code process (skills,
 subagents); see `notes/To do - vocabulary.md`.
 
 ## Host layer
@@ -11,8 +11,12 @@ Things:
   - Avoid: setup (say **Host** or **Application type**, whichever is meant)
 - **Application**: what runs **Original Claude Code** or **Original Claude desktop** in a
   **Sandbox** on a **Host**.
-- **Application type**: whether an **Application** is the CLI application or the desktop
-  application.
+- **Application type**: whether an **Application** is the **CLI application** or the
+  **Desktop application**.
+- **CLI application**: the **Application** that runs **Original Claude Code**, through the
+  **Launcher**.
+- **Desktop application**: the **Application** that runs **Original Claude desktop**,
+  through the **Desktop launcher**.
 - **Installer**: what installs this repository's files on a **Host**.
 
 ## Sandbox layer
@@ -46,6 +50,9 @@ Actions:
 ### CLI application
 
 Things:
+- **Access broker**: the part of the **Launcher** that gives the **Agent** access to what
+  is outside the **Sandbox**, with the user's approval, and holds the **Secrets** for it.
+  - Avoid: broker (alone)
 - **Launcher**: the program `claude` that runs **Original Claude Code** in a **Sandbox**
   and relays its terminal input and output.
 - **Launcher instance**: one of the **Launchers** running for one **Project directory**,
@@ -54,11 +61,11 @@ Things:
 - **Launcher menu**: the **Launcher**'s own screen with its settings and actions, shown in
   place of **Original Claude Code**'s screen.
   - Avoid: Ctrl-E menu
-- **Access broker part of the Launcher menu**: where the access broker's settings are
+- **Access broker part of the Launcher menu**: where the **Access broker**'s settings are
   edited.
   - Avoid: broker's menu
 - **Approval menu**: the part of the **Launcher menu** where the user allows or refuses a
-  request of the access broker.
+  request of the **Access broker**.
   - Avoid: dialog box, box, approval box
 - **Autonomous mode**: a **Launcher instance**'s mode in which the **Agent** works without
   the user for a given time.
