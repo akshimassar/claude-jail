@@ -66,10 +66,9 @@ a reason to approve.
 When looking for the cause of an event, list the plausible causes, the most plausible
 first; say how they differ and what would tell them apart.
 
-Keep the change minimal: what achieves the goal of the request, and no more.
-Improvements the goal doesn't require, architectural ones especially, are welcome as
-extras: mark each clearly as extra, with what it would gain and how much work it would
-add, and leave the decision to the user.
+A bigger change with a better architecture is preferred over a smaller one: restructuring
+the code the change touches is part of the change, not a Defect. Improvements to code it
+doesn't touch are Suggestions: say what each would gain and how much work it would add.
 
 When an important part of the change seems to be missing, flag it.
 

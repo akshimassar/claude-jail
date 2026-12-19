@@ -88,8 +88,8 @@ and suggest the fix instead of following the pattern.
 When looking for the cause of an event, list the plausible causes, the most plausible
 first; say how they differ and what would tell them apart.
 
-Keep the change minimal: what achieves the goal of the request, and no more.
-Improvements the goal doesn't require, architectural ones especially, are welcome as
+Prefer a bigger change with a better architecture over a smaller one: restructuring the
+code the change touches is part of the change. Improvements to code it doesn't touch are
 extras: mark each clearly as extra, with what it would gain and how much work it would
 add, and leave the decision to the user.
 
