@@ -7,6 +7,9 @@
   "model": "opus",
   "cleanupPeriodDays": 180,
   "autoCompactWindow": 1000000,
+  "env": {
+    "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "5"
+  },
   "syncClaudeAiSkills": false,
   "disableBundledSkills": true,
   "statusLine": {
