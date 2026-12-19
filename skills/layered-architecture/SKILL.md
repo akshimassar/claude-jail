@@ -55,10 +55,17 @@ pass-through, and checking the status code in place is acceptable.
 3. **Upward Dependency**, and Dependency cycles.
 4. **Leaky abstraction**: an Interface exposes the details of a Layer below.
 5. **Mixed levels**: one Actor works on two levels of abstraction.
-6. **Special casing in a lower Layer** for one of its users ("if the caller is X").
+6. **Special casing**: a case the general mechanism doesn't cover is handled by an exception
+   added to it or around it, instead of by changing the mechanism so that it covers the case
+   too. The mechanism alone then no longer explains the behaviour: one has to know the
+   exceptions as well.
 7. **Duplicated knowledge**: the same decision or format handled in more than one Layer.
 8. **Symptom patched**: a fix in a higher Layer for a cause that arises in a lower one.
 9. **Compensating change**: a change that needs another change in an unrelated place.
+10. **Unneeded Layer**: a Layer whose abstraction is not justified (item 5 of "What makes the
+    separation good"): over-engineering, premature generalization.
+11. **Surprising semantics**: an Interface behaves differently from what its name and the
+    domain suggest.
 
 ## Questions to judge a structure
 
