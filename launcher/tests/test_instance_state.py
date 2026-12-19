@@ -404,10 +404,10 @@ def test_new_sandbox_keeps_the_session_state(state):
     assert state.session_state == kept
 
 
-def test_new_session_resets_the_session_state_only(state):
+def test_session_replaced_resets_the_session_state_only(state):
     idle(state)
     state.autonomous_mode_set(HOUR)
-    state.new_session()
+    state.session_replaced()
     assert state.session_state == SessionState()
     assert state.original_claude_code.phase == AgentPhase.IDLE
 
@@ -455,8 +455,8 @@ def test_session_id_not_known_yet_is_taken_over(state):
     assert state.session_state == SessionState(None, HOUR, A)
 
 
-def test_new_session_has_no_session_id_yet(state_of_a):
-    state_of_a.new_session()
+def test_session_replaced_has_no_session_id_yet(state_of_a):
+    state_of_a.session_replaced()
     assert state_of_a.session_state.session_id is None
 
 

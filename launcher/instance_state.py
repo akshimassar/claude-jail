@@ -2,9 +2,12 @@
 decide from it when to freeze the Sandbox. TERMS.md defines the capitalized terms.
 
 It is told of events (the methods of LauncherInstanceState named after them) and changes its facts
-by them. next_freeze reads the facts and never changes them. The Launcher passes the events in and
-carries out what follows: it freezes the Sandbox and reports that back as an event. Every time
-is passed in, in seconds of one clock that doesn't go back; nothing here reads a clock.
+by them. Those methods are named by what happened, in the past tense: first what it happened to,
+then what (sandbox_frozen). The Hook events keep the names Original Claude Code gives them and all
+come through hook_received. next_freeze reads the facts and never changes them. The Launcher passes
+the events in and carries out what follows: it freezes the Sandbox and reports that back as an
+event. Every time is passed in, in seconds of one clock that doesn't go back; nothing here reads a
+clock.
 
 Of the Hooks, only those of the main Agent count (a Hook of another one has an agent_id), but
 for PermissionRequest: the user is asked whichever Agent needs the permission.
@@ -31,7 +34,7 @@ Attention (SessionState.attention), the reason the Agent waits for the user:
 Session state (SessionState) belongs to one Session, the one with its session_id. It is kept while
 that stays the same, over a new Sandbox and over a Restart of the Launcher (to_json, from_json),
 and starts anew when SessionStart tells of another session_id or the user asks for a new Session
-(new_session). A session_id not known yet is taken from the next SessionStart.
+(session_replaced). A session_id not known yet is taken from the next SessionStart.
 
 Freeze rules (next_freeze), while the Sandbox runs:
   agent idle  the Agent phase is idle, the last Hook that told so came GRACE_PERIOD ago, and the
@@ -186,12 +189,12 @@ class LauncherInstanceState:
 
     def sandbox_started(self, now: float) -> None:
         """A new Sandbox runs, with a new Original Claude Code in it. The Session state is
-        kept: see new_session."""
+        kept: see session_replaced."""
         self.original_claude_code = OriginalClaudeCode(now)
         self.sandbox = Sandbox(now)
         self.user.phase = UserPhase.WAITING
 
-    def new_session(self) -> None:
+    def session_replaced(self) -> None:
         """Another Session takes the place of this one: its Session state starts anew."""
         self.session_state = SessionState()
 
@@ -282,7 +285,7 @@ class LauncherInstanceState:
         if not isinstance(session_id, str) or not SESSION_ID_RE.fullmatch(session_id):
             return
         if self.session_state.session_id not in (None, session_id):
-            self.new_session()
+            self.session_replaced()
         self.session_state.session_id = session_id
 
     def _no_input_since(self) -> float:

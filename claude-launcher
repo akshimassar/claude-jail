@@ -2711,7 +2711,7 @@ def wait_restart(code, ran, state, args):
             if key in (b"\r", b"\n"):
                 return args_for_same_session(state, args)
             if key in (b"n", b"N"):
-                state.new_session()
+                state.session_replaced()
                 return split_args()
 
 
@@ -2771,7 +2771,7 @@ try:
             continue
         if action == "new":
             message("restarting claude with a new conversation")
-            state.new_session()
+            state.session_replaced()
             args = split_args()
             continue
         if other_running():

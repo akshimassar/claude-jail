@@ -138,7 +138,9 @@ Things:
   Other sessions are qualified (tmux session, login session).
   - Avoid: conversation, dialog, Claude Code session, agent session
 - **Transcript**: the record of a **Session** that **Original Claude Code** keeps.
-- **Hook**: **Original Claude Code**'s mechanism that runs a command, triggered by one of
-  the **Session** events.
+- **Hook event**: something that happens in **Original Claude Code** and makes it run a
+  **Hook**, e.g. `Stop`. Always called by **Original Claude Code**'s name for it.
+- **Hook**: **Original Claude Code**'s mechanism that runs a command, triggered by a **Hook
+  event**.
 - **Status line**: the line in **Original Claude Code**'s screen that shows the state of
   the **Session**; its content is computed by the **Launcher**.
