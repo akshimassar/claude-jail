@@ -1,6 +1,6 @@
 ---
 name: structured-change
-description: Make a change to software (code and its interfaces) that the user requested in steps (Brief, Spec, Tests, Architecture, Code, Report, Commit), each reviewed: the user agrees the Brief, the rest is done with the recommended choices and is reported at the end. Only for software development, not for other kinds of changes (documents, configuration of devices or services, plans). Do not use unless explicitly asked.
+description: Make a change to software (code and its interfaces) that the user requested in steps (Vocabulary, Brief, Spec, Tests, Architecture, Code, Report, Commit), each reviewed: the user agrees the Terms and the Brief, the rest is done with the recommended choices and is reported at the end. Only for software development, not for other kinds of changes (documents, configuration of devices or services, plans). Do not use unless explicitly asked.
 ---
 
 # Structured change
@@ -33,9 +33,8 @@ big, propose the split to the user and wait for an answer.
 
 ### The user's part
 
-The user agrees the Brief. After that the steps are done to the end without the user's approval
-of each one; the user approves the Report (step 6), and the change is committed
-(step 7).
+The user agrees the Terms and the Brief. After that the steps are done to the end without the
+user's approval of each one; the user approves the Report, and the change is committed.
 
 1. Where a step leaves a point open (a detail of the Spec, how to test something, a choice
    in the architecture), take the option you'd recommend and note it for the Report: the
@@ -48,12 +47,8 @@ of each one; the user approves the Report (step 6), and the change is committed
 
 ### Skipping steps
 
-Decide which steps the change needs, and tell the user in one line which ones you skip and why:
-
-1. Brief: never skipped; for a small change, a sentence or two.
-2. Spec and Tests: skipped when there is nothing to change in them.
-3. Architecture: skipped when the change adds no new actors or interfaces and leaves no
-   design choice open; the Code step's review covers the architecture then.
+Skip a step when the change has nothing to settle in it, and tell the user in one line which
+ones you skip and why. The Brief is never skipped; for a small change, it is a sentence or two.
 
 ### Self-review
 
@@ -61,7 +56,14 @@ The Spec and Tests steps end with a Self-review with the intermediate self-revie
 (`intermediate-self-review`): pass it the step's questions, and that the user's approval is
 required only when something is questionable.
 
-### Step 1: Brief
+### Step 1: Vocabulary
+
+Establish the Terms the change needs, as the skill `ubiquitous-language` describes: list the
+Concepts the request involves, each with its Term and Scope, and check them against the
+Violations. Propose the new and changed Terms to the user together with the Brief, and write
+the Brief in them. Record them once the user agrees, creating `TERMS.md` if there is none.
+
+### Step 2: Brief
 
 The Brief says in plain words what the change does for the Clients: what it does, the
 guarantees they rely on, and who it is for; no technical details (exact formats, limits,
@@ -80,10 +82,10 @@ or issue), if there is one.
    command) or none.
 3. Write the Brief and get the user's approval; after that it is not changed. A Brief that
    does not modify the Spec is only shown; go on without waiting, unless you had to ask for
-   the Rationale.
+   the Rationale or there are Terms to agree.
 4. Ask the round of questions described in "The user's part".
 
-### Step 2: Spec
+### Step 3: Spec
 
 1. Update the Spec of the affected area, adding it if there is none, with the details below
    the Brief. Settle every point the Brief leaves open or that can be read more than one way
@@ -94,7 +96,7 @@ or issue), if there is one.
    2. Does it have any unnecessary details?
    3. Can the Spec be improved or simplified?
 
-### Step 3: Tests
+### Step 4: Tests
 
 The tests check the contract in the Spec, not implementation details. For a Bug fix, write a
 test that fails before the fix and passes after it.
@@ -110,7 +112,7 @@ can't cover, tell the user when you find it, and again in the Report.
       is the bug itself.
    2. Do the tests also check unspecified or excessive details?
 
-### Step 4: Architecture
+### Step 5: Architecture
 
 1. Determine the architecture of the change, as the skill `layered-architecture` describes:
    the Layers involved, the Actors on each, and the Dependencies between them. Name them as
@@ -124,7 +126,7 @@ can't cover, tell the user when you find it, and again in the Report.
 4. Stage the interfaces and review them with the architecture review skill
    (`architecture-review`), against the Brief and the Spec.
 
-### Step 5: Code
+### Step 6: Code
 
 1. Change the code according to the established architecture.
 2. Stage the changes and have them reviewed by the independent reviewer agent
@@ -136,7 +138,7 @@ can't cover, tell the user when you find it, and again in the Report.
    2. Otherwise, rework the code and run the review again. If its verdict is still REJECT, stop
       and ask the user to decide.
 
-### Step 6: Report
+### Step 7: Report
 
 Present the result to the user and get their approval:
 
@@ -147,8 +149,9 @@ Present the result to the user and get their approval:
 4. What the tests don't cover.
 5. The verdict of the independent review, and the findings left as they are, each defect with
    its frequency and consequence.
+6. The Terms that came up after the Brief, to be recorded once the user agrees.
 
-### Step 7: Commit
+### Step 8: Commit
 
 Commit the change once the user approves the Report, with a message in the form of the
 project's conventions:
