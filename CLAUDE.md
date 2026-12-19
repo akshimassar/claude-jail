@@ -73,7 +73,7 @@ instead of proposing changes.
 - What the skills and the agents for making and reviewing changes have to achieve: `skills/SPEC.md`,
   not installed.
 - Skills, each in a directory of its name with its SKILL.md and any files of its own (its tests/
-  isn't installed), and agents (`<name>.md`). A host gets exactly those in its
+  and CLAUDE.md, for working on it, aren't installed), and agents (`<name>.md`). A host gets exactly those in its
   `hosts/<host>/skills/` and `hosts/<host>/agents/`: the ones only it gets are there, the ones
   several hosts share are in `skills/` and `agents/` in the root, and each of these hosts has a
   link to them. So a new shared one needs a link in each host's directory, which installs it;

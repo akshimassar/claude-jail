@@ -362,6 +362,7 @@ def hosts(tmp_path):
     """A tree with a shared skill and agent, linked by the host "here", which has its own too"""
     tree = tmp_path / "tree"
     for name in ("skills/shared/SKILL.md", "skills/shared/tool.py", "skills/shared/tests/test_tool.py",
+                 "skills/shared/CLAUDE.md",
                  "skills/unlinked/SKILL.md", "skills/SPEC.md", "agents/shared.md",
                  "hosts/here/skills/own/SKILL.md", "hosts/here/agents/own.md"):
         (tree / name).parent.mkdir(parents=True, exist_ok=True)

@@ -7,8 +7,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-# Directories in a skill that are not part of it
-NOT_INSTALLED = {"tests", "__pycache__"}
+# Files and directories in a skill's directory that are not part of it: they are for working on it
+NOT_INSTALLED = {"CLAUDE.md", "tests", "__pycache__"}
 
 
 def check_links(tree):
@@ -43,7 +43,7 @@ def host_files(tree, host_dir, claude_dir):
             raise RuntimeError(f"{skill.relative_to(root)} has no SKILL.md")
         for directory, dirs, names in os.walk(skill):
             dirs[:] = sorted(set(dirs) - NOT_INSTALLED)
-            for name in sorted(names):
+            for name in sorted(set(names) - NOT_INSTALLED):
                 add(Path(directory, name),
                     os.path.join(claude_dir, "skills", os.path.relpath(directory, host / "skills")))
     for agent in sorted((host / "agents").glob("*.md")):
