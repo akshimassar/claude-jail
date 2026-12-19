@@ -7,7 +7,8 @@ then what (sandbox_frozen). The Hook events keep the names Original Claude Code 
 come through hook_received. next_freeze reads the facts and never changes them. The Launcher passes
 the events in and carries out what follows: it freezes the Sandbox and reports that back as an
 event. Every time is passed in, in seconds of one clock that doesn't go back; nothing here reads a
-clock.
+clock. Nor does anything here know of the terminal, tmux, systemd or file descriptors: those are
+the Launcher's.
 
 Of the Hooks, only those of the main Agent count (a Hook of another one has an agent_id), but
 for PermissionRequest (the user is asked whichever Agent needs the permission) and the list of the

@@ -83,7 +83,7 @@ def prepare(repo, tree, quiet):
 def record(repo, tree):
     """Set the local branch installed to TREE's HEAD. Written as its ref file, without running
     git in REPO (see install-claude.sh): by rename, so a symlink planted there is replaced, not
-    followed; skipped when a directory on the way is a symlink."""
+    followed; skipped when a directory on the way is a symlink. The branch is local, never pushed."""
     heads = f"{repo}/.git/refs/heads"
     if any(os.path.islink(p) for p in (f"{repo}/.git", f"{repo}/.git/refs", heads)) or not os.path.isdir(heads):
         core.warn(f"Warning: {heads} is a symlink or missing; branch installed not updated")

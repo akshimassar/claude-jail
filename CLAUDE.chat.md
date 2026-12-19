@@ -2,7 +2,8 @@
 
 Everything below the line is pasted into claude.ai, Settings → Your Claude → Instructions,
 and applies to chats in the browser and the desktop app. Claude Code doesn't load it; it
-loads the same rules from ~/.claude/CLAUDE.md, installed from CLAUDE.global.md.
+loads the same rules from ~/.claude/CLAUDE.md, installed from CLAUDE.global.md. All of them are
+here, also those on commands, as chats can run commands too.
 
 ---
 
