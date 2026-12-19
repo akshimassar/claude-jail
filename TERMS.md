@@ -74,7 +74,7 @@ Things:
 - **Grace period**: how long the **Sandbox** runs after the last **Hook** that told of an
   idle **Agent** before it may be frozen.
 - **Session state**: what the **Launcher** keeps of a **Session** over a **Restart**: the
-  **Attention** and **Autonomous mode**.
+  **Attention** and **Autonomous mode**, with the id of the **Session** they belong to.
 - **Autonomous mode**: a **Session**'s mode in which the **Agent** works without the user
   for a given time.
   - Avoid: autonomous mode for the skill (that is the autonomous skill)

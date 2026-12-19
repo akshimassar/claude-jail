@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -10,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from installer import core, files, packages, settings  # noqa: E402
+from installer import core, files, launchers, packages, settings  # noqa: E402
 
 R1 = {"autoMode": {"allow": ["a"], "environment": ["e1"]},
       "permissions": {"allow": ["Bash(ls)", "Bash(cat)"], "deny": ["Read(x)"], "defaultMode": "auto"},
@@ -258,3 +259,90 @@ def test_packages_without_pacman_warns_and_goes_on(tmp_path, monkeypatch, answer
 
 def test_packages_lists_combined_in_order_once():
     assert packages.combine(["a", "b"], ["c", "a"]) == ["a", "b", "c"]
+
+
+# A stand-in for the Launcher, and for what could be mistaken for it: with "handler", it says
+# when SIGUSR1 came
+STAND_IN = """#!/usr/bin/env python3
+import signal, sys
+def on_restart(*_):
+    print("SIGUSR1", flush=True)
+    sys.exit()
+def on_term(*_):  # a SIGUSR1 that came before is handled first
+    sys.exit(3)
+signal.signal(signal.SIGTERM, on_term)
+if "handler" in sys.argv:
+    signal.signal(signal.SIGUSR1, on_restart)
+print("ready", flush=True)
+while True:
+    signal.pause()
+"""
+
+
+@pytest.fixture
+def start(tmp_path, monkeypatch):
+    """start(command, ...): a stand-in, running and ready. BIN_DIR is a symlink to a directory of
+    this test, so that no real Launcher is matched."""
+    (tmp_path / "real.bin").mkdir()
+    (tmp_path / "bin").symlink_to("real.bin")
+    for name in ("claude", "claude-desktop"):
+        (tmp_path / "bin" / name).write_text(STAND_IN)
+        (tmp_path / "bin" / name).chmod(0o755)
+    monkeypatch.setattr(core, "BIN_DIR", str(tmp_path / "bin"))
+    started = []
+
+    def start(*command, **kw):
+        p = subprocess.Popen([str(c) for c in command], stdout=subprocess.PIPE, text=True, **kw)
+        started.append(p)
+        assert p.stdout.readline() == "ready\n"
+        return p
+    yield start
+    for p in started:
+        p.kill()
+        p.communicate()
+
+
+def test_launchers_restarted(tmp_path, start, capsys):
+    ps = [start(tmp_path / "bin/claude", "handler"),
+          start(tmp_path / "real.bin/claude", "--no-tmux", "/work dir", "handler")]
+    assert sorted(launchers.restartable()) == sorted(p.pid for p in ps)
+    launchers.restart_running()
+    assert [p.communicate(timeout=10)[0] for p in ps] == ["SIGUSR1\n"] * 2
+    out = capsys.readouterr().out
+    assert all(f"(pid {p.pid})" in out for p in ps)
+
+
+def test_other_processes_get_no_signal(tmp_path, start, capsys):
+    claude = tmp_path / "bin/claude"
+    ps = [start(claude),  # still starting: no handler yet
+          start(tmp_path / "bin/claude-desktop", "handler"),
+          start("python3", "-c", STAND_IN, claude, "handler"),
+          # Original Claude Code, with a handler of its own
+          start("claude", "-c", STAND_IN, claude, "handler", executable=sys.executable),
+          # The shell that started a Launcher, or an editor
+          start("sh", "-c", "trap 'exit 3' TERM; echo ready; read line", claude, stdin=subprocess.PIPE)]
+    assert launchers.restartable() == []
+    launchers.restart_running()
+    for p in ps:
+        p.terminate()
+        assert (p.communicate(timeout=10)[0], p.returncode) == ("", 3)
+    assert "restarting" not in capsys.readouterr().out
+
+
+def test_launcher_ended_meanwhile(tmp_path, start, monkeypatch, capsys):
+    p = start(tmp_path / "bin/claude", "handler")
+    p.kill()
+    p.wait()
+    monkeypatch.setattr(launchers, "restartable", lambda: [p.pid])
+    launchers.restart_running()
+    assert "restarting" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("pgrep", [None, "#!/bin/sh\necho bad option >&2\nexit 2\n"])
+def test_launchers_not_found_is_a_warning(tmp_path, monkeypatch, capsys, pgrep):
+    if pgrep:
+        (tmp_path / "pgrep").write_text(pgrep)
+        (tmp_path / "pgrep").chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    launchers.restart_running()
+    assert "not restarted" in capsys.readouterr().err

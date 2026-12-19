@@ -16,8 +16,8 @@ instead of proposing changes.
   the sandbox. It knows nothing of the terminal, tmux, systemd or file descriptors:
   claude-launcher passes the events to it and carries out the effects. Installed to
   ~/.claude-jail/launcher, which no sandbox has access to (listed in FILES of both
-  installers). Tests: `python3 -m pytest launcher/tests`; what claude-launcher does with it
-  is checked by hand.
+  installers). Tests: `python3 -m pytest launcher/tests` (also of the commands in settings.json that
+  call the launcher); what claude-launcher does with it is checked by hand.
 - Global instructions: `CLAUDE.global.md`, installed as ~/.claude/CLAUDE.md, the same in
   every setup: the rules, then under "# Environment" what is true in every launcher's sandbox,
   ending with an @import of ~/.claude/CLAUDE.host.md. Each setup has its own `CLAUDE.host.md`
@@ -78,7 +78,7 @@ instead of proposing changes.
   Edit the copies here, not the installed ones (`~/.claude/CLAUDE.md` is writable from the
   sandbox, but a direct edit gets overwritten). The user installs them on the host with
   `install-claude.sh` (first offers to install the missing Arch packages, see installer/packages.py; then asks all its questions: the files updated since the last install as git log and git diff --stat under
-  one question, each file changed outside the repo with its own question; then writes the files, backing up the ones it replaces) and restarts the session.
+  one question, each file changed outside the repo with its own question; then writes the files, backing up the ones it replaces, and sends SIGUSR1 to every running launcher, which restarts with its sandbox in the new version, see installer/launchers.py).
   The installer installs from a fresh clone of the last commit on `main` (whichever branch is
   checked out), so changes must be committed there before the user installs; uncommitted
   edits are not installed. It then sets the local branch `installed` (never pushed) to the

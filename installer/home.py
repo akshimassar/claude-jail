@@ -12,14 +12,15 @@ that file is skipped.
 Then the questions on the files no longer installed (OBSOLETE, desktop.OBSOLETE), the settings
 (automode.json, permissions.json and settings.json, those that exist; see settings.py) and the
 desktop app's old versions. Then everything is written, the desktop app installed (a failure
-is a warning) and the local branch installed set to the commit installed from."""
+is a warning) and the local branch installed set to the commit installed from. Last, the running
+Launchers are restarted, without asking (see launchers.py)."""
 from __future__ import annotations
 
 import os
 import subprocess
 import tempfile
 
-from . import broker, core, desktop, files, packages, settings
+from . import broker, core, desktop, files, launchers, packages, settings
 from .core import header, say
 
 B, F, H = core.BIN_DIR, core.FJ_DIR, core.HOME
@@ -149,6 +150,5 @@ def main(repo, tree):
         status = core.run(ask_phase, apply_phase,
                           f"branch installed not updated{stays}; files installed before stay installed")
     if status == 0:
-        say()
-        say("Running AI-* sessions keep the old profile until restarted.")
+        launchers.restart_running()
     return status

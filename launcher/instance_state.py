@@ -28,6 +28,11 @@ Attention (SessionState.attention), the reason the Agent waits for the user:
   question  PermissionRequest of any Agent, PreToolUse of the main Agent for AskUserQuestion
   none      the user attended to it (attention_seen), or the Agent phase changed to thinking
 
+Session state (SessionState) belongs to one Session, the one with its session_id. It is kept while
+that stays the same, over a new Sandbox and over a Restart of the Launcher (to_json, from_json),
+and starts anew when SessionStart tells of another session_id or the user asks for a new Session
+(new_session). A session_id not known yet is taken from the next SessionStart.
+
 Freeze rules (next_freeze), while the Sandbox runs:
   agent idle  the Agent phase is idle, the last Hook that told so came GRACE_PERIOD ago, and the
               User phase is not inputting
@@ -52,7 +57,9 @@ Known limits, all from what the Hooks tell:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+import re
+from dataclasses import asdict, dataclass
 from enum import StrEnum
 
 # How long the Sandbox runs after the last Hook that told of an idle Agent before it may be frozen
@@ -61,6 +68,8 @@ GRACE_PERIOD = 10
 AWAY_AFTER = 60
 # How long the Sandbox runs without input, outside Autonomous mode
 NO_INPUT_LIMIT = 15 * 60
+# The form of a session_id
+SESSION_ID_RE = re.compile(r"[0-9A-Fa-f][0-9A-Fa-f-]{0,63}")
 
 
 class AgentPhase(StrEnum):
@@ -118,10 +127,30 @@ class SessionState:
     """What is kept of a Session over a Restart; its fields are JSON values as they are."""
     attention: Attention | None = None
     autonomous_credit: float | None = None  # the seconds left; None: not in Autonomous mode
+    session_id: str | None = None  # of the Session it belongs to; None: not known yet
 
     @property
     def autonomous(self) -> bool:
         return self.autonomous_credit is not None
+
+    def to_json(self) -> str:
+        return json.dumps(asdict(self))
+
+    @classmethod
+    def from_json(cls, text: str | None) -> SessionState:
+        """The Session state that to_json gave as *text*; a new one when there is no text or it
+        can't be read (another version of the Launcher may have written it)."""
+        try:
+            state = cls(**json.loads(text))
+            if state.attention is not None:
+                state.attention = Attention(state.attention)
+            if state.autonomous_credit is not None:
+                state.autonomous_credit = float(state.autonomous_credit)
+            if state.session_id is not None and not SESSION_ID_RE.fullmatch(state.session_id):
+                raise ValueError("not a session_id")
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            return cls()
+        return state
 
 
 def _phase_after(hook: dict) -> AgentPhase | None:
@@ -147,9 +176,10 @@ def _phase_after(hook: dict) -> AgentPhase | None:
 class InstanceState:
     """The facts of one Launcher instance, from the start of its first Sandbox on."""
 
-    def __init__(self, now: float):
+    def __init__(self, now: float, session_state: SessionState | None = None):
+        """*session_state*: the one kept over a Restart of the Launcher, if any."""
         self.user = User()
-        self.session_state = SessionState()
+        self.session_state = session_state or SessionState()
         self.sandbox_started(now)
 
     # --- events ---------------------------------------------------------------
@@ -182,6 +212,8 @@ class InstanceState:
             self.session_state.attention = Attention.QUESTION
         if "agent_id" in data:
             return
+        if event == "SessionStart":
+            self._take_session_id(data.get("session_id"))
         phase = _phase_after(data)
         run = self.original_claude_code
         if phase:
@@ -243,6 +275,15 @@ class InstanceState:
         return min(due)
 
     # --- inside ---------------------------------------------------------------
+
+    def _take_session_id(self, session_id) -> None:
+        """Original Claude Code works in the Session *session_id* from now on (anything that isn't
+        a session_id tells nothing)."""
+        if not isinstance(session_id, str) or not SESSION_ID_RE.fullmatch(session_id):
+            return
+        if self.session_state.session_id not in (None, session_id):
+            self.new_session()
+        self.session_state.session_id = session_id
 
     def _no_input_since(self) -> float:
         """Since when the running Sandbox has been without input."""

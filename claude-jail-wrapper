@@ -15,4 +15,7 @@ while IFS= read -r target; do
         exit 1
     }
 done < "$copy_files.list" || exit 1
+# This process becomes Original Claude Code. Its hooks and status line command (settings.json) call
+# the launcher only when their parent is this process, so those of a claude run inside it don't
+export ORIGINAL_CLAUDE_CODE_PID=$$
 exec /opt/claude-code/bin/claude --model claude-opus-5-5 "$@"

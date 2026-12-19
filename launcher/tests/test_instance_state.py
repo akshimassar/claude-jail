@@ -412,6 +412,88 @@ def test_new_session_resets_the_session_state_only(state):
     assert state.original_claude_code.phase == AgentPhase.IDLE
 
 
-def test_session_state_is_json_as_it_is():
-    session = SessionState(Attention.QUESTION, 900.5)
-    assert SessionState(**json.loads(json.dumps(asdict(session)))) == session
+# --- Session state and its session_id ---------------------------------------------
+
+A, B = "aaaaaaaa-0000-4000-8000-000000000001", "bbbbbbbb-0000-4000-8000-000000000002"
+
+
+@pytest.fixture
+def state_of_a(state):
+    """In the Session A, with an Attention and in Autonomous mode"""
+    hook(state, "SessionStart", source="startup", session_id=A)
+    idle(state)
+    state.autonomous_mode_set(HOUR)
+    return state
+
+
+@pytest.mark.parametrize("source", ["startup", "resume", "clear", "compact", "other"])
+def test_kept_while_the_session_id_stays_the_same(state_of_a, source):
+    hook(state_of_a, "SessionStart", source=source, session_id=A)
+    assert state_of_a.session_state == SessionState(Attention.FINISHED, HOUR, A)
+
+
+@pytest.mark.parametrize("source", ["startup", "resume", "clear", "compact", "other"])
+def test_reset_by_another_session_id(state_of_a, source):
+    hook(state_of_a, "SessionStart", source=source, session_id=B)
+    assert state_of_a.session_state == SessionState(session_id=B)
+
+
+def test_late_hook_of_the_session_before_changes_no_session(state_of_a):
+    hook(state_of_a, "SessionStart", source="clear", session_id=B)
+    hook(state_of_a, "SessionEnd", session_id=A)
+    assert state_of_a.session_state == SessionState(session_id=B)
+
+
+def test_session_start_of_another_agent_changes_no_session(state_of_a):
+    hook(state_of_a, "SessionStart", source="startup", session_id=B, **SUBAGENT)
+    assert state_of_a.session_state.session_id == A
+
+
+def test_session_id_not_known_yet_is_taken_over(state):
+    state.autonomous_mode_set(HOUR)
+    hook(state, "SessionStart", source="startup", session_id=A)
+    assert state.session_state == SessionState(None, HOUR, A)
+
+
+def test_new_session_has_no_session_id_yet(state_of_a):
+    state_of_a.new_session()
+    assert state_of_a.session_state.session_id is None
+
+
+@pytest.mark.parametrize("told", [{}, {"session_id": None}, {"session_id": 1},
+                                  {"session_id": "not an id"}, {"session_id": "a" * 100000}])
+def test_no_session_id_tells_of_no_session(state_of_a, told):
+    hook(state_of_a, "SessionStart", source="startup", **told)
+    assert state_of_a.session_state == SessionState(Attention.FINISHED, HOUR, A)
+
+
+# --- Restart of the Launcher -------------------------------------------------------
+
+@pytest.mark.parametrize("session", [
+    SessionState(), SessionState(session_id=A), SessionState(Attention.QUESTION, 900.5, A),
+    *(SessionState(attention) for attention in Attention)])
+def test_session_state_handed_over_unchanged(session):
+    loaded = SessionState.from_json(session.to_json())
+    assert loaded == session
+    assert loaded.attention is None or isinstance(loaded.attention, Attention)
+    state = InstanceState(START, loaded)
+    assert state.session_state == session
+    assert agent_phase(state) == (AgentPhase.STARTING, None)
+
+
+def test_session_state_is_json_as_in_memory():
+    assert json.loads(SessionState(Attention.QUESTION, 900.5, A).to_json()) == {
+        "attention": "question", "autonomous_credit": 900.5, "session_id": A}
+
+
+@pytest.mark.parametrize("text", [
+    None, "", "{", "null", "[]", "1", '"x"', '{"unknown": 1}', '{"attention": "unknown"}',
+    '{"attention": []}', '{"autonomous_credit": "long"}', '{"autonomous_credit": {}}',
+    '{"autonomous_credit": 1%s}' % ("0" * 400), "[" * 100000,
+    '{"session_id": 1}', '{"session_id": "not an id"}'])
+def test_missing_or_unreadable_session_state_is_a_new_one(text):
+    assert SessionState.from_json(text) == SessionState()
+
+
+def test_session_state_without_a_field_has_its_default():
+    assert SessionState.from_json('{"attention": "failed"}') == SessionState(Attention.FAILED)

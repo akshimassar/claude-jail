@@ -83,23 +83,28 @@ Autonomous mode: in the menu, a and then a digit 1-9 give the session a credit o
 hours (15m-2h15m) to work without input, spent and ended as the module says, or ended with a in
 the menu again (the menu closes after the digit, and after a that turns it off). Meanwhile the
 menu shows the credit left, and the instance's icon is "⏰" (while frozen, the usual one).
-The session state (the attention and autonomous mode) is kept when claude is restarted with the same
-conversation, and starts anew with a new one (n). Not yet: a reload of the launcher itself loses
-it, and /clear and /resume in claude don't reset it.
+The session state (the attention and autonomous mode) belongs to one session_id: it is kept when
+Original Claude Code or the launcher itself is restarted, and starts anew when Original Claude Code
+moves to another session (its SessionStart hook tells, e.g. after /clear or /resume) or the user
+starts a new one (n in the menu).
 
 Launcher socket: Claude Code reaches the launcher through a socket of this instance, /tmp/<jail
 name>.launcher.sock (outside TMPDIR, so the other instances' sandboxes do not see it; passed in
-as CLAUDE_LAUNCHER_SOCKET), with socat: one connection per call, which sends a JSON object and
-then ends its side. The hooks (settings.json, below) send their input and get no answer (socat
--u). The status line command (settings.json statusLine) sends Claude Code's status JSON and
-prints the answer, the status line (claude_status_line): [host] dir @ branch | model @ effort |
-ctx N% [usedk/totalk] | Week Nd N% (days until the weekly limit resets, its use), each part only
-when its data is there; the effort from the status, else effortLevel in ~/.claude/settings.json.
-The launcher keeps the latest status JSON. The branch (detached: the commit's first 7 hex
-digits) comes from the git HEAD of the status's directory when it is within the working
-directory, else of the working directory: read from the files, not with git, as the sandbox can
-change the repository's configuration. A call that sends no JSON object gets no answer and is
-logged. Without a launcher (no socket), the hooks do nothing and the status line is empty.
+as CLAUDE_LAUNCHER_SOCKET), with socat: one connection per call, which sends a JSON object and then
+ends its side. The hooks (settings.json, below) send their input and get no answer (socat -u). The
+status line command (settings.json statusLine) sends Claude Code's status JSON and prints the
+answer, the status line (claude_status_line): [host] dir @ branch | model @ effort | ctx N%
+[usedk/totalk] | Week Nd N% (days until the weekly limit resets, its use), each part only when its
+data is there; the effort from the status, else effortLevel in ~/.claude/settings.json. The branch
+(detached: the commit's first 7 hex digits) comes from the git HEAD of the status's directory when
+it is within the working directory, else of the working directory: read from the files, not with
+git, as the sandbox can change the repository's configuration. A call that sends no JSON object gets
+no answer and is logged. Only the Original Claude Code the launcher runs may call: another claude,
+run by the agent in the sandbox, has the same settings and environment, so each command first
+compares its shell's parent, the claude it belongs to, with ORIGINAL_CLAUDE_CODE_PID, set by the
+jail wrapper. Where that isn't set (a sandbox started by a wrapper older than the settings), every
+claude's calls pass. Without a launcher (no socket), the hooks do nothing and the status line is
+empty.
 
 Session name: the status JSON's session_name (Claude Code's: the --name or /rename name, else
 the title it generates; control characters and line separators left out) shows right-aligned at
@@ -155,16 +160,21 @@ Claude starts with --continue (the last conversation in this directory) when
 there is one (a transcript in ~/.claude/projects/<dir>). When claude exits, nothing happens
 until a key: Enter restarts it with this conversation, n starts a new conversation, q quits. If
 the command line already has -c/--continue or -r/--resume, it is used unchanged at the first
-start. A restart (Enter, or r in the Ctrl-E menu) resumes this instance's own conversation:
---resume with the session_id of the last status line JSON (none yet: no resume option), so that
-with several instances in one directory each keeps its own. SIGUSR1 (sent by hand, e.g. after an
-install), or Ctrl-R in the Ctrl-E menu, restarts the launcher itself with the sandbox: it stops the
-sandbox as on quit, then runs the launcher file again (the installed one, new code included) in the
-same pane, as the same instance (jail name, in CLAUDE_LAUNCHER_JAIL), resuming the conversation the
-same way. Events and claude's screen mode switches are logged to
-~/.claude-jail/logs/<jail name>.log, which no sandbox sees (in TMPDIR the sandbox could put a link
-there and have the log written into a host file); with CLAUDE_KEYLOG=1 in the environment, every
-input chunk too (all that is typed, so off by default).
+start. A restart (Enter, or r in the Ctrl-E menu) resumes this instance's own session: --resume with
+the session_id of the session state, so that with several instances in one directory each keeps its
+own. While the session_id isn't known yet (claude is still starting), the arguments of the last run
+are used again; a new session starts when the session has no transcript in this directory's folder:
+nothing was sent in it, or, a known limit, /resume picked one kept in another folder. SIGUSR1 (the
+installers send it to every running launcher, installer/launchers.py), or Ctrl-R in the Ctrl-E menu,
+restarts the launcher itself with the sandbox: it stops the sandbox as on quit, then runs the
+launcher file again (the installed one, new code included) in the same pane, as the same instance
+(jail name, in CLAUDE_LAUNCHER_JAIL) with the same session state (JSON, in
+CLAUDE_LAUNCHER_SESSION_STATE; missing or unreadable: a new one), resuming the session the same way.
+The new launcher takes both variables out of its environment, so that no process it starts gets
+them. Events and claude's screen mode switches are logged to ~/.claude-jail/logs/<jail name>.log,
+which no sandbox sees (in TMPDIR the sandbox could put a link there and have the log written into a
+host file); with CLAUDE_KEYLOG=1 in the environment, every input chunk too (all that is typed, so
+off by default).
 
 Claude Code subcommands (SUBCOMMANDS, as the first argument: claude mcp list, ...) run in a
 sandbox of their own (ai-<name>-cmd), in the foreground, without tmux, keys or restarts. A
@@ -263,7 +273,7 @@ except Exception:  # not installed: the menus are drawn plain
 STATE_DIR = home / ".claude-jail" / "launcher"
 sys.path.append(str(STATE_DIR))
 try:
-    from instance_state import NO_INPUT_LIMIT, Attention, InstanceState
+    from instance_state import NO_INPUT_LIMIT, Attention, InstanceState, SessionState
 except ImportError as e:
     sys.exit(f"Error: the launcher is not installed whole ({STATE_DIR}): {e}")
 cwd = Path.cwd().resolve()
@@ -697,9 +707,11 @@ def take_name(name):
     return f
 
 
-# After a reload (SIGUSR1), the jail name it had first: the same instance
-handed_over = os.environ.pop("CLAUDE_LAUNCHER_JAIL", None)
-for name in sorted(JAIL_NAMES, key=lambda n: n != handed_over):
+# After a restart of the launcher (SIGUSR1), what the one before handed over: its jail name (the
+# same instance) and its session state (JSON)
+handed_over_jail_name = os.environ.pop("CLAUDE_LAUNCHER_JAIL", None)
+handed_over_session_state = os.environ.pop("CLAUDE_LAUNCHER_SESSION_STATE", None)
+for name in sorted(JAIL_NAMES, key=lambda n: n != handed_over_jail_name):
     name_lock = take_name(name)
     if name_lock:
         jail_name = name
@@ -785,19 +797,26 @@ def build_cmd(args, mcp_config=None):
 
 # Starts and restarts resume: with --continue, unless the command line already picks a
 # conversation. Claude Code keeps a directory's transcripts in ~/.claude/projects/<the path with
-# every character other than a letter or digit as "-">; the first start resumes only if there is
-# one, as --continue without a conversation fails.
+# every character other than a letter or digit as "-">, each named after its session_id.
 if any(a in ("-c", "--continue", "-r", "--resume") or a.startswith("--resume=")
        for a in remaining_args):
     continue_args = remaining_args
 else:
     continue_args = remaining_args + ["--continue"]
 transcripts = home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(work_dir))
-if handed_over is not None or other_running():
+
+
+def resumable(session_id=None):
+    """Original Claude Code can resume the session *session_id* (None: any, with --continue): it
+    has a transcript. Without one, it would exit with an error."""
+    return any(transcripts.glob(f"{session_id or '*'}.jsonl"))
+
+
+if handed_over_jail_name is not None or other_running():
     # After a reload the args are those to run with; else another instance's conversation is
     # the last one
     first_args = remaining_args
-elif any(transcripts.glob("*.jsonl")):
+elif resumable():
     first_args = continue_args
 else:
     first_args = remaining_args
@@ -1664,13 +1683,18 @@ def on_reload(signum, frame):
 
 
 signal.signal(signal.SIGUSR1, on_reload)
-# The session_id claude reports: what --resume takes
-SESSION_ID_RE = re.compile(r"[0-9A-Fa-f][0-9A-Fa-f-]{0,63}")
 
 
-def resumed(session_id):
-    """The args that resume the conversation *session_id* (None: start without resuming)."""
-    return split_args() + (["--resume", session_id] if session_id else [])
+def args_for_same_session(state, args):
+    """The args for a run that goes on with the session of *state*, after a run with *args*: those
+    again while its session_id isn't known, else resuming it, or a new one when it can't be."""
+    session_id = state.session_state.session_id
+    if session_id is None:
+        return args
+    if resumable(session_id):
+        return split_args() + ["--resume", session_id]
+    log(f"a new session: {session_id} has no transcript to resume")
+    return split_args()
 
 
 class Run:
@@ -1714,7 +1738,6 @@ class Run:
         self.resize_due = None      # after such a thaw: when claude gets the real size back
         self.next_check = 0
         self.calls = {}             # the launcher socket's open calls: fd: (socket, input)
-        self.claude_status = None   # the latest status JSON (Launcher socket)
         self.session_name = None    # its session name (Session name)
         # Draws the box of the access broker's prompt into claude's output, and holds the
         # prompt
@@ -1838,7 +1861,7 @@ class Run:
 
     def on_call(self, data):
         """A call's JSON object: a hook's input (hook_event_name), passed to the state, no
-        answer; else the status JSON, kept, and the status line as the answer."""
+        answer; else the status JSON, and the status line as the answer."""
         try:
             payload = json.loads(data)
         except (ValueError, RecursionError):
@@ -1850,19 +1873,12 @@ class Run:
             log(f"hook {mask_hook(payload)}")
             self.state.hook(payload, time.monotonic())
             return None
-        self.claude_status = payload
         name = clean_name(payload.get("session_name"))
         if name != self.session_name:
             self.session_name = name
             mark_name(name)
             log(f"session name: {name!r}")
         return claude_status_line(payload, self.columns(), name)
-
-    def session_id(self):
-        """The conversation claude reports in the status line JSON, if any."""
-        session_id = (self.claude_status or {}).get("session_id")
-        return session_id if isinstance(session_id, str) \
-            and SESSION_ID_RE.fullmatch(session_id) else None
 
     def columns(self):
         """Claude's width: its pty's."""
@@ -2655,10 +2671,10 @@ class Run:
         term_write((b"\x1b[?1049l" if self.alt else b"") + TERM_RESET)
 
 
-def wait_restart(code, ran, session_id, state):
-    """Between runs, wait for a key: the args for the next run (Enter: resuming the
-    conversation *session_id*; n: a new one, told to *state*), "reload" on SIGUSR1, or None to
-    quit."""
+def wait_restart(code, ran, state, args):
+    """Between runs, wait for a key: the args for the next run (Enter: resuming the session of
+    *state*, after the run with *args*; n: a new one, told to *state*), "reload" on SIGUSR1, or None
+    to quit."""
     message(f"claude exited with code {code} after {fmt_secs(ran)}. "
             f"Enter: restart with this conversation, n: new conversation, q: quit.")
     while True:
@@ -2679,7 +2695,7 @@ def wait_restart(code, ran, session_id, state):
             if key in (b"q", b"Q", b"\x03", b"\x04"):
                 return None
             if key in (b"\r", b"\n"):
-                return resumed(session_id)
+                return args_for_same_session(state, args)
             if key in (b"n", b"N"):
                 state.new_session()
                 return split_args()
@@ -2706,7 +2722,8 @@ try:
                f"instance, Ctrl-Q quit; twice: the previous instance), Ctrl-S: copy the tmux "
                f"buffer to X, Ctrl-R: mark as read\r\n")
     args = first_args
-    state = InstanceState(time.monotonic())
+    state = InstanceState(time.monotonic(), SessionState.from_json(handed_over_session_state))
+    log(f"session state {state.session_state.to_json()}")
     while True:
         # The broker first: claude connects to it when it starts, and is told of it only
         # when it listens
@@ -2721,11 +2738,10 @@ try:
         code = run.proc.returncode
         ran = time.monotonic() - run.started
         log(f"ended ({action}), code {code} after {fmt_secs(ran)}")
-        session_id = run.session_id()
         run = None
         if action == "reload":
             message("reloading the launcher, restarting claude with this conversation")
-            reload_args = resumed(session_id)
+            reload_args = args_for_same_session(state, args)
             break
         if action == "quit":
             message("quit: stopping the other instances and closing the tmux session"
@@ -2736,7 +2752,7 @@ try:
             break
         if action == "restart":
             message("restarting claude with this conversation")
-            args = resumed(session_id)
+            args = args_for_same_session(state, args)
             continue
         if action == "new":
             message("restarting claude with a new conversation")
@@ -2748,15 +2764,16 @@ try:
                     f"another instance runs: closing this pane")
             close_pane = True
             break
-        args = wait_restart(code, ran, session_id, state)
-        if args == "reload":
+        next_args = wait_restart(code, ran, state, args)
+        if next_args == "reload":
             message("reloading the launcher, restarting claude with this conversation")
-            reload_args = resumed(session_id)
+            reload_args = args_for_same_session(state, args)
             break
-        if args is None:
+        if next_args is None:
             message("quit")
             code = 0
             break
+        args = next_args
         term_write(f"{start_msg}\r\n")
 except SystemExit as e:
     code = e.code
@@ -2773,10 +2790,12 @@ finally:
 if reload_args is not None:
     # The sandbox is stopped and this instance's jail name free: the launcher file again, the
     # same instance in the same pane (no tmux of its own)
-    log(f"reload: running the launcher again, as {jail_name}")
+    session_state = state.session_state.to_json()
+    log(f"restart: running the launcher again, as {jail_name}, session state {session_state}")
     script = str(Path(__file__).resolve())
     os.execve(script, [script, "--no-tmux", str(work_dir), *reload_args],
-              {**os.environ, "CLAUDE_LAUNCHER_JAIL": jail_name})
+              {**os.environ, "CLAUDE_LAUNCHER_JAIL": jail_name,
+               "CLAUDE_LAUNCHER_SESSION_STATE": session_state})
 if close_pane and tmux_pane:
     close_pane_exec()
 if quit_session and tmux_pane:

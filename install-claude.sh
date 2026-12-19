@@ -12,7 +12,9 @@
 # own (d shows its diff). Declining one, or Ctrl-C, stops with nothing installed. Then the files
 # no longer installed, the settings (~/.claude/settings.json) and the desktop app's old versions
 # are asked about. Then everything is written, the Claude desktop app installed, and the local
-# branch installed set to the commit installed from.
+# branch installed set to the commit installed from. Last, every running
+# launcher (claude) is restarted without asking, to run the new version: it resumes its
+# session, but a running turn is lost (see installer/launchers.py).
 #
 # Env: CLAUDE_BIN_DIR (default ~/local/bin), CLAUDE_FIREJAIL_DIR (default ~/.config/firejail)
 set -eu
