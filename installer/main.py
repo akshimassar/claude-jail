@@ -8,13 +8,14 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from installer import core, desktop, home  # noqa: E402
+from installer import claude_dir, core, desktop, home  # noqa: E402
 
 
 def main(argv):
     if len(argv) >= 3 and argv[0] in ("home", "desktop"):
         what, repo, tree, rest = argv[0], argv[1], argv[2], argv[3:]
         try:
+            claude_dir.check_links(tree)
             if what == "home" and not rest:
                 return home.main(repo, tree)
             if what == "desktop":

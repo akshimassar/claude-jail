@@ -72,28 +72,29 @@ instead of proposing changes.
   to those rules is made in this file too, without asking.
 - What the skills and the agents for making and reviewing changes have to achieve: `skills/SPEC.md`,
   not installed.
-- Skills in `skills/<name>/SKILL.md` (with any files of their own next to it), for every host.
-  Each skill file is listed by hand in SKILLS (or REVIEW_FILES, or as an entry of its own in
-  FILES) of installer/desktop.py, which FILES of installer/home.py uses too (the desktop
-  installer copies them and the independent-reviewer agents into the app's own ~/.claude).
-- Skills of localhost only in `home-skills/<name>/SKILL.md`, listed in FILES of
-  installer/home.py: bambulab-printers, planka, home-assistant. Each contains the helper usage
-  and details of one system; its CLAUDE.host.md contains only the limits on using it (its
+- Skills, each in a directory of its name with its SKILL.md and any files of its own (its tests/
+  isn't installed), and agents (`<name>.md`). A host gets exactly those in its
+  `hosts/<host>/skills/` and `hosts/<host>/agents/`: the ones only it gets are there, the ones
+  several hosts share are in `skills/` and `agents/` in the root, and each of these hosts has a
+  link to them. So a new shared one needs a link in each host's directory, which installs it;
+  there is no list (see installer/claude_dir.py). A link leading out of the repository stops the
+  install. The desktop app gets no skills or agents: the user uses it only to chat.
+- Skills of localhost only: bambulab-printers, planka, home-assistant. Each contains the helper
+  usage and details of one system; its CLAUDE.host.md contains only the limits on using it (its
   "# Printers, Planka, Home Assistant") and names the skill.
-- Agents in `agents/<name>.md`, installed to ~/.claude/agents by the home install-claude.sh
-  (hass-reviewer: reviews commits in the HA config clone, whose CLAUDE.md says when; the
-  home-assistant skill points to that CLAUDE.md; independent-reviewer:
-  used by the Code step of the structured-change skill and by the independent-review and
-  architecture-review skills, which pass it the git diff command that shows the changes, the
-  requirements and the readable files description; it has the changes reviewed by
-  independent-reviewer-satellite agents, which it chooses, and composes their reports). Their general rules, the skill independent-reviewer-rules, which both
-  preload, are composed by hand from
-  CLAUDE.global.md without its final import, by meaning: copied where a rule means the same
-  for a reviewer (mentions of the user included), adjusted where it means something else,
-  left out where it means nothing. E.g. an assumption the reviewer has to make means the
-  requirements or the readable files lack information, which may show communication between
-  layers that shouldn't happen. A change to such a rule in CLAUDE.global.md is made in
-  that skill too, without asking; the user is told when it was adjusted or left out.
+- The agents (hass-reviewer: reviews commits in the HA config clone, whose CLAUDE.md says when;
+  the home-assistant skill points to that CLAUDE.md; independent-reviewer: used by the Code step
+  of the structured-change skill and by the independent-review and architecture-review skills,
+  which pass it the git diff command that shows the changes, the requirements and the readable
+  files description; it has the changes reviewed by independent-reviewer-satellite agents, which
+  it chooses, and composes their reports). Their general rules, the skill
+  independent-reviewer-rules, which both preload, are composed by hand from CLAUDE.global.md
+  without its final import, by meaning: copied where a rule means the same for a reviewer
+  (mentions of the user included), adjusted where it means something else, left out where it
+  means nothing. E.g. an assumption the reviewer has to make means the requirements or the
+  readable files lack information, which may show communication between layers that shouldn't
+  happen. A change to such a rule in CLAUDE.global.md is made in that skill too, without asking;
+  the user is told when it was adjusted or left out.
 - Installed copies are in `~/local/bin`, `~/.config/firejail`, `~/.claude/CLAUDE.md`, `~/.claude/CLAUDE.host.md` and `~/.claude/skills`.
   Edit the copies here, not the installed ones (`~/.claude/CLAUDE.md` is writable from the
   sandbox, but a direct edit gets overwritten). The user installs them on the host with

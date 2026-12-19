@@ -23,7 +23,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import core
+from . import claude_dir, core
 from .core import ask, header, say
 
 DEST = os.environ.get("CLAUDE_DESKTOP_DIR", core.HOME + "/claude-desktop/install")
@@ -32,14 +32,6 @@ APT_URL = "https://downloads.claude.ai/claude-desktop/apt/stable"
 # Anthropic Claude Code Release Signing <security@anthropic.com>, as given in the official
 # install docs (code.claude.com/docs/en/desktop-linux)
 FINGERPRINT = "31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"
-
-# The shared skills (CLAUDE.md names two of them) and the independent reviewer agents some of them start
-SKILLS = ["debug-in-steps", "brief-report", "human-readable", "structured-change",
-          "intermediate-self-review", "independent-review", "self-improvement-review",
-          "self-improvement-note", "reasoning-note", "autonomous-change", "deep-research", "pdf",
-          "session-title", "layered-architecture", "ubiquitous-language",
-          "architecture-review", "independent-reviewer-rules"]
-REVIEW_FILES = ["extract.py", "find.js", "draft.js", "turns.py", "merge.py", "diffs.py", "applied.py"]
 
 # The Arch packages the desktop part needs (see packages.py)
 PACKAGES = ["xpra", "libarchive", "gnupg", "firejail", "socat", "xclip", "curl"]
@@ -50,30 +42,26 @@ FILES = [
     ("desktop/claude-desktop-session", core.BIN_DIR, 0o755, "claude-desktop-session"),
     ("desktop/claude-desktop.profile", core.FJ_DIR, 0o644, "claude-desktop.profile"),
     ("desktop/xpra.conf", core.HOME + "/.config/xpra", 0o644, "xpra.conf"),
-    ("CLAUDE.global.md", APP_HOME + "/.claude", 0o644, "CLAUDE.md"),
     ("desktop/CLAUDE.host.md", APP_HOME + "/.claude", 0o644, "CLAUDE.host.md"),
-] + [(f"skills/{s}/SKILL.md", f"{APP_HOME}/.claude/skills/{s}", 0o644, "SKILL.md") for s in SKILLS] + [
-    (f"skills/self-improvement-review/{f}", f"{APP_HOME}/.claude/skills/self-improvement-review", 0o644, f)
-    for f in REVIEW_FILES
-] + [
-    (f"skills/session-title/{f}", f"{APP_HOME}/.claude/skills/session-title", 0o644, f)
-    for f in ["set-title.sh", "NOTES.md"]
-] + [
-    ("agents/independent-reviewer.md", APP_HOME + "/.claude/agents", 0o644, "independent-reviewer.md"),
-    ("agents/independent-reviewer-satellite.md", APP_HOME + "/.claude/agents", 0o644, "independent-reviewer-satellite.md"),
-]
+] + claude_dir.global_file(APP_HOME + "/.claude")
 
 # name, directory: files an earlier version installed, no longer used
+# (the app got the shared skills and agents)
 OBSOLETE = [
-    ("SKILL.md", APP_HOME + "/.claude/skills/write-report"),
-    ("SKILL.md", APP_HOME + "/.claude/skills/session-review"),
-    ("extract.py", APP_HOME + "/.claude/skills/session-review"),
-    ("find.js", APP_HOME + "/.claude/skills/session-review"),
-    ("draft.js", APP_HOME + "/.claude/skills/session-review"),
-    ("SKILL.md", APP_HOME + "/.claude/skills/autonomous"),
-    ("SKILL.md", APP_HOME + "/.claude/skills/be-precise"),
-    ("independent-code-review.md", APP_HOME + "/.claude/agents"),
-]
+    ("SKILL.md", f"{APP_HOME}/.claude/skills/{s}")
+    for s in ["architecture-review", "autonomous-change", "brief-report", "debug-in-steps",
+              "deep-research", "human-readable", "independent-review", "independent-reviewer-rules",
+              "intermediate-self-review", "layered-architecture", "pdf", "reasoning-note",
+              "self-improvement-note", "self-improvement-review", "session-title",
+              "structured-change", "ubiquitous-language"]
+] + [
+    (f, APP_HOME + "/.claude/skills/self-improvement-review")
+    for f in ["extract.py", "find.js", "draft.js", "turns.py", "merge.py", "diffs.py", "applied.py"]
+] + [
+    (f, APP_HOME + "/.claude/skills/session-title") for f in ["set-title.sh", "NOTES.md"]
+] + [
+    (f, APP_HOME + "/.claude/agents") for f in ["independent-reviewer.md", "independent-reviewer-satellite.md"]
+] + claude_dir.obsolete(APP_HOME + "/.claude")
 
 
 def pin(tree, key):

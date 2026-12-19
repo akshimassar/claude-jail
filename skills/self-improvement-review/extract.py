@@ -40,8 +40,8 @@ With --then and --repo (the repository the rules are installed from, e.g. ~/clau
 copies the rules in force at each session's start to THEN_DIR/<commit>/, laid out as in
 RULES_DIR, from the last commit on the repository's main authored before the session started
 (by the author date, which amends and rebases keep, unlike the committer date):
-claude-global.md as CLAUDE.md, skills/<name>/SKILL.md and home-skills/<name>/SKILL.md as
-skills/<name>/SKILL.md, and the project's CLAUDE.md files as committed then where they lie in
+claude-global.md as CLAUDE.md, <name>/SKILL.md in skills/ and hosts/localhost/skills/ (before:
+home-skills/) as skills/<name>/SKILL.md, and the project's CLAUDE.md files as committed then where they lie in
 the repository (left out when they didn't exist yet), as they are now elsewhere (no history).
 Commits approximate what was installed: install dates are not recorded. The session's "then"
 is that directory, or null when the repository has no commit before it (its current rules
@@ -172,11 +172,12 @@ def copy_then_rules(then_dir, repo, sessions):
         if commit not in done:
             done.add(commit)
             write(os.path.join(cdir, "CLAUDE.md"), git(repo, "show", f"{commit}:claude-global.md") or b"")
-            names = git(repo, "ls-tree", "-r", "--name-only", commit, "skills", "home-skills") or b""
+            names = git(repo, "ls-tree", "-r", "--name-only", commit, "skills",
+                        "hosts/localhost/skills", "home-skills") or b""
             for f in names.decode().splitlines():
                 parts = f.split("/")
-                if len(parts) == 3 and parts[2] == "SKILL.md":
-                    write(os.path.join(cdir, "skills", parts[1], "SKILL.md"),
+                if parts[-1] == "SKILL.md":
+                    write(os.path.join(cdir, "skills", parts[-2], "SKILL.md"),
                           git(repo, "show", f"{commit}:{f}"))
         if (commit, s["project"]) in done:
             continue

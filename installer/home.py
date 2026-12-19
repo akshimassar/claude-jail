@@ -21,15 +21,15 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import broker, core, desktop, files, launchers, packages, settings
+from . import broker, claude_dir, core, desktop, files, launchers, packages, settings
 from .core import header, say
 
 B, F, H = core.BIN_DIR, core.FJ_DIR, core.HOME
-SKILLS = H + "/.claude/skills"
 # What only this host gets
 LOCALHOST = "hosts/localhost"
 
-# name, destination dir, mode, installed name (None: the last part of name)
+# name, destination dir, mode, installed name (None: the last part of name);
+# the skills and agents: see table()
 FILES = [
     ("claude-launcher", B, 0o755, "claude"),
     ("launcher/instance_state.py", H + "/.claude-jail/launcher", 0o644, "instance_state.py"),
@@ -51,39 +51,20 @@ FILES = [
     (LOCALHOST + "/non-local6.net", F, 0o644, None),
     (LOCALHOST + "/dynamic-hosts", H + "/.config/claude-access", 0o644, None),
 ] + broker.FILES + [
-    ("CLAUDE.global.md", H + "/.claude", 0o644, "CLAUDE.md"),
     (LOCALHOST + "/CLAUDE.host.md", H + "/.claude", 0o644, None),
     ("grafana-dashboard-rules.md", H + "/.claude", 0o644, None),
-] + [
-    (f"skills/{s}/SKILL.md", f"{SKILLS}/{s}", 0o644, "SKILL.md") for s in desktop.SKILLS
-] + [
-    (f"skills/self-improvement-review/{f}", SKILLS + "/self-improvement-review", 0o644, f)
-    for f in desktop.REVIEW_FILES
-] + [
-    (f"skills/session-title/{f}", SKILLS + "/session-title", 0o644, f) for f in ["set-title.sh", "NOTES.md"]
-] + [
-    (f"home-skills/{s}/SKILL.md", f"{SKILLS}/{s}", 0o644, "SKILL.md")
-    for s in ["bambulab-printers", "planka", "home-assistant"]
-] + [
-    ("agents/hass-reviewer.md", H + "/.claude/agents", 0o644, "hass-reviewer.md"),
-    ("agents/independent-reviewer.md", H + "/.claude/agents", 0o644, "independent-reviewer.md"),
-    ("agents/independent-reviewer-satellite.md", H + "/.claude/agents", 0o644, "independent-reviewer-satellite.md"),
-]
+] + claude_dir.global_file(H + "/.claude")
 
 # name, directory: files an earlier version installed, no longer used
 OBSOLETE = [
     ("claude-new", B),
     ("statusline-command.sh", H + "/.claude"),
-    ("SKILL.md", SKILLS + "/change-workflow"),
-    ("SKILL.md", SKILLS + "/write-report"),
-    ("SKILL.md", SKILLS + "/session-review"),
-    ("extract.py", SKILLS + "/session-review"),
-    ("find.js", SKILLS + "/session-review"),
-    ("draft.js", SKILLS + "/session-review"),
-    ("SKILL.md", SKILLS + "/autonomous"),
-    ("SKILL.md", SKILLS + "/be-precise"),
-    ("independent-code-review.md", H + "/.claude/agents"),
-]
+] + claude_dir.obsolete(H + "/.claude")
+
+
+def table(tree):
+    """FILES, and the skills and agents of this host in TREE"""
+    return FILES + claude_dir.host_files(tree, LOCALHOST, H + "/.claude")
 
 
 def prepare(repo, tree, quiet):
@@ -114,7 +95,6 @@ def main(repo, tree):
     say(f"installing {core.git(tree, 'log', '--oneline', '-1', '--decorate')}")
     if not packages.ensure(packages.combine(packages.CLAUDE_CODE, desktop.PACKAGES)):
         return 1
-    table = FILES + desktop.FILES
     prepare(repo, tree, quiet=False)
     rules = [f"{tree}/{LOCALHOST}/{f}" for f in ("automode.json", "permissions.json", "settings.json")
              if os.path.isfile(f"{tree}/{LOCALHOST}/{f}")]
@@ -129,7 +109,7 @@ def main(repo, tree):
 
         def ask_phase():
             plan = core.Plan()
-            files.ask_files(plan, table, tree, old, from_)
+            files.ask_files(plan, table(tree) + desktop.FILES, tree, old, from_)
             core.ask_removals(plan, OBSOLETE + desktop.OBSOLETE)
             if rules:
                 say()

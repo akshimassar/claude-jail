@@ -1,0 +1,1 @@
+../../../agents/independent-reviewer-satellite.md

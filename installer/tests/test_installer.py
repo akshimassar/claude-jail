@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from installer import core, files, launchers, packages, settings  # noqa: E402
+from installer import claude_dir, core, files, launchers, packages, settings  # noqa: E402
 
 R1 = {"autoMode": {"allow": ["a"], "environment": ["e1"]},
       "permissions": {"allow": ["Bash(ls)", "Bash(cat)"], "deny": ["Read(x)"], "defaultMode": "auto"},
@@ -353,3 +353,63 @@ def test_launchers_not_found_is_a_warning(tmp_path, monkeypatch, capsys, pgrep):
     monkeypatch.setenv("PATH", str(tmp_path))
     launchers.restart_running()
     assert "not restarted" in capsys.readouterr().err
+
+
+# claude_dir.py
+
+@pytest.fixture
+def hosts(tmp_path):
+    """A tree with a shared skill and agent, linked by the host "here", which has its own too"""
+    tree = tmp_path / "tree"
+    for name in ("skills/shared/SKILL.md", "skills/shared/tool.py", "skills/shared/tests/test_tool.py",
+                 "skills/unlinked/SKILL.md", "skills/SPEC.md", "agents/shared.md",
+                 "hosts/here/skills/own/SKILL.md", "hosts/here/agents/own.md"):
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_text(name)
+    (tree / "hosts/here/skills/shared").symlink_to("../../../skills/shared")
+    (tree / "hosts/here/agents/shared.md").symlink_to("../../../agents/shared.md")
+    return tree
+
+
+def test_host_files(hosts):
+    assert claude_dir.host_files(hosts, "hosts/here", "/c") == [
+        ("hosts/here/skills/own/SKILL.md", "/c/skills/own", 0o644, "SKILL.md"),
+        ("skills/shared/SKILL.md", "/c/skills/shared", 0o644, "SKILL.md"),
+        ("skills/shared/tool.py", "/c/skills/shared", 0o644, "tool.py"),
+        ("hosts/here/agents/own.md", "/c/agents", 0o644, "own.md"),
+        ("agents/shared.md", "/c/agents", 0o644, "shared.md"),
+    ]
+
+
+def test_directory_without_a_skill_stops(hosts):
+    (hosts / "hosts/here/skills/empty").mkdir()
+    with pytest.raises(RuntimeError, match="hosts/here/skills/empty has no SKILL.md"):
+        claude_dir.host_files(hosts, "hosts/here", "/c")
+
+
+def test_links_within_the_tree_pass(hosts):
+    claude_dir.check_links(hosts)
+
+
+@pytest.mark.parametrize("target", ["../../../../secret", "{tmp}/secret", "../../../skills/missing"])
+def test_links_out_of_the_tree_or_to_nothing_stop(hosts, tmp_path, target):
+    (tmp_path / "secret").write_text("key")
+    (hosts / "hosts/here/skills/bad").symlink_to(target.format(tmp=tmp_path))
+    with pytest.raises(RuntimeError, match="hosts/here/skills/bad is a link to"):
+        claude_dir.check_links(hosts)
+
+
+def test_link_out_through_another_link_stops(hosts, tmp_path):
+    (tmp_path / "secret").write_text("key")
+    (hosts / "skills/shared/out").symlink_to(tmp_path)
+    (hosts / "hosts/here/agents/bad.md").symlink_to("../../../skills/shared/out/secret")
+    with pytest.raises(RuntimeError, match="is a link to"):
+        claude_dir.check_links(hosts)
+
+
+def test_every_shared_skill_and_agent_of_the_repository_goes_to_some_host():
+    root = Path(__file__).resolve().parents[2]
+    claude_dir.check_links(root)
+    for kind in ("skills", "agents"):
+        shared = {p.name for p in (root / kind).iterdir() if p.is_dir() or kind == "agents"}
+        assert shared - {p.name for p in root.glob(f"hosts/*/{kind}/*")} == set()
