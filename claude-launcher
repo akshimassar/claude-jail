@@ -209,6 +209,7 @@ import re
 import select
 import signal
 import sys
+import tempfile
 import subprocess
 import termios
 import threading
@@ -632,6 +633,20 @@ settings_args = [
 ]
 
 
+def replace_file(path, data):
+    """Write *data* to *path* (mode 600) in one step: the instances of the project start at the same
+    time after an install and share the copy files, so a jail wrapper may be reading the one before.
+    The temporary file is in from_host: in copy_files_dir another instance would remove it."""
+    fd, temporary = tempfile.mkstemp(dir=from_host, prefix=".copy-")
+    try:
+        with open(fd, "wb") as f:
+            f.write(data)
+        os.replace(temporary, path)
+    except BaseException:
+        os.unlink(temporary)
+        raise
+
+
 def prepare_copy_files(report=fail):
     """The copy files for the next start of a sandbox: the copy file of each of
     config.files.copy (host path: target) in copy_files_dir at its target's path (mode 600),
@@ -648,10 +663,7 @@ def prepare_copy_files(report=fail):
             except OSError as e:
                 raise SettingsError(f"files: copy: cannot read '{source}': {e}") from None
             dest.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-            with open(fd, "wb") as f:
-                os.fchmod(fd, 0o600)
-                f.write(data)
+            replace_file(dest, data)
             targets.add(str(dest))
         # The copy files the settings no longer list: from_host is visible in every sandbox of
         # the project, and a copy file is often a secret
@@ -664,10 +676,8 @@ def prepare_copy_files(report=fail):
                     os.rmdir(os.path.join(root, name))
                 except OSError:  # not empty
                     pass
-        list_path = copy_files_dir.with_name(copy_files_dir.name + ".list")
-        fd = os.open(list_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        with open(fd, "w") as f:
-            f.write("".join(f"{target}\n" for target in config.files.copy.values()))
+        replace_file(copy_files_dir.with_name(copy_files_dir.name + ".list"),
+                     "".join(f"{target}\n" for target in config.files.copy.values()).encode())
     except (SettingsError, OSError) as e:
         report(e)
 
