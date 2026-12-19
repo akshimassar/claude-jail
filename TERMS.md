@@ -82,6 +82,12 @@ Things:
 - **Attention icon**: a **Launcher instance**'s mark in the terminal title that shows the
   **Attention**.
   - Avoid: pending-review icon
+- **Terminal request**: an escape sequence a program writes to the terminal to ask it for
+  information, or to turn on **Terminal reports** of an event.
+  - Avoid: query
+- **Terminal report**: an escape sequence the terminal sends to a program because of a
+  **Terminal request**: once, or each time the event happens. It is not input from the user.
+  - Avoid: reply, report (alone)
 
 Actions:
 - **Restart** **Original Claude Code**: start it again in a new **Sandbox** within the

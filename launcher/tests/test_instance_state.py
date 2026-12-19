@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from instance_state import (AWAY_AFTER, GRACE_PERIOD, NO_INPUT_LIMIT,  # noqa: E402
-                            AgentPhase, Attention, FreezeRule, InstanceState, SessionState,
+                            AgentPhase, Attention, FreezeRule, LauncherInstanceState, SessionState,
                             UserPhase)
 
 START = 1000.0
@@ -22,11 +22,11 @@ SUBAGENT = {"agent_id": "a1"}
 
 @pytest.fixture
 def state():
-    return InstanceState(START)
+    return LauncherInstanceState(START)
 
 
 def hook(state, event, now=START, **data):
-    state.hook({"hook_event_name": event, **data}, now)
+    state.hook_received({"hook_event_name": event, **data}, now)
 
 
 def thinking(state, now=START):
@@ -148,7 +148,7 @@ def test_one_object_for_the_run(state):
 def test_trigger_and_its_time_are_of_the_last_hook_that_tells_of_a_phase(state):
     call = {"hook_event_name": "PreToolUse", "tool_name": "Bash"}
     thinking(state, START + 1)
-    state.hook(call, START + 9)  # the phase was thinking already
+    state.hook_received(call, START + 9)  # the phase was thinking already
     hook(state, "PostToolUse", START + 12)  # tells of no phase
     assert agent_phase(state) == (AgentPhase.THINKING, START + 9)
     assert state.original_claude_code.last_phase_trigger == call
@@ -157,7 +157,7 @@ def test_trigger_and_its_time_are_of_the_last_hook_that_tells_of_a_phase(state):
 # --- User phase ----------------------------------------------------------------
 
 def test_input_then_away(state):
-    state.user_input(START + 5)
+    state.user_input_received(START + 5)
     assert (state.user.phase, state.user.last_input_time) == (UserPhase.INPUTTING, START + 5)
     assert state.next_phase_change() == START + 5 + AWAY_AFTER
     state.time_passed(START + 5 + AWAY_AFTER - 1)
@@ -168,14 +168,14 @@ def test_input_then_away(state):
 
 
 def test_input_again_puts_away_off(state):
-    state.user_input(START)
-    state.user_input(START + 50)
+    state.user_input_received(START)
+    state.user_input_received(START + 50)
     state.time_passed(START + AWAY_AFTER)
     assert state.user.phase == UserPhase.INPUTTING
 
 
 def test_waiting_then_away_by_the_last_input(state):
-    state.user_input(START)
+    state.user_input_received(START)
     hook(state, "UserPromptSubmit", START + 30)
     assert state.user.phase == UserPhase.WAITING
     state.time_passed(START + AWAY_AFTER)
@@ -183,7 +183,7 @@ def test_waiting_then_away_by_the_last_input(state):
 
 
 def test_prompt_of_another_agent_does_not_change_the_user_phase(state):
-    state.user_input(START)
+    state.user_input_received(START)
     hook(state, "UserPromptSubmit", **SUBAGENT)
     assert state.user.phase == UserPhase.INPUTTING
 
@@ -205,7 +205,7 @@ def test_away_without_any_input_counts_from_the_start_of_the_sandbox(state):
 
 def test_input_does_not_touch_the_agent_phase_or_the_attention(state):
     idle(state)
-    state.user_input(START + 1)
+    state.user_input_received(START + 1)
     assert state.original_claude_code.phase == AgentPhase.IDLE
     assert state.session_state.attention == Attention.FINISHED
 
@@ -280,7 +280,7 @@ def test_idle_agent_is_frozen_after_the_grace_period(state):
 
 def test_not_while_the_user_inputs(state):
     idle(state)
-    state.user_input(START + 5)
+    state.user_input_received(START + 5)
     assert state.next_freeze() == (START + 5 + AWAY_AFTER, FreezeRule.AGENT_IDLE)
     state.time_passed(START + 5 + AWAY_AFTER)
     when, rule = state.next_freeze()
@@ -288,9 +288,9 @@ def test_not_while_the_user_inputs(state):
 
 
 def test_grace_period_when_the_turn_ends_as_the_user_goes_away(state):
-    state.user_input(START)
+    state.user_input_received(START)
     thinking(state)
-    state.user_input(START + 1)
+    state.user_input_received(START + 1)
     hook(state, "Stop", START + 55)
     assert state.next_freeze() == (START + 55 + GRACE_PERIOD, FreezeRule.AGENT_IDLE)
 
@@ -311,7 +311,7 @@ def test_grace_period_counts_again_from_a_thaw(state):
 @pytest.mark.parametrize("prepare", [lambda state: None, thinking])
 def test_no_input_limit_whatever_the_agent_does(state, prepare):
     prepare(state)
-    state.user_input(START + 20)
+    state.user_input_received(START + 20)
     state.time_passed(START + HOUR)
     assert state.next_freeze() == (START + 20 + NO_INPUT_LIMIT, FreezeRule.NO_INPUT)
 
@@ -361,7 +361,7 @@ def test_credit_replaces_the_no_input_limit_only(state):
 @pytest.mark.parametrize("by", [FreezeRule.AGENT_IDLE, FreezeRule.NO_INPUT, "the user"])
 def test_freeze_spends_the_time_without_input(state, by):
     state.autonomous_mode_set(HOUR)
-    state.user_input(START + 100)
+    state.user_input_received(START + 100)
     state.sandbox_frozen(by, START + 700)
     assert state.session_state.autonomous_credit == HOUR - 600
     state.sandbox_thawed(START + 5000)
@@ -390,7 +390,7 @@ def test_new_sandbox_keeps_the_session_state(state):
     idle(state)
     state.autonomous_mode_set(HOUR)
     state.sandbox_frozen(FreezeRule.AGENT_IDLE, START + 10)
-    state.user_input(START + 50)
+    state.user_input_received(START + 50)
     kept = SessionState(Attention.FINISHED, HOUR - 10)
     state.sandbox_started(START + 60)
     assert state.session_state == kept
@@ -476,7 +476,7 @@ def test_session_state_handed_over_unchanged(session):
     loaded = SessionState.from_json(session.to_json())
     assert loaded == session
     assert loaded.attention is None or isinstance(loaded.attention, Attention)
-    state = InstanceState(START, loaded)
+    state = LauncherInstanceState(START, loaded)
     assert state.session_state == session
     assert agent_phase(state) == (AgentPhase.STARTING, None)
 

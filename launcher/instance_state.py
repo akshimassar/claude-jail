@@ -1,8 +1,8 @@
 """What a Launcher instance knows of its Agent, its user and its Sandbox, and the rules that
 decide from it when to freeze the Sandbox. TERMS.md defines the capitalized terms.
 
-It is told of events (the methods of InstanceState named after them) and changes its facts by
-them. next_freeze reads the facts and never changes them. The Launcher passes the events in and
+It is told of events (the methods of LauncherInstanceState named after them) and changes its facts
+by them. next_freeze reads the facts and never changes them. The Launcher passes the events in and
 carries out what follows: it freezes the Sandbox and reports that back as an event. Every time
 is passed in, in seconds of one clock that doesn't go back; nothing here reads a clock.
 
@@ -173,7 +173,7 @@ def _phase_after(hook: dict) -> AgentPhase | None:
     return None
 
 
-class InstanceState:
+class LauncherInstanceState:
     """The facts of one Launcher instance, from the start of its first Sandbox on."""
 
     def __init__(self, now: float, session_state: SessionState | None = None):
@@ -205,7 +205,7 @@ class InstanceState:
     def sandbox_thawed(self, now: float) -> None:
         self.sandbox = Sandbox(now)
 
-    def hook(self, data: dict, now: float) -> None:
+    def hook_received(self, data: dict, now: float) -> None:
         """A Hook ran, with the input *data*."""
         event = data.get("hook_event_name")
         if event == "PermissionRequest":
@@ -229,7 +229,7 @@ class InstanceState:
         elif event == "PreToolUse" and data.get("tool_name") == "AskUserQuestion":
             self.session_state.attention = Attention.QUESTION
 
-    def user_input(self, now: float) -> None:
+    def user_input_received(self, now: float) -> None:
         """The user typed, clicked or scrolled in the window, whatever it was meant for."""
         self.user.last_input_time = now
         self.user.phase = UserPhase.INPUTTING

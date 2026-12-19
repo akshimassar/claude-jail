@@ -35,9 +35,9 @@ restarts the launcher, outside the menu it marks as read.
 While frozen, FROZEN is written over the cursor's line, from the cursor on; the rest of claude's
 screen stays as it is. Any key thaws and is passed on as usual, except Enter (it would send the
 prompt), Ctrl-E (the menu and the switches between instances work while frozen; a restart thaws)
-and Ctrl-S and Ctrl-R (neither thaws). Reports the terminal sends by itself (REPORT_RE: focus
-events, mouse moves without a button, theme changes, replies to claude's queries) are passed on but
-neither thaw nor count as input. On thaw, the line is painted back from a copy taken with tmux
+and Ctrl-S and Ctrl-R (neither thaws). Terminal reports (TERMINAL_REPORT_RE: focus events,
+mouse moves without a button, theme changes, answers to claude's terminal requests) are passed on
+but neither thaw nor count as input. On thaw, the line is painted back from a copy taken with tmux
 capture-pane (outside tmux: no FROZEN line). If the window was resized while frozen, claude is made
 to redraw on thaw: one column narrower, then after RESIZE_NUDGE the real size (a frozen claude gets
 the resizes as one, and when the size ends where it started, it would not redraw at all). While its
@@ -274,7 +274,7 @@ except Exception:  # not installed: the menus are drawn plain
 STATE_DIR = home / ".claude-jail" / "launcher"
 sys.path.append(str(STATE_DIR))
 try:
-    from instance_state import NO_INPUT_LIMIT, Attention, InstanceState, SessionState
+    from instance_state import NO_INPUT_LIMIT, Attention, LauncherInstanceState, SessionState
 except ImportError as e:
     sys.exit(f"Error: the launcher is not installed whole ({STATE_DIR}): {e}")
 cwd = Path.cwd().resolve()
@@ -879,29 +879,29 @@ INPUT_MODES = (b"1000", b"1002", b"1003", b"1006", b"1004", b"2004")
 OTHER_KEYS_RE = re.compile(rb"\x1b\[>4(?:;\d*)?m")
 KITTY_RE = re.compile(rb"\x1b\[([>=<])(\d*)(?:;\d*)?u")
 PASTE_START, PASTE_END = b"\x1b[200~", b"\x1b[201~"
-# What the terminal sends by itself, without the user doing anything in the window: reports. No key
-# sends any of these: CSI ? starts only reports, and the others are whole strings.
+# Terminal reports (TERMS.md), which come without a key press. No key sends any of these: CSI ?
+# starts only terminal reports, and the others are whole strings.
 #   ESC [ I, ESC [ O    focus events, while claude has them on (?1004h)
-#   ESC [ ? ...         a theme change (?997;n n), and the replies to claude's queries at its start:
-#                       device attributes (c), keyboard protocol (u), a mode ($y)
-#   ESC ] n ; ... BEL   the replies on the background colour (11) and OSC 7501 (or ESC \ at the end)
-#   ESC P > | ... ESC \ the reply on the terminal's version
+#   ESC [ ? ...         a theme change (?997;n n), and the answers to claude's terminal requests at
+#                       its start: device attributes (c), keyboard protocol (u), a mode ($y)
+#   ESC ] n ; ... BEL   the answers on the background colour (11) and OSC 7501 (or ESC \ at the end)
+#   ESC P > | ... ESC \ the answer on the terminal's version
 # Not here: the cursor position (ESC [ y ; x R), as claude doesn't ask for it and Shift-F3 looks
 # the same
-REPORT_RE = re.compile(rb"\x1b\[[IO]|\x1b\[\?[0-9;]*\$?[a-z]"
+TERMINAL_REPORT_RE = re.compile(rb"\x1b\[[IO]|\x1b\[\?[0-9;]*\$?[a-z]"
                        rb"|\x1b\][0-9]+;[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP>\|[^\x1b]*\x1b\\")
 # Mouse reports (SGR: ESC [ < b;x;y M|m, legacy: ESC [ M b x y); b with the motion bit (32) and
-# button bits 3 (none) is a move without a button, hover, which is a report as those above
+# button bits 3 (none) is a move without a button, hover, which is a terminal report as those above
 MOUSE_RE = re.compile(rb"\x1b\[<(\d+);\d+;\d+[Mm]|\x1b\[M([\x20-\xff])[\x20-\xff]{2}")
 
 
-def only_reports(data):
-    """Only reports the terminal sends by itself: not input from the user."""
+def contains_only_terminal_reports(data):
+    """Whether *data* holds nothing but terminal reports, which are not input from the user."""
     def is_hover(m):
         b = int(m[1]) if m[1] is not None else m[2][0] - 32
         return b & 32 and b & 3 == 3
     rest = MOUSE_RE.sub(lambda m: b"" if is_hover(m) else m[0], data)
-    return not REPORT_RE.sub(b"", rest)
+    return not TERMINAL_REPORT_RE.sub(b"", rest)
 
 
 # Terminal modes claude may leave on when it dies: mouse, focus events, bracketed paste,
@@ -1707,12 +1707,12 @@ def args_for_same_session(state, args):
     return split_args()
 
 
-class Run:
+class SandboxRun:
     """One run of the sandbox, on its own pty."""
 
     def __init__(self, cmd, state, broker=None):
-        """Run the sandbox command *cmd*; *state* is the InstanceState, told of what happens in
-        this run; *broker* is the access broker the sandbox reaches, if any."""
+        """Run the sandbox command *cmd*; *state* is the LauncherInstanceState, told of
+        what happens in this run; *broker* is the access broker the sandbox reaches, if any."""
         self.state = state
         self.broker = broker
         self.master, slave = pty.openpty()
@@ -1881,7 +1881,7 @@ class Run:
             return None
         if "hook_event_name" in payload:
             log(f"hook {mask_hook(payload)}")
-            self.state.hook(payload, time.monotonic())
+            self.state.hook_received(payload, time.monotonic())
             return None
         name = clean_name(payload.get("session_name"))
         if name != self.session_name:
@@ -1912,15 +1912,16 @@ class Run:
 
     # --- input ----------------------------------------------------------------
 
-    def on_input(self, data):
+    def handle_terminal_input(self, data):
         """Pass keys on, except the launcher's. Returns "restart", "new", "quit",
         "restart launcher" or None."""
         if keylog and not (self.prompt and self.prompt.get("entry")):  # not a secret typed
             log(f"input {data.hex(' ')} {bytes(data)!r}")
-        if only_reports(data):  # passed on, but not input: they neither thaw nor count as it
+        # Terminal reports are passed on, but neither thaw nor count as input
+        if contains_only_terminal_reports(data):
             self.to_child += data
             return None
-        self.state.user_input(time.monotonic())
+        self.state.user_input_received(time.monotonic())
         if self.menu_due:
             # Ctrl-E again before the menu showed: switch; another key: the menu, with that key
             self.menu_due = None
@@ -1929,11 +1930,11 @@ class Run:
                 return None
             self.open_menu()
         if self.menu:
-            return self.menu_key(data)
+            return self.handle_launcher_menu_key(data)
         if self.prompt and not self.hidden:
-            self.launcher_key(data) or self.box_key(data)
+            self.handle_launcher_key(data) or self.handle_approval_menu_key(data)
             return None
-        if self.frozen and self.launcher_key(data):  # these do not thaw
+        if self.frozen and self.handle_launcher_key(data):  # these do not thaw
             return None
         if self.frozen:
             self.thaw(f"input {bytes(data[:16])!r}")  # then the key is passed on as usual,
@@ -1986,7 +1987,7 @@ class Run:
             return
         del self.to_child[:n]
 
-    def launcher_key(self, data):
+    def handle_launcher_key(self, data):
         """Act on *data* when it is Ctrl-E, Ctrl-S or Ctrl-R, the launcher's keys that work
         while keys do not reach claude (frozen, the access broker's box up); whether it was."""
         if data in MENU_KEYS:
@@ -2055,7 +2056,7 @@ class Run:
             else:
                 self.nudge()
 
-    def box_key(self, data):
+    def handle_approval_menu_key(self, data):
         """A key while the box is up: an answer to the prompt, or typed into the text it
         takes; any other does nothing."""
         answer = self.overlay.answer_key(bytes(data))
@@ -2180,8 +2181,9 @@ class Run:
     def menu_rows(self):
         """The rows of the launcher's menu: (key, label, kind, pick, under) each; kind None for
         a key row as usual, else a kind of panel.STYLES: the whole row in it, the key too (not
-        as a key); pick: the key Enter sends to menu_key on the row, None where the highlight
-        does not go; under: the row is indented under the labels of the one before."""
+        as a key); pick: the key Enter sends to handle_launcher_menu_key on the row, None where
+        the highlight does not go; under: the row is indented under the labels of the one
+        before."""
         rows = [(f"1-{MAX_INSTANCES}", "that instance ([this one]):", "text", None, False),
                 *((str(n), text,
                    None if runs and n != instance else "text" if runs else "label",
@@ -2334,7 +2336,7 @@ class Run:
         self.close_menu()
         return True
 
-    def menu_key(self, data):
+    def handle_launcher_menu_key(self, data):
         """A key in the menu. Returns "restart", "new", "quit", "restart launcher" or None."""
         if self.menu.get("broker"):
             return self.broker_menu_key(data)
@@ -2625,7 +2627,7 @@ class Run:
                 data = os.read(in_fd, 65536)
                 if not data:  # the terminal is gone
                     raise SystemExit(0)
-                action = self.on_input(data)
+                action = self.handle_terminal_input(data)
                 if action:
                     return action
             if self.master in w:
@@ -2701,8 +2703,8 @@ def wait_restart(code, ran, state, args):
                 return "restart launcher"
         if in_fd in r:
             data = os.read(in_fd, 256)
-            if not only_reports(data):
-                state.user_input(time.monotonic())
+            if not contains_only_terminal_reports(data):
+                state.user_input_received(time.monotonic())
             key = data[:1]
             if key in (b"q", b"Q", b"\x03", b"\x04"):
                 return None
@@ -2734,14 +2736,15 @@ try:
                f"instance, Ctrl-Q quit; twice: the previous instance), Ctrl-S: copy the tmux "
                f"buffer to X, Ctrl-R: mark as read\r\n")
     args = first_args
-    state = InstanceState(time.monotonic(), SessionState.from_json(handed_over_session_state))
+    state = LauncherInstanceState(time.monotonic(),
+                                  SessionState.from_json(handed_over_session_state))
     log(f"session state {state.session_state.to_json()}")
     while True:
         # The broker first: claude connects to it when it starts, and is told of it only
         # when it listens
         run_broker, mcp_config = start_broker()
         prepare_copy_files(copy_failed)
-        run = Run(build_cmd(args, mcp_config), state, run_broker)
+        run = SandboxRun(build_cmd(args, mcp_config), state, run_broker)
         refresh_access()  # each start is a new sandbox
         action = run.loop()
         others = stop_others() if action == "quit" else []  # they stop while this one does
