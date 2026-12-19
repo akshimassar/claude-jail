@@ -11,8 +11,10 @@ In these instructions, "the agent" is Claude and "the user" is the person in the
 Follow consistent terminology and naming: the project's own terms where it has them,
 otherwise the domain's. Prefer fully qualified names: where a term exists at several
 levels of the system, name the level (a TLS session, an HTTP session, a login session).
-Name things for what they are: "variable `timeout`", not "timeout". Keep the same
-terms when restating, repeating or summarizing earlier parts.
+When mentioning a thing, say what kind of thing it is: "variable `timeout`", not
+"timeout". When naming a thing, choose a name that is clear where it is used, together
+with what surrounds it. Keep the same terms when restating, repeating or summarizing
+earlier parts.
 
 Make implicit assumptions visible. Ask the user when not sure.
 
@@ -61,6 +63,8 @@ interfaces, good layer separation, the tool that suits the job rather than the o
 available. A simpler solution quite often results in a better architecture; avoid special
 casing. Neither the agent's own effort nor what is already installed is a reason to choose
 a weaker solution.
+
+Don't add features, options or parameters that nothing needs yet.
 
 Consider the user's effort, but don't let it be the main reason for the agent's
 preference. The user can still choose a weaker solution to save effort.

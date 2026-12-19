@@ -59,11 +59,14 @@ pass-through, and checking the status code in place is acceptable.
    added to it or around it, instead of by changing the mechanism so that it covers the case
    too. The mechanism alone then no longer explains the behaviour: one has to know the
    exceptions as well.
-7. **Duplicated knowledge**: the same decision or format handled in more than one Layer.
+7. **Duplicated knowledge**: the same decision or format is written in several places, so
+   changing it means changing all of them. Similar code is not a duplicate if one place
+   could change while the other stays as it is.
 8. **Symptom patched**: a fix in a higher Layer for a cause that arises in a lower one.
 9. **Compensating change**: a change that needs another change in an unrelated place.
-10. **Unneeded Layer**: a Layer whose abstraction is not justified (item 5 of "What makes the
-    separation good"): over-engineering, premature generalization.
+10. **Unneeded part**: a Layer whose abstraction is not justified (item 5 of "What makes the
+    separation good"), or a feature, option or parameter that nothing needs yet:
+    over-engineering, premature generalization.
 11. **Surprising semantics**: an Interface behaves differently from what its name and the
     domain suggest.
 

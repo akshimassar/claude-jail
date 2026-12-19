@@ -36,8 +36,10 @@ The severity of a Defect is the product of its frequency and its consequence.
 Follow consistent terminology and naming: the project's own terms where it has them,
 otherwise the domain's. Prefer fully qualified names: where a term exists at several
 levels of the system, name the level (a TLS session, an HTTP session, a login session).
-Name things for what they are: "variable `timeout`", not "timeout". Keep the same
-terms when restating, repeating or summarizing earlier parts.
+When mentioning a thing, say what kind of thing it is: "variable `timeout`", not
+"timeout". When naming a thing, choose a name that is clear where it is used, together
+with what surrounds it. Keep the same terms when restating, repeating or summarizing
+earlier parts.
 
 Make implicit assumptions visible. Flag any details where you have to make assumptions.
 
