@@ -66,13 +66,14 @@ Things:
   request of the **Access broker**.
   - Avoid: dialog box, box, approval box
 - **Agent phase**: what the **Agent** is doing, as far as the **Launcher** can tell:
-  starting, idle or thinking.
+  starting, idle or thinking (in a turn, or while there are **Background tasks**).
   - Avoid: state, turn, working
 - **User phase**: what the user is doing, as far as the **Launcher** can tell: inputting,
   waiting or away.
   - Avoid: state
 - **Grace period**: how long the **Sandbox** runs after the last **Hook event** that told of
-  an idle **Agent** or changed the **Background tasks**, before it may be frozen.
+  the **Agent**'s turn or changed the **Background tasks**, before it may be frozen while the
+  **Agent** is idle.
 - **Session state**: what the **Launcher** keeps of a **Session** over a **Restart**: the
   **Attention** and **Autonomous mode**, with the id of the **Session** they belong to.
 - **Autonomous mode**: a **Session**'s mode in which the **Agent** and its **Background

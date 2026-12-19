@@ -13,14 +13,18 @@ Of the Hooks, only those of the main Agent count (a Hook of another one has an a
 for PermissionRequest (the user is asked whichever Agent needs the permission) and the list of the
 background tasks (always those of the Session).
 
-Agent phase (OriginalClaudeCode.phase):
-  starting  from the start of the Sandbox
-  idle      SessionStart (but after a compaction, which can be part of a turn); Stop,
-            StopFailure, Interrupt; PostCompact of a manual compaction
-  thinking  UserPromptSubmit; PreToolUse; PreCompact of a manual compaction
+Agent phase (OriginalClaudeCode.phase), which follows from the turn and the Background tasks:
+  thinking  a turn runs, or there are Background tasks
+  starting  neither, and no Hook has told of a turn since the start of the Sandbox
+  idle      neither, otherwise
 
-Background tasks (OriginalClaudeCode.background_tasks), independent of the Agent phase: the list
-that the last Hook with one gave (Stop, SubagentStop), of any type (subagent, shell, ...).
+Turn (OriginalClaudeCode.turn_runs); a manual compaction counts as one:
+  runs   UserPromptSubmit; PreToolUse; PreCompact of a manual compaction
+  ended  SessionStart (but after a compaction, which can be part of a turn); Stop, StopFailure,
+         Interrupt; PostCompact of a manual compaction
+
+Background tasks (OriginalClaudeCode.background_tasks): the list that the last Hook with one gave
+(Stop, SubagentStop), of any type (subagent, shell, ...).
 Scheduled prompts (session_crons) aren't among them, on purpose: a Sandbox is frozen although one
 is due.
 
@@ -30,11 +34,18 @@ User phase (User.phase), independent of the Agent phase:
   away       no input for AWAY_AFTER; before the first input ever, counted from the start of the
              Sandbox
 
-Attention (SessionState.attention), the reason the Agent waits for the user:
-  finished  Stop, also while background tasks run
-  failed    StopFailure
-  question  PermissionRequest of any Agent, PreToolUse of the main Agent for AskUserQuestion
-  none      the user attended to it (attention_seen), or the Agent phase changed to thinking
+Attention (SessionState.attention), the reason the Agent waits for the user, decided in one place
+(_attention_after):
+  question  PermissionRequest of any Agent, PreToolUse of the main Agent for AskUserQuestion; until
+            the user attends to it
+  failed    StopFailure; until the user attends to it, a turn starts, or a Stop makes it finished
+  finished  Stop without Background tasks; after the end of the turn, the end of the last
+            Background task, unless it failed; until the user attends to it or the Agent phase is
+            thinking again
+  none      otherwise
+The user attends to it (attention_seen) by input that reaches Original Claude Code, or by marking
+it as read (Ctrl-R), which counts as such input. Assumption: a question is never settled without
+the user, so nothing else ends or replaces it.
 
 Session state (SessionState) belongs to one Session, the one with its session_id. It is kept while
 that stays the same, over a new Sandbox and over a Restart of the Launcher (to_json, from_json),
@@ -42,17 +53,16 @@ and starts anew when SessionStart tells of another session_id or the user asks f
 (session_replaced). A session_id not known yet is taken from the next SessionStart.
 
 Freeze rules (next_freeze), while the Sandbox runs:
-  agent idle  the Agent phase is idle, the last Hook that told so or changed the background tasks
-              came GRACE_PERIOD ago, and the User phase is not inputting; not in Autonomous mode
-              while there are background tasks
+  agent idle  the Agent phase is idle, the last Hook that told of a turn or changed the Background
+              tasks came GRACE_PERIOD ago, and the User phase is not inputting
   no input    no input for NO_INPUT_LIMIT, or in Autonomous mode for the credit left, whatever
               the Agent phase
 Both count only the time since the start or last thaw of the Sandbox: while it was frozen, neither
 the Agent nor the user could do anything in it. When both apply, the earlier one freezes.
 
 Autonomous mode (SessionState.autonomous_credit) permits work without the user for a limited time,
-whatever the work is. Without it, background tasks are frozen with the idle Agent. Each freeze, by
-whatever froze the Sandbox, spends the time without input counted as for the rule no input. The
+whatever the work is. It changes only the time of the rule no input, not the Agent phase. Each
+freeze, by whatever froze the Sandbox, spends the time without input counted as for that rule. The
 mode ends at a freeze that leaves less credit than NO_INPUT_LIMIT, so that it never shortens that
 rule.
 
@@ -64,8 +74,11 @@ Known limits, all from what the Hooks tell:
    to it, can be frozen in the middle too.
 3. UserPromptSubmit also comes when a background task finishes: a user who is typing is taken for
    waiting until the next key.
-4. StopFailure and Interrupt don't list the background tasks: those started in that turn aren't
-   known until the next Stop, so even in Autonomous mode they can be frozen after it.
+4. Only Stop and SubagentStop list the Background tasks. Those started in a turn that ends with
+   StopFailure or Interrupt aren't known until the next list, so they can be frozen after
+   GRACE_PERIOD. Those that end without a Hook keep the Agent phase thinking until then.
+5. A Background task that never ends (e.g. a development server) keeps the Agent phase thinking:
+   the Attention is never finished, and only the rule no input freezes the Sandbox.
 """
 from __future__ import annotations
 
@@ -74,8 +87,8 @@ import re
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 
-# How long the Sandbox runs after the last Hook that told of an idle Agent, or changed the
-# background tasks, before it may be frozen
+# How long the Sandbox runs after the last Hook that told of a turn, or changed the
+# Background tasks, before it may be frozen with an idle Agent
 GRACE_PERIOD = 10
 # How long without input until the user is taken for away
 AWAY_AFTER = 60
@@ -112,14 +125,21 @@ class FreezeRule(StrEnum):
 class OriginalClaudeCode:
     """One run of Original Claude Code, which starts with its Sandbox."""
     start_time: float
-    phase: AgentPhase = AgentPhase.STARTING
-    # The input of the last Hook that told of a phase, whether or not the phase changed, and the
+    # Whether a turn (or a manual compaction) runs; None: no Hook has told yet
+    turn_runs: bool | None = None
+    # The input of the last Hook that told of a turn, whether or not turn_runs changed, and the
     # time it came; both None until the first
-    last_phase_trigger: dict | None = None
-    last_phase_trigger_time: float | None = None
+    last_turn_trigger: dict | None = None
+    last_turn_trigger_time: float | None = None
     # As Original Claude Code last listed them, and when that list last changed (None: never)
     background_tasks: list = field(default_factory=list)
     background_tasks_time: float | None = None
+
+    @property
+    def phase(self) -> AgentPhase:
+        if self.turn_runs or self.background_tasks:
+            return AgentPhase.THINKING
+        return AgentPhase.STARTING if self.turn_runs is None else AgentPhase.IDLE
 
 
 @dataclass
@@ -169,20 +189,20 @@ class SessionState:
         return state
 
 
-def _phase_after(hook: dict) -> AgentPhase | None:
-    """The Agent phase that *hook*, the input of a Hook of the main Agent, tells of; None: it
-    tells of none."""
+def _turn_runs_after(hook: dict) -> bool | None:
+    """Whether a turn runs after *hook*, the input of a Hook of the main Agent; None: it doesn't
+    tell."""
     match hook.get("hook_event_name"):
         case "SessionStart" if hook.get("source") != "compact":
-            return AgentPhase.IDLE
+            return False
         case "UserPromptSubmit" | "PreToolUse":
-            return AgentPhase.THINKING
+            return True
         case "Stop" | "StopFailure" | "Interrupt":
-            return AgentPhase.IDLE
+            return False
         case "PreCompact" if hook.get("trigger") == "manual":
-            return AgentPhase.THINKING
+            return True
         case "PostCompact" if hook.get("trigger") == "manual":
-            return AgentPhase.IDLE
+            return False
     return None
 
 
@@ -219,29 +239,21 @@ class LauncherInstanceState:
         self.sandbox = Sandbox(now)
 
     def hook_received(self, data: dict, now: float) -> None:
-        """A Hook ran, with the input *data*."""
-        event = data.get("hook_event_name")
-        if event == "PermissionRequest":
-            self.session_state.attention = Attention.QUESTION
-        self._take_background_tasks(data.get("background_tasks"), now)
-        if "agent_id" in data:
-            return
-        if event == "SessionStart":
-            self._take_session_id(data.get("session_id"))
-        phase = _phase_after(data)
+        """A Hook ran, with the input *data*: takes its facts, then decides the Attention."""
         run = self.original_claude_code
-        if phase:
-            if phase == AgentPhase.THINKING and run.phase != AgentPhase.THINKING:
-                self.session_state.attention = None
-            run.phase, run.last_phase_trigger, run.last_phase_trigger_time = phase, data, now
-        if event == "UserPromptSubmit":
-            self.user.phase = UserPhase.WAITING
-        elif event == "Stop":
-            self.session_state.attention = Attention.FINISHED
-        elif event == "StopFailure":
-            self.session_state.attention = Attention.FAILED
-        elif event == "PreToolUse" and data.get("tool_name") == "AskUserQuestion":
-            self.session_state.attention = Attention.QUESTION
+        turn_ran, phase_before = run.turn_runs, run.phase
+        self._take_background_tasks(data.get("background_tasks"), now)
+        if "agent_id" not in data:
+            event = data.get("hook_event_name")
+            if event == "SessionStart":
+                self._take_session_id(data.get("session_id"))
+            turn_runs = _turn_runs_after(data)
+            if turn_runs is not None:
+                run.turn_runs, run.last_turn_trigger, run.last_turn_trigger_time = \
+                    turn_runs, data, now
+            if event == "UserPromptSubmit":
+                self.user.phase = UserPhase.WAITING
+        self.session_state.attention = self._attention_after(data, turn_ran, phase_before)
 
     def user_input_received(self, now: float) -> None:
         """The user typed, clicked or scrolled in the window, whatever it was meant for."""
@@ -281,9 +293,8 @@ class LauncherInstanceState:
         due = [(self._no_input_since() + (NO_INPUT_LIMIT if credit is None else credit),
                 FreezeRule.NO_INPUT)]
         run = self.original_claude_code
-        permitted_work = self.session_state.autonomous and run.background_tasks
-        if run.phase == AgentPhase.IDLE and not permitted_work:
-            last_told = max(run.last_phase_trigger_time, run.background_tasks_time or 0)
+        if run.phase == AgentPhase.IDLE:
+            last_told = max(run.last_turn_trigger_time, run.background_tasks_time or 0)
             when = self._not_before_running(last_told) + GRACE_PERIOD
             if self.user.phase == UserPhase.INPUTTING:
                 when = max(when, self.next_phase_change())
@@ -298,6 +309,31 @@ class LauncherInstanceState:
         run = self.original_claude_code
         if isinstance(tasks, list) and tasks != run.background_tasks:
             run.background_tasks, run.background_tasks_time = tasks, now
+
+    def _attention_after(self, hook: dict, turn_ran: bool | None,
+                         phase_before: AgentPhase) -> Attention | None:
+        """The Attention after *hook*, whose facts are taken already; *turn_ran* and *phase_before*:
+        turn_runs and the Agent phase before it."""
+        run, attention = self.original_claude_code, self.session_state.attention
+        event, main_agent = hook.get("hook_event_name"), "agent_id" not in hook
+        asks = event == "PermissionRequest" or (
+            main_agent and event == "PreToolUse" and hook.get("tool_name") == "AskUserQuestion")
+        if asks or attention == Attention.QUESTION:
+            return Attention.QUESTION
+        if main_agent and event == "StopFailure":
+            return Attention.FAILED
+        if run.turn_runs and not turn_ran:
+            return None
+        if run.phase != AgentPhase.IDLE:
+            # Finished no more when Background tasks run again; a new Sandbox changes nothing
+            again = run.phase == AgentPhase.THINKING and attention == Attention.FINISHED
+            return None if again else attention
+        if main_agent and event == "Stop":
+            return Attention.FINISHED
+        last_task_ended = phase_before == AgentPhase.THINKING and not turn_ran
+        if last_task_ended and attention != Attention.FAILED:
+            return Attention.FINISHED
+        return attention
 
     def _take_session_id(self, session_id) -> None:
         """Original Claude Code works in the Session *session_id* from now on (anything that isn't

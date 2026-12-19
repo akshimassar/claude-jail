@@ -40,17 +40,17 @@ def idle(state, now=START):
 
 
 def agent_phase(state):
-    """The Agent phase, and when a Hook last told of it."""
+    """The Agent phase, and when a Hook last told of a turn."""
     run = state.original_claude_code
-    return run.phase, run.last_phase_trigger_time
+    return run.phase, run.last_turn_trigger_time
 
 
 # --- Agent phase ---------------------------------------------------------------
 
 def test_starts(state):
     assert state.original_claude_code.phase == AgentPhase.STARTING
-    assert state.original_claude_code.last_phase_trigger_time is None
-    assert state.original_claude_code.last_phase_trigger is None
+    assert state.original_claude_code.last_turn_trigger_time is None
+    assert state.original_claude_code.last_turn_trigger is None
     assert state.user.phase == UserPhase.WAITING
     assert state.user.last_input_time is None
     assert state.sandbox.frozen_by is None
@@ -79,10 +79,25 @@ def test_end_of_turn_is_idle(state, event):
 
 
 @pytest.mark.parametrize("before", [thinking, idle])
-def test_stop_is_idle_also_with_background_tasks(state, before):
+def test_thinking_after_the_turn_while_there_are_background_tasks(state, before):
     before(state)
+    state.attention_seen()
     hook(state, "Stop", START + 5, **TASKS)
+    assert agent_phase(state) == (AgentPhase.THINKING, START + 5)
+    assert state.session_state.attention is None
+    hook(state, "SubagentStop", START + 9, **NO_TASKS, **SUBAGENT)
     assert agent_phase(state) == (AgentPhase.IDLE, START + 5)
+    assert state.session_state.attention == Attention.FINISHED
+
+
+def test_background_tasks_that_end_during_a_turn_do_not_end_it(state):
+    hook(state, "Stop", START + 1, **TASKS)
+    thinking(state, START + 2)
+    hook(state, "SubagentStop", START + 3, **NO_TASKS, **SUBAGENT)
+    assert state.original_claude_code.phase == AgentPhase.THINKING
+    assert state.session_state.attention is None
+    hook(state, "Stop", START + 4, **NO_TASKS)
+    assert state.original_claude_code.phase == AgentPhase.IDLE
     assert state.session_state.attention == Attention.FINISHED
 
 
@@ -134,13 +149,13 @@ def test_one_object_for_the_run(state):
     assert state.original_claude_code is not run
 
 
-def test_trigger_and_its_time_are_of_the_last_hook_that_tells_of_a_phase(state):
+def test_trigger_and_its_time_are_of_the_last_hook_that_tells_of_a_turn(state):
     call = {"hook_event_name": "PreToolUse", "tool_name": "Bash"}
     thinking(state, START + 1)
-    state.hook_received(call, START + 9)  # the phase was thinking already
-    hook(state, "PostToolUse", START + 12)  # tells of no phase
+    state.hook_received(call, START + 9)  # the turn ran already
+    hook(state, "PostToolUse", START + 12)  # tells of no turn
     assert agent_phase(state) == (AgentPhase.THINKING, START + 9)
-    assert state.original_claude_code.last_phase_trigger == call
+    assert state.original_claude_code.last_turn_trigger == call
 
 
 # --- background tasks -----------------------------------------------------------
@@ -164,7 +179,7 @@ def test_background_tasks_listed_by_the_hook_of_another_agent(state):
     idle(state)
     hook(state, "SubagentStop", START + 1, **TASKS, **SUBAGENT)
     assert background_tasks(state) == (TASKS["background_tasks"], START + 1)
-    assert agent_phase(state) == (AgentPhase.IDLE, START)
+    assert agent_phase(state) == (AgentPhase.THINKING, START)
 
 
 @pytest.mark.parametrize("event, data", [
@@ -294,6 +309,61 @@ def test_thinking_again_clears_the_attention(state):
     assert state.session_state.attention is None
 
 
+def test_failure_shows_at_once_and_stays_until_the_next_turn(state):
+    hook(state, "Stop", **TASKS)
+    thinking(state)
+    hook(state, "StopFailure")
+    assert state.original_claude_code.phase == AgentPhase.THINKING
+    assert state.session_state.attention == Attention.FAILED
+    hook(state, "SubagentStop", **NO_TASKS, **SUBAGENT)
+    assert state.session_state.attention == Attention.FAILED
+
+
+def test_turn_started_while_background_tasks_run_clears_the_attention(state):
+    hook(state, "Stop", **TASKS)
+    thinking(state)
+    hook(state, "StopFailure")
+    thinking(state)
+    assert state.session_state.attention is None
+
+
+@pytest.mark.parametrize("credit", [None, HOUR])
+def test_finished_does_not_depend_on_the_mode(state, credit):
+    state.autonomous_mode_set(credit)
+    hook(state, "Stop", **TASKS)
+    assert state.session_state.attention is None
+    hook(state, "SubagentStop", **NO_TASKS, **SUBAGENT)
+    assert state.session_state.attention == Attention.FINISHED
+
+
+def test_finished_no_more_when_background_tasks_run_again(state):
+    hook(state, "Stop", **NO_TASKS)
+    hook(state, "SubagentStop", **TASKS, **SUBAGENT)
+    assert state.original_claude_code.phase == AgentPhase.THINKING
+    assert state.session_state.attention is None
+
+
+def test_finished_when_the_background_tasks_end_after_an_interrupt(state):
+    hook(state, "Stop", **TASKS)
+    thinking(state)
+    hook(state, "Interrupt")
+    assert state.session_state.attention is None
+    hook(state, "SubagentStop", **NO_TASKS, **SUBAGENT)
+    assert state.session_state.attention == Attention.FINISHED
+
+
+def test_only_the_user_ends_a_question(state):
+    hook(state, "Stop", **TASKS)
+    hook(state, "PermissionRequest", **SUBAGENT)
+    for event, data in (("UserPromptSubmit", {}), ("Stop", TASKS), ("UserPromptSubmit", {}),
+                        ("StopFailure", {}), ("SubagentStop", {**NO_TASKS, **SUBAGENT}),
+                        ("Stop", NO_TASKS)):
+        hook(state, event, **data)
+        assert state.session_state.attention == Attention.QUESTION
+    state.attention_seen()
+    assert state.session_state.attention is None
+
+
 def test_attention_seen(state):
     idle(state)
     state.attention_seen()
@@ -359,11 +429,11 @@ def test_next_freeze_changes_nothing(state):
     assert facts() == before
 
 
-def test_grace_period_counts_from_the_last_hook_that_tells_of_idle(state):
+def test_grace_period_counts_from_the_last_hook_that_tells_of_a_turn(state):
     idle(state)
     hook(state, "Stop", START + 8)  # of a turn no Hook announced
     assert state.next_freeze() == (START + 8 + GRACE_PERIOD, FreezeRule.AGENT_IDLE)
-    hook(state, "PostToolUse", START + 9)  # tells of no phase
+    hook(state, "PostToolUse", START + 9)  # tells of no turn
     assert state.next_freeze() == (START + 8 + GRACE_PERIOD, FreezeRule.AGENT_IDLE)
 
 
@@ -377,9 +447,9 @@ def test_frozen_and_thawed(state):
     assert state.next_freeze() == (START + 2 * HOUR + NO_INPUT_LIMIT, FreezeRule.NO_INPUT)
 
 
-def test_background_tasks_are_frozen_with_the_idle_agent(state):
+def test_background_tasks_go_on_for_the_no_input_limit(state):
     hook(state, "Stop", START + 5, **TASKS)
-    assert state.next_freeze() == (START + 5 + GRACE_PERIOD, FreezeRule.AGENT_IDLE)
+    assert state.next_freeze() == (START + NO_INPUT_LIMIT, FreezeRule.NO_INPUT)
 
 
 # --- Autonomous mode -----------------------------------------------------------
@@ -401,8 +471,9 @@ def test_background_tasks_go_on_for_the_credit(state):
     assert state.next_freeze() == (START + HOUR, FreezeRule.NO_INPUT)
 
 
-def test_grace_period_counts_from_the_end_of_the_background_tasks(state):
-    state.autonomous_mode_set(HOUR)
+@pytest.mark.parametrize("credit", [None, HOUR])
+def test_grace_period_counts_from_the_end_of_the_background_tasks(state, credit):
+    state.autonomous_mode_set(credit)
     hook(state, "Stop", START + 5, **TASKS)
     hook(state, "SubagentStop", START + 600, **NO_TASKS, **SUBAGENT)
     assert state.next_freeze() == (START + 600 + GRACE_PERIOD, FreezeRule.AGENT_IDLE)
@@ -412,13 +483,13 @@ def test_grace_period_counts_from_the_end_of_the_background_tasks(state):
 
 def test_mode_turned_on_and_off_with_background_tasks(state):
     hook(state, "Stop", START, **TASKS)
-    state.sandbox_frozen(FreezeRule.AGENT_IDLE, START + GRACE_PERIOD)
+    state.sandbox_frozen("the user", START + GRACE_PERIOD)
     state.user_input_received(START + 100)
     state.sandbox_thawed(START + 100)
     state.autonomous_mode_set(HOUR)
     assert state.next_freeze() == (START + 100 + HOUR, FreezeRule.NO_INPUT)
     state.autonomous_mode_set(None)
-    assert state.next_freeze() == (START + 100 + AWAY_AFTER, FreezeRule.AGENT_IDLE)
+    assert state.next_freeze() == (START + 100 + NO_INPUT_LIMIT, FreezeRule.NO_INPUT)
 
 
 def test_scheduled_prompts_do_not_put_the_freeze_off(state):
@@ -465,7 +536,7 @@ def test_new_sandbox_keeps_the_session_state(state):
     assert state.session_state == kept
     assert agent_phase(state) == (AgentPhase.STARTING, None)
     assert state.original_claude_code.start_time == START + 60
-    assert state.original_claude_code.last_phase_trigger is None
+    assert state.original_claude_code.last_turn_trigger is None
     assert (state.user.phase, state.user.last_input_time) == (UserPhase.WAITING, START + 50)
     assert state.next_phase_change() == START + 50 + AWAY_AFTER
     assert (state.sandbox.frozen_by, state.sandbox.state_since) == (None, START + 60)
