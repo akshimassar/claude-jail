@@ -117,11 +117,12 @@ brackets; or "(not running)", the whole row dimmed.
 Hooks: settings.json has a hook for each Claude Code hook event (but WorktreeCreate and
 WorktreeRemove, whose hook replaces git's work; PreSkillShellCommand and Interrupt are newer than
 Claude Code 2.1.299, which warns of them at start), which sends its JSON input to the launcher
-socket (above); each is logged (REDACTED_FIELDS as REDACTED: content such as the reply text,
-prompts and tool calls' input and output). The hooks only logged are async; Stop, StopFailure,
-PermissionRequest, PreToolUse for AskUserQuestion and UserPromptSubmit (the QUIET rule above)
-are not, nor are SessionEnd (claude may exit before an async hook runs), PreSkillShellCommand
-(the docs ask for a hook that isn't) and Interrupt (async is ignored).
+socket (above); each is logged (MASKED_FIELDS, content such as the reply text, prompts and
+tool calls' input and output, masked: cut after the first of SECRET_KEYWORDS or
+SECRET_PREFIXES, and to MASKED_LENGTH characters at most). The hooks only logged are async; Stop,
+StopFailure, PermissionRequest, PreToolUse for AskUserQuestion and UserPromptSubmit (the QUIET
+rule above) are not, nor are SessionEnd (claude may exit before an async hook runs),
+PreSkillShellCommand (the docs ask for a hook that isn't) and Interrupt (async is ignored).
 Pending review: the instance's icon becomes the last hook event's (PENDING_ICONS: 💡
 claude finished, ❗ the turn ended on an API error, ❓ it asks for permission or asks a question;
 not for a question from an agent, with agent_id, such as the hidden one that suggests the next
@@ -889,12 +890,33 @@ def log(msg):
         pass
 
 
-# Hook input fields left out of the log, at any depth: claude's reply text, prompts, tool calls'
+# Hook input fields masked in the log, at any depth: claude's reply text, prompts, tool calls'
 # input and output, error text (a failed tool's output), compaction instructions and summary,
-# slash command arguments, the user's answers to an MCP server
-REDACTED_FIELDS = {"last_assistant_message", "delta", "prompt", "tool_input", "tool_response",
-                   "error", "custom_instructions", "compact_summary", "command_args",
-                   "content"}
+# slash command arguments, the user's answers to an MCP server, task descriptions, background
+# tasks' commands, suggested permission rules
+MASKED_FIELDS = {"last_assistant_message", "delta", "prompt", "tool_input", "tool_response",
+                 "error", "custom_instructions", "compact_summary", "command_args", "content",
+                 "task_description", "command", "description", "permission_suggestions"}
+# At most how many characters of such a field are logged: about two lines of a terminal 240
+# columns wide
+MASKED_LENGTH = 480
+# What a secret may follow: such a field is logged only up to the first of these. Words, in any
+# case, also in the plural; a space stands for a space, _, - or nothing
+SECRET_KEYWORDS = ["password", "pgpassword", "passwd", "passphrase", "passcode", "secret",
+                   "token", "authtoken", "key", "apikey", "access code", "credential",
+                   "authorization", "bearer", "cookie"]
+# How well-known tokens and keys start, anywhere in the text
+SECRET_PREFIXES = ["sk-ant-", "sk-proj-", "ghp_", "gho_", "github_pat_", "glpat-", "xoxb-",
+                   "xoxp-", "AKIA", "eyJ"]
+# Where a word starts and ends: next to anything but a letter (so _ and digits separate words:
+# API_KEY), after an escaped line break or tab in JSON text (\n), or at a capital (accessToken,
+# APIToken)
+WORD_START = (r"(?:(?<![^\W\d_])|(?<=\\[bfnrt])|(?<=[a-z])(?=[A-Z])"
+              r"|(?<=[A-Z])(?=[A-Z][a-z]))")
+WORD_END = r"(?:(?![^\W\d_])|(?<=[a-z])(?=[A-Z]))"
+SECRET_RE = re.compile(
+    WORD_START + "(?i:(?:" + "|".join(k.replace(" ", "[ _-]?") for k in SECRET_KEYWORDS) + ")s?)"
+    + WORD_END + "|" + "|".join(map(re.escape, SECRET_PREFIXES)))
 
 
 # Escape sequences in claude's output: CSI, OSC (its text after the first ;), other ESC x
@@ -917,20 +939,37 @@ def mask_bytes(data):
     return bytes(out)
 
 
-def redacted(value):
-    """*value* with the REDACTED_FIELDS of its objects, at any depth, as REDACTED."""
+def to_json(value):
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
+def mask_value(value):
+    """*value*, or its start and how many characters were cut, when it contains one of
+    SECRET_KEYWORDS or SECRET_PREFIXES (cut after the first) or is longer than MASKED_LENGTH: of
+    a string itself, of anything else its JSON text."""
+    text = value if isinstance(value, str) else to_json(value)
+    keyword = SECRET_RE.search(text, 0, MASKED_LENGTH)
+    end = keyword.end() if keyword else MASKED_LENGTH
+    if len(text) <= end:
+        return value
+    return f"{text[:end]}… (+{len(text) - end} characters)"
+
+
+def mask_fields(value):
+    """*value* with the MASKED_FIELDS of its objects, at any depth, masked."""
     if isinstance(value, dict):
-        return {k: "REDACTED" if k in REDACTED_FIELDS else redacted(v) for k, v in value.items()}
+        return {k: mask_value(v) if k in MASKED_FIELDS else mask_fields(v)
+                for k, v in value.items()}
     if isinstance(value, list):
-        return [redacted(v) for v in value]
+        return [mask_fields(v) for v in value]
     return value
 
 
-def redact_hook(data):
-    """A hook's JSON input *data* for the log, on one line, with the REDACTED_FIELDS left
-    out; only its event when it is nested too deep for that."""
+def mask_hook(data):
+    """A hook's JSON input *data* for the log, on one line, with the MASKED_FIELDS masked;
+    only its event when it is nested too deep for that."""
     try:
-        return json.dumps(redacted(data), separators=(",", ":"), ensure_ascii=False)
+        return to_json(mask_fields(data))
     except RecursionError:
         return f"{data.get('hook_event_name')!r} (nested too deep to log)"
 
@@ -1837,7 +1876,7 @@ class Run:
             log(f"launcher socket: not a JSON object ({len(data)} bytes)")
             return None
         if "hook_event_name" in payload:
-            log(f"hook {redact_hook(payload)}")
+            log(f"hook {mask_hook(payload)}")
             self.on_hook(payload)
             return None
         self.claude_status = payload
