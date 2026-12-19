@@ -105,7 +105,8 @@ claude, run by the agent in the sandbox, has the same settings and environment, 
 passes its shell's parent, the claude it belongs to, to send-to-launcher, which compares it with
 ORIGINAL_CLAUDE_CODE_PID, set by the jail wrapper. Where that isn't set (a sandbox started by a
 wrapper older than the settings), every claude's calls pass. Without the socket the
-commands fail, so that the error is seen.
+commands fail, so that the error is seen; without CLAUDE_LAUNCHER_SOCKET (a run without a terminal,
+which has no launcher socket) they do nothing.
 
 Session name: the status JSON's session_name (Claude Code's: the --name or /rename name, else
 the title it generates; control characters and line separators left out) shows right-aligned at
@@ -656,7 +657,7 @@ def prepare_copy_files(report=fail):
     source), *report* it, which ends the launcher."""
     try:
         copy_files_dir.mkdir(mode=0o700, exist_ok=True)
-        targets = set()
+        kept = set()  # the copy files and the directories they are in
         for source, target in config.files.copy.items():
             dest = copy_files_dir / target.lstrip("/")
             try:
@@ -665,18 +666,20 @@ def prepare_copy_files(report=fail):
                 raise SettingsError(f"files: copy: cannot read '{source}': {e}") from None
             dest.parent.mkdir(parents=True, exist_ok=True)
             replace_file(dest, data)
-            targets.add(str(dest))
+            kept.update((dest, *dest.parents))
         # The copy files the settings no longer list: from_host is visible in every sandbox of
-        # the project, and a copy file is often a secret
+        # the project, and a copy file is often a secret. Another instance may remove them at the
+        # same time
         for root, dirs, names in os.walk(copy_files_dir, topdown=False):
             for name in names:
-                if os.path.join(root, name) not in targets:
-                    os.unlink(os.path.join(root, name))
+                if Path(root, name) not in kept:
+                    Path(root, name).unlink(missing_ok=True)
             for name in dirs:
-                try:
-                    os.rmdir(os.path.join(root, name))
-                except OSError:  # not empty
-                    pass
+                if Path(root, name) not in kept:
+                    try:
+                        os.rmdir(os.path.join(root, name))
+                    except OSError:  # not empty, or gone already
+                        pass
         replace_file(copy_files_dir.with_name(copy_files_dir.name + ".list"),
                      "".join(f"{target}\n" for target in config.files.copy.values()).encode())
     except (SettingsError, OSError) as e:
@@ -1696,15 +1699,17 @@ def on_restart_launcher(signum, frame):
 signal.signal(signal.SIGUSR1, on_restart_launcher)
 
 
-def args_for_same_session(state, args):
+def continue_session(state, args, restarted):
     """The args for a run that goes on with the session of *state*, after a run with *args*: those
-    again while its session_id isn't known, else resuming it, or a new one when it can't be."""
+    again while its session_id isn't known, else resuming it. When it can't be resumed, a new one
+    replaces it. Tells the user that *restarted* (what) restarts, and with which of the two."""
     session_id = state.session_state.session_id
-    if session_id is None:
-        return args
-    if resumable(session_id):
-        return split_args() + ["--resume", session_id]
+    if session_id is None or resumable(session_id):
+        message(f"restarting {restarted} with this conversation")
+        return args if session_id is None else split_args() + ["--resume", session_id]
     log(f"a new session: {session_id} has no transcript to resume")
+    message(f"restarting {restarted} with a new conversation: this one has nothing to resume")
+    state.session_replaced()
     return split_args()
 
 
@@ -1745,7 +1750,7 @@ class SandboxRun:
         self.menu = None            # while the menu is up: what it covers, the last output
         self.menu_due = None        # after Ctrl-E: when the menu opens, unless a second one comes
         self.resized = False        # the window was resized while frozen
-        self.hidden = False         # the pane is hidden behind another instance's zoomed one
+        self.hidden = pane_hidden()  # the pane is hidden behind another instance's zoomed one
         self.resize_due = None      # after such a thaw: when claude gets the real size back
         self.next_check = 0
         self.calls = {}             # the launcher socket's open calls: fd: (socket, input)
@@ -2710,7 +2715,7 @@ def wait_restart(code, ran, state, args):
             if key in (b"q", b"Q", b"\x03", b"\x04"):
                 return None
             if key in (b"\r", b"\n"):
-                return args_for_same_session(state, args)
+                return continue_session(state, args, "claude")
             if key in (b"n", b"N"):
                 state.session_replaced()
                 return split_args()
@@ -2737,8 +2742,14 @@ try:
                f"instance, Ctrl-Q quit; twice: the previous instance), Ctrl-S: copy the tmux "
                f"buffer to X, Ctrl-R: mark as read\r\n")
     args = first_args
-    state = LauncherInstanceState(time.monotonic(),
-                                  SessionState.from_json(handed_over_session_state))
+    session_state = SessionState()
+    if handed_over_session_state is not None:
+        try:
+            session_state = SessionState.from_json(handed_over_session_state)
+        except ValueError as e:
+            message("the attention icon and autonomous mode are lost: this version can't read them")
+            log(f"session state handed over: {e}")
+    state = LauncherInstanceState(time.monotonic(), session_state)
     log(f"session state {state.session_state.to_json()}")
     while True:
         # The broker first: claude connects to it when it starts, and is told of it only
@@ -2756,8 +2767,7 @@ try:
         log(f"ended ({action}), code {code} after {fmt_secs(ran)}")
         run = None
         if action == "restart launcher":
-            message("restarting the launcher, and claude with this conversation")
-            launcher_restart_args = args_for_same_session(state, args)
+            launcher_restart_args = continue_session(state, args, "the launcher, and claude")
             break
         if action == "quit":
             message("quit: stopping the other instances and closing the tmux session"
@@ -2767,8 +2777,7 @@ try:
             code = 0
             break
         if action == "restart":
-            message("restarting claude with this conversation")
-            args = args_for_same_session(state, args)
+            args = continue_session(state, args, "claude")
             continue
         if action == "new":
             message("restarting claude with a new conversation")
@@ -2782,8 +2791,7 @@ try:
             break
         next_args = wait_restart(code, ran, state, args)
         if next_args == "restart launcher":
-            message("restarting the launcher, and claude with this conversation")
-            launcher_restart_args = args_for_same_session(state, args)
+            launcher_restart_args = continue_session(state, args, "the launcher, and claude")
             break
         if next_args is None:
             message("quit")

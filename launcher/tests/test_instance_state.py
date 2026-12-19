@@ -556,12 +556,13 @@ def test_session_state_is_json_as_in_memory():
 
 
 @pytest.mark.parametrize("text", [
-    None, "", "{", "null", "[]", "1", '"x"', '{"unknown": 1}', '{"attention": "unknown"}',
+    "", "{", "null", "[]", "1", '"x"', '{"unknown": 1}', '{"attention": "unknown"}',
     '{"attention": []}', '{"autonomous_credit": "long"}', '{"autonomous_credit": {}}',
     '{"autonomous_credit": 1%s}' % ("0" * 400), "[" * 100000,
     '{"session_id": 1}', '{"session_id": "not an id"}'])
-def test_missing_or_unreadable_session_state_is_a_new_one(text):
-    assert SessionState.from_json(text) == SessionState()
+def test_unreadable_session_state(text):
+    with pytest.raises(ValueError):
+        SessionState.from_json(text)
 
 
 def test_session_state_without_a_field_has_its_default():

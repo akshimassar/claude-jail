@@ -80,3 +80,11 @@ def test_fails_without_the_socket(command, tmp_path):
     env |= {"PATH": PATH, "CLAUDE_LAUNCHER_SOCKET": str(tmp_path / "missing")}
     r = subprocess.run(["sh", "-c", command], env=env, input=b"{}", capture_output=True, timeout=10)
     assert r.returncode == 1 and r.stdout == b"" and b"No such file" in r.stderr
+
+
+@pytest.mark.parametrize("command", commands())
+def test_nothing_where_no_launcher_socket_is_meant_to_be(command):
+    env = {name: value for name, value in os.environ.items()
+           if name not in ("ORIGINAL_CLAUDE_CODE_PID", "CLAUDE_LAUNCHER_SOCKET")} | {"PATH": PATH}
+    r = subprocess.run(["sh", "-c", command], env=env, input=b"{}", capture_output=True, timeout=10)
+    assert (r.returncode, r.stdout, r.stderr) == (0, b"", b"")

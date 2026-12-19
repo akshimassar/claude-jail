@@ -17,6 +17,6 @@ while IFS= read -r target; do
 done < "$copy_files.list" || exit 1
 # This process becomes Original Claude Code. Its hooks and status line command (settings.json) call
 # the launcher (jail-bin/send-to-launcher) only when their parent is this process, so those of a claude
-# run inside it don't
-export ORIGINAL_CLAUDE_CODE_PID=$$
+# run inside it don't, also when it is run through this script (the variable is set already then)
+export ORIGINAL_CLAUDE_CODE_PID="${ORIGINAL_CLAUDE_CODE_PID-$$}"
 exec /opt/claude-code/bin/claude --model claude-opus-5-5 "$@"

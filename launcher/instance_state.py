@@ -153,9 +153,9 @@ class SessionState:
         return json.dumps(asdict(self))
 
     @classmethod
-    def from_json(cls, text: str | None) -> SessionState:
-        """The Session state that to_json gave as *text*; a new one when there is no text or it
-        can't be read (another version of the Launcher may have written it)."""
+    def from_json(cls, text: str) -> SessionState:
+        """The Session state that to_json gave as *text*. ValueError when it can't be read (another
+        version of the Launcher may have written it)."""
         try:
             state = cls(**json.loads(text))
             if state.attention is not None:
@@ -164,8 +164,8 @@ class SessionState:
                 state.autonomous_credit = float(state.autonomous_credit)
             if state.session_id is not None and not SESSION_ID_RE.fullmatch(state.session_id):
                 raise ValueError("not a session_id")
-        except (TypeError, ValueError, OverflowError, RecursionError):
-            return cls()
+        except (TypeError, ValueError, OverflowError, RecursionError) as e:
+            raise ValueError(f"not a Session state: {e}") from None
         return state
 
 

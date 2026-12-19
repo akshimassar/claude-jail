@@ -27,7 +27,8 @@ Options a launcher sets:
 | `set-titles-string` | session | the terminal title: the format `SESSION_LABEL` + `INSTANCE_FLAGS` |
 | `status-left` | session | the same format, in `[ ]` |
 
-The pane options are cleared when the launcher ends. The session options are set at its
+The pane options are cleared when the launcher ends; `@claude-icon` and
+`@claude-session-name` also at its start, as a killed launcher leaves them. The session options are set at its
 start, so the last launcher started sets them for all.
 
 What a launcher reads:

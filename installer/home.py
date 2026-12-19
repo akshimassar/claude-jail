@@ -26,7 +26,7 @@ from .core import header, say
 B, F, H = core.BIN_DIR, core.FJ_DIR, core.HOME
 SKILLS = H + "/.claude/skills"
 
-# name, destination dir, mode, installed name (None: name)
+# name, destination dir, mode, installed name (None: the last part of name)
 FILES = [
     ("claude-launcher", B, 0o755, "claude"),
     ("launcher/instance_state.py", H + "/.claude-jail/launcher", 0o644, "instance_state.py"),
