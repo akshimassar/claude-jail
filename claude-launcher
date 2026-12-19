@@ -89,22 +89,22 @@ moves to another session (its SessionStart hook tells, e.g. after /clear or /res
 starts a new one (n in the menu).
 
 Launcher socket: Claude Code reaches the launcher through a socket of this instance, /tmp/<jail
-name>.launcher.sock (outside TMPDIR, so the other instances' sandboxes do not see it; passed in
-as CLAUDE_LAUNCHER_SOCKET), with socat: one connection per call, which sends a JSON object and then
-ends its side. The hooks (settings.json, below) send their input and get no answer (socat -u). The
-status line command (settings.json statusLine) sends Claude Code's status JSON and prints the
+name>.launcher.sock (outside TMPDIR, so the other instances' sandboxes do not see it; passed in as
+CLAUDE_LAUNCHER_SOCKET), with jail-bin/call-launcher: one connection per call, which sends a JSON
+object and then ends its side. The hooks (settings.json, below) send their input and get no answer.
+The status line command (settings.json statusLine) sends Claude Code's status JSON and prints the
 answer, the status line (claude_status_line): [host] dir @ branch | model @ effort | ctx N%
 [usedk/totalk] | Week Nd N% (days until the weekly limit resets, its use), each part only when its
 data is there; the effort from the status, else effortLevel in ~/.claude/settings.json. The branch
 (detached: the commit's first 7 hex digits) comes from the git HEAD of the status's directory when
 it is within the working directory, else of the working directory: read from the files, not with
-git, as the sandbox can change the repository's configuration. A call that sends no JSON object gets
-no answer and is logged. Only the Original Claude Code the launcher runs may call: another claude,
-run by the agent in the sandbox, has the same settings and environment, so each command first
-compares its shell's parent, the claude it belongs to, with ORIGINAL_CLAUDE_CODE_PID, set by the
-jail wrapper. Where that isn't set (a sandbox started by a wrapper older than the settings), every
-claude's calls pass. Without a launcher (no socket), the hooks do nothing and the status line is
-empty.
+git, as the sandbox can change the repository's configuration. A call that sends no JSON object
+gets no answer and is logged. Only the Original Claude Code the launcher runs may call: another
+claude, run by the agent in the sandbox, has the same settings and environment, so each command
+passes its shell's parent, the claude it belongs to, to call-launcher, which compares it with
+ORIGINAL_CLAUDE_CODE_PID, set by the jail wrapper. Where that isn't set (a sandbox started by a
+wrapper older than the settings), every claude's calls pass. Without a launcher (no socket), the
+hooks do nothing and the status line is empty.
 
 Session name: the status JSON's session_name (Claude Code's: the --name or /rename name, else
 the title it generates; control characters and line separators left out) shows right-aligned at

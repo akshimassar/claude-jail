@@ -1,0 +1,13 @@
+#!/bin/sh
+# Sends the JSON input of a hook or of the status line command (settings.json) to the launcher's
+# socket, CLAUDE_LAUNCHER_SOCKET:
+#   call-launcher <claude's pid>            a hook: no answer
+#   call-launcher <claude's pid> --answer   the status line command: prints the launcher's answer
+# <claude's pid> is that of the claude that runs the command. It calls only for the one the
+# launcher runs (ORIGINAL_CLAUDE_CODE_PID, set by claude-jail-wrapper), not for a claude run inside
+# that one; without ORIGINAL_CLAUDE_CODE_PID (a sandbox started by an older wrapper), for any.
+[ "${ORIGINAL_CLAUDE_CODE_PID-$1}" = "$1" ] || exit 0
+case "$2" in
+  --answer) exec socat -t 2 - "UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET" ;;
+  *) exec socat -u - "UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET" ;;
+esac

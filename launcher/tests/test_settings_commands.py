@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
+# The commands find call-launcher in PATH, as in the sandbox
+PATH = f"{ROOT / 'jail-bin'}:{os.environ['PATH']}"
 SETTINGS = [ROOT / "settings.json", *ROOT.glob("[!.]*/settings.json")]
 
 
@@ -34,6 +36,7 @@ def called(tmp_path):
 
     def called(command, pid):
         env = {name: value for name, value in os.environ.items() if name != "ORIGINAL_CLAUDE_CODE_PID"}
+        env["PATH"] = PATH
         env["CLAUDE_LAUNCHER_SOCKET"] = str(tmp_path / "s")
         if pid is not None:
             env["ORIGINAL_CLAUDE_CODE_PID"] = str(pid)
