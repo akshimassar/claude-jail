@@ -38,7 +38,7 @@ SKILLS = ["debug-in-steps", "brief-report", "human-readable", "structured-change
           "intermediate-self-review", "independent-review", "self-improvement-review",
           "self-improvement-note", "reasoning-note", "autonomous-change", "deep-research", "pdf",
           "session-title", "layered-architecture", "ubiquitous-language",
-          "architecture-review"]
+          "architecture-review", "independent-reviewer-rules"]
 REVIEW_FILES = ["extract.py", "find.js", "draft.js", "turns.py", "merge.py", "diffs.py", "applied.py"]
 
 # The Arch packages the desktop part needs (see packages.py)
