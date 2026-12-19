@@ -33,9 +33,12 @@ The project is the repository the diff command names; read anything in it. Its `
 4. Remove the copies once they finish.
 
 Do not change any files in the project. Report:
-1. All Findings from the satellites' reports, with duplicates merged, each with its type.
-2. Each Defect's frequency and consequence, re-evaluated with what you know beyond the
-   satellites' readable files; where that lowers the severity, say why.
+1. An overview: a list of all Findings from the satellites' reports, with duplicates merged. The
+   Defects come first, the most severe at the top, each in brief: what is wrong, its type,
+   frequency, consequence and severity, re-evaluated with what you know beyond the satellites'
+   readable files. Then the Suggestions.
+2. The details of each Finding that needs them, under its number in the overview; where the
+   re-evaluation lowers a Defect's severity, say why.
 3. The answers to the questions in the requirements.
 4. A verdict, APPROVE or REJECT, judged by the severity of the Defects. With REJECT, name the
    Defects that caused it.
