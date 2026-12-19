@@ -112,6 +112,301 @@
             "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\""
           }
         ]
+      },
+      {
+        "matcher": "^(?!AskUserQuestion$)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "Setup": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "UserPromptExpansion": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "MessageDisplay": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "TaskCreated": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "TaskCompleted": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "TeammateIdle": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "InstructionsLoaded": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "ConfigChange": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "CwdChanged": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "DirectoryAdded": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "FileChanged": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PreModelSwitch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PostModelSwitch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "Elicitation": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "ElicitationResult": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\""
+          }
+        ]
       }
     ]
   }

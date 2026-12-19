@@ -113,10 +113,13 @@ order, indented under the labels: the number as a key and the instance's name (c
 MENU_NAME_MAX cells; "(no name)" without one); this one plain, not as a key, its name in square
 brackets; or "(not running)", the whole row dimmed.
 
-Pending review: Claude Code hooks (settings.json: Stop, StopFailure, PermissionRequest,
-PreToolUse for AskUserQuestion, and UserPromptSubmit for the QUIET rule above) send their JSON
-input to the launcher socket (above). Each is logged (the reply text, last_assistant_message,
-and the prompt as REDACTED), and the instance's icon becomes the last event's (PENDING_ICONS: 💡
+Hooks: settings.json has a hook for each hook event Claude Code 2.1.299 knows (but
+WorktreeCreate and WorktreeRemove, whose hook replaces git's work), which sends its JSON input
+to the launcher socket (above); each is logged (REDACTED_FIELDS as REDACTED: content such as
+the reply text, prompts and tool calls' input and output). The hooks only logged are async; Stop,
+StopFailure, PermissionRequest, PreToolUse for AskUserQuestion and UserPromptSubmit (the QUIET
+rule above) are not, nor is SessionEnd, as claude may exit before an async hook runs.
+Pending review: the instance's icon becomes the last hook event's (PENDING_ICONS: 💡
 claude finished, ❗ the turn ended on an API error, ❓ it asks for permission or asks a question;
 not for a question from an agent, with agent_id, such as the hidden one that suggests the next
 prompt) until a key is passed on to claude or Ctrl-R marks it as read. Stop's 💡 and
@@ -883,8 +886,12 @@ def log(msg):
         pass
 
 
-# Hook input fields left out of the log: claude's reply text, the prompt
-REDACTED_FIELDS = {"last_assistant_message", "prompt"}
+# Hook input fields left out of the log, at any depth: claude's reply text, prompts, tool calls'
+# input and output, error text (a failed tool's output), compaction instructions and summary,
+# slash command arguments, the user's answers to an MCP server
+REDACTED_FIELDS = {"last_assistant_message", "delta", "prompt", "tool_input", "tool_response",
+                   "error", "custom_instructions", "compact_summary", "command_args",
+                   "content"}
 
 
 # Escape sequences in claude's output: CSI, OSC (its text after the first ;), other ESC x
@@ -907,11 +914,22 @@ def mask_bytes(data):
     return bytes(out)
 
 
+def redacted(value):
+    """*value* with the REDACTED_FIELDS of its objects, at any depth, as REDACTED."""
+    if isinstance(value, dict):
+        return {k: "REDACTED" if k in REDACTED_FIELDS else redacted(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redacted(v) for v in value]
+    return value
+
+
 def redact_hook(data):
-    """A hook's JSON input *data* for the log, on one line, with claude's reply text and the
-    prompt left out."""
-    return json.dumps({**data, **{k: "REDACTED" for k in REDACTED_FIELDS & data.keys()}},
-                      separators=(",", ":"), ensure_ascii=False)
+    """A hook's JSON input *data* for the log, on one line, with the REDACTED_FIELDS left
+    out; only its event when it is nested too deep for that."""
+    try:
+        return json.dumps(redacted(data), separators=(",", ":"), ensure_ascii=False)
+    except RecursionError:
+        return f"{data.get('hook_event_name')!r} (nested too deep to log)"
 
 
 # A call on the launcher socket longer than this is dropped
