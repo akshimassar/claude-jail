@@ -1,4 +1,4 @@
-"""Tests of the commands in settings.json (each setup's) through which Original Claude Code calls
+"""Tests of the commands in settings.json (each host's) through which Original Claude Code calls
 the Launcher: the Hooks and the Status line. Here this process is the claude that runs them."""
 import json
 import os
@@ -12,7 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 # The commands find send-to-launcher in PATH, as in the sandbox
 PATH = f"{ROOT / 'jail-bin'}:{os.environ['PATH']}"
-SETTINGS = [ROOT / "settings.json", *ROOT.glob("[!.]*/settings.json")]
+SETTINGS = sorted(ROOT.glob("hosts/*/settings.json"))
 
 
 def commands():

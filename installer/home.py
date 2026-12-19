@@ -19,37 +19,40 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+from pathlib import Path
 
 from . import broker, core, desktop, files, launchers, packages, settings
 from .core import header, say
 
 B, F, H = core.BIN_DIR, core.FJ_DIR, core.HOME
 SKILLS = H + "/.claude/skills"
+# What only this host gets
+LOCALHOST = "hosts/localhost"
 
 # name, destination dir, mode, installed name (None: the last part of name)
 FILES = [
     ("claude-launcher", B, 0o755, "claude"),
     ("launcher/instance_state.py", H + "/.claude-jail/launcher", 0o644, "instance_state.py"),
     ("claude-jail-wrapper", B, 0o755, "claude-bin"),
-    ("launcher.yaml", H + "/.claude-jail", 0o644, None),
+    (LOCALHOST + "/launcher.yaml", H + "/.claude-jail", 0o644, None),
     ("jail-bin/xclip-standin", H + "/.claude-jail/bin", 0o755, "xclip"),
     ("jail-bin/send-to-launcher", H + "/.claude-jail/bin", 0o755, None),
     ("claude-freeze", B, 0o755, None),
-    ("hass-curl", B, 0o755, None),
-    ("hass-grafana-curl", B, 0o755, None),
-    ("hass-sync", B, 0o755, None),
-    ("curl-bambulab", B, 0o755, None),
-    ("planka-curl", B, 0o755, None),
+    (LOCALHOST + "/hass-curl", B, 0o755, None),
+    (LOCALHOST + "/hass-grafana-curl", B, 0o755, None),
+    (LOCALHOST + "/hass-sync", B, 0o755, None),
+    (LOCALHOST + "/curl-bambulab", B, 0o755, None),
+    (LOCALHOST + "/planka-curl", B, 0o755, None),
     ("claude-share", B, 0o755, None),
     ("claude-access", B, 0o755, None),
-    ("claude.profile.in", F, 0o644, "claude.profile"),
-    ("non-local.net", F, 0o644, None),
-    ("non-local-and-ha.net.in", F, 0o644, "non-local-and-ha.net"),
-    ("non-local6.net", F, 0o644, None),
-    ("dynamic-hosts", H + "/.config/claude-access", 0o644, None),
+    (LOCALHOST + "/claude.profile.in", F, 0o644, "claude.profile"),
+    (LOCALHOST + "/non-local.net", F, 0o644, None),
+    (LOCALHOST + "/non-local-and-ha.net.in", F, 0o644, "non-local-and-ha.net"),
+    (LOCALHOST + "/non-local6.net", F, 0o644, None),
+    (LOCALHOST + "/dynamic-hosts", H + "/.config/claude-access", 0o644, None),
 ] + broker.FILES + [
     ("CLAUDE.global.md", H + "/.claude", 0o644, "CLAUDE.md"),
-    ("CLAUDE.host.md", H + "/.claude", 0o644, None),
+    (LOCALHOST + "/CLAUDE.host.md", H + "/.claude", 0o644, None),
     ("grafana-dashboard-rules.md", H + "/.claude", 0o644, None),
 ] + [
     (f"skills/{s}/SKILL.md", f"{SKILLS}/{s}", 0o644, "SKILL.md") for s in desktop.SKILLS
@@ -83,14 +86,13 @@ OBSOLETE = [
 ]
 
 
-def prepare(repo, tree, table, quiet):
-    """Render the templates in TREE. Errors are shown unless QUIET (for the tree as last
+def prepare(repo, tree, quiet):
+    """Render the templates in TREE, wherever they are in it. Errors are shown unless QUIET (for the tree as last
     installed)."""
     err = subprocess.DEVNULL if quiet else None
-    for name, *_ in table:
-        if name.endswith(".in"):
-            subprocess.run([f"{tree}/render-template", "--hosts-cache", f"{repo}/hosts-cache.ini",
-                            f"{tree}/{name}", f"{tree}/{name[:-3]}"], stderr=err)
+    for template in sorted(Path(tree).rglob("*.in")):
+        subprocess.run([f"{tree}/render-template", "--hosts-cache", f"{repo}/hosts-cache.ini",
+                        str(template), str(template)[:-3]], stderr=err)
 
 
 def record(repo, tree):
@@ -113,9 +115,9 @@ def main(repo, tree):
     if not packages.ensure(packages.combine(packages.CLAUDE_CODE, desktop.PACKAGES)):
         return 1
     table = FILES + desktop.FILES
-    prepare(repo, tree, table, quiet=False)
-    rules = [f"{tree}/{f}" for f in ("automode.json", "permissions.json", "settings.json")
-             if os.path.isfile(f"{tree}/{f}")]
+    prepare(repo, tree, quiet=False)
+    rules = [f"{tree}/{LOCALHOST}/{f}" for f in ("automode.json", "permissions.json", "settings.json")
+             if os.path.isfile(f"{tree}/{LOCALHOST}/{f}")]
     with tempfile.TemporaryDirectory() as tmp:
         # The tree as last installed, to tell the files updated since then from those changed
         # outside the repo; without it, every file that differs counts as updated.
@@ -123,7 +125,7 @@ def main(repo, tree):
         if from_:
             old = f"{tmp}/old"
             core.extract(tree, from_, old)
-            prepare(repo, old, table, quiet=True)
+            prepare(repo, old, quiet=True)
 
         def ask_phase():
             plan = core.Plan()

@@ -6,11 +6,27 @@ Sources of the sandbox Claude runs in (the environment itself is described in th
 This repository is the central source the global "managed centrally" rule refers to; an agent
 working here is the separate agent that maintains it, so it edits these sources directly
 instead of proposing changes.
-- Home setup in `./`: claude-launcher (the launcher, installed as claude), claude-jail-wrapper (starts Claude Code inside the jail, installed as claude-bin), launcher.yaml (the launcher's settings: which parts of the host the sandbox has access to, files copied in or shared and env; read at its start from ~/.claude-jail/launcher.yaml, which no sandbox has access to; home's is empty), claude-freeze, hass-curl, hass-sync, curl-bambulab, planka-curl, render-template (fills in the .in templates at install, variables from template-options.ini, addresses last looked up cached in the untracked hosts-cache.ini), claude-access
-  (dynamic access: fills the DYNAMIC_ALLOW chain from dynamic-hosts, empty at home), claude-share,
-  jail-bin/ (utilities only the jail uses, installed to ~/.claude-jail/bin, read-only in the jail and first in its PATH via claude-bin; xclip-standin, installed as xclip: outputs the image the launcher saves on Ctrl-V; send-to-launcher: sends the input of the hooks and of the status line command in settings.json to the launcher's socket), claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), CLAUDE.global.md and CLAUDE.host.md (see below), grafana-dashboard-rules.md (installed to ~/.claude), installer/ (the Python package the installers run, see its __init__.py; tests: `python3 -m pytest installer/tests`), the settings (automode.json: auto mode
+- Shared by the hosts, in the root: claude-launcher (the launcher, installed as claude),
+  claude-jail-wrapper (starts Claude Code inside the jail, installed as claude-bin),
+  claude-freeze, claude-share, claude-access (dynamic access: fills the DYNAMIC_ALLOW chain from
+  the host's dynamic-hosts), render-template (fills in the .in templates at install, variables
+  from template-options.ini next to the template, addresses last looked up cached in the
+  untracked hosts-cache.ini), jail-bin/ (utilities only the jail uses, installed to
+  ~/.claude-jail/bin, read-only in the jail and first in its PATH via claude-bin; xclip-standin,
+  installed as xclip: outputs the image the launcher saves on Ctrl-V; send-to-launcher: sends the
+  input of the hooks and of the status line command in settings.json to the launcher's socket),
+  CLAUDE.global.md (see below), grafana-dashboard-rules.md (installed to ~/.claude), installer/
+  (the Python package the installers run, see its __init__.py; tests:
+  `python3 -m pytest installer/tests`).
+- For one host only, in `hosts/<host>/`: localhost is the host install-claude.sh is started on,
+  any other is named as in the ssh config. Each has its launcher.yaml (the launcher's settings:
+  which parts of the host the sandbox has access to, files copied in or shared and env; read at
+  its start from ~/.claude-jail/launcher.yaml, which no sandbox has access to), dynamic-hosts,
+  firejail profile, network filters, CLAUDE.host.md and the settings (automode.json: auto mode
   classifier sections, permissions.json: permission rules, settings.json: other settings, all
   merged into ~/.claude/settings.json).
+- `hosts/localhost/` also has hass-curl, hass-grafana-curl, hass-sync, curl-bambulab and
+  planka-curl; claude.profile.in and non-local-and-ha.net.in are templates.
 - The launcher's module in `launcher/`: instance_state.py, the state of a launcher instance (the
   agent and user phases, the session state) and the rules that decide from it when to freeze
   the sandbox. It knows nothing of the terminal, tmux, systemd or file descriptors:
@@ -19,9 +35,9 @@ instead of proposing changes.
   installers). Tests: `python3 -m pytest launcher/tests` (also of the commands in settings.json that
   call the launcher); what claude-launcher does with it is checked by hand.
 - Global instructions: `CLAUDE.global.md`, installed as ~/.claude/CLAUDE.md, the same in
-  every setup: the rules, then under "# Environment" what is true in every launcher's sandbox,
-  ending with an @import of ~/.claude/CLAUDE.host.md. Each setup has its own `CLAUDE.host.md`
-  (home: `./`, the desktop app: `desktop/`), installed next to it, with what differs by host.
+  every sandbox: the rules, then under "# Environment" what is true in every launcher's sandbox,
+  ending with an @import of ~/.claude/CLAUDE.host.md. Each host has its own `CLAUDE.host.md`,
+  and so does the desktop app (in `desktop/`), installed next to it, with what differs by host.
 - Access broker in `access-broker/`: the MCP server on the host through which the agent asks for
   access to what is outside the sandbox, and the user approves it in a dialog box the launcher draws over
   claude's screen. SPEC.md has the Brief of the whole and the Spec of each part built so far;
@@ -56,11 +72,13 @@ instead of proposing changes.
   to those rules is made in this file too, without asking.
 - What the skills and the agents for making and reviewing changes have to achieve: `skills/SPEC.md`,
   not installed.
-- Skills in `skills/<name>/SKILL.md` (with any files of their own next to it).
-  Each skill file is listed by hand in SKILLS (or REVIEW_FILES, or as an entry of its own in FILES) of installer/desktop.py, which FILES of installer/home.py uses too (the desktop installer copies them and the independent-reviewer agents into the app's own ~/.claude).
-- Skills of the home setup only in `home-skills/<name>/SKILL.md`, listed in FILES of
+- Skills in `skills/<name>/SKILL.md` (with any files of their own next to it), for every host.
+  Each skill file is listed by hand in SKILLS (or REVIEW_FILES, or as an entry of its own in
+  FILES) of installer/desktop.py, which FILES of installer/home.py uses too (the desktop
+  installer copies them and the independent-reviewer agents into the app's own ~/.claude).
+- Skills of localhost only in `home-skills/<name>/SKILL.md`, listed in FILES of
   installer/home.py: bambulab-printers, planka, home-assistant. Each contains the helper usage
-  and details of one system; the home CLAUDE.host.md contains only the limits on using it (its
+  and details of one system; its CLAUDE.host.md contains only the limits on using it (its
   "# Printers, Planka, Home Assistant") and names the skill.
 - Agents in `agents/<name>.md`, installed to ~/.claude/agents by the home install-claude.sh
   (hass-reviewer: reviews commits in the HA config clone, whose CLAUDE.md says when; the
@@ -84,7 +102,7 @@ instead of proposing changes.
   The installer installs from a fresh clone of the last commit on `main` (whichever branch is
   checked out), so changes must be committed there before the user installs; uncommitted
   edits are not installed. It then sets the local branch `installed` (never pushed) to the
-  commit it installed from.
+  commit it installed from (localhost only).
 - Commit a small change right away, without asking. Make a large change in a git worktree;
   the user explicitly says when to fast-forward `main`. If a small change belongs to a
   previous commit that hasn't been installed or published, fix up that commit; rebasing

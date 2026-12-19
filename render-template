@@ -3,7 +3,7 @@
 Render a Jinja2 template for install-claude.sh. The template gets one function, ip("<host>"):
 the host's IPv4 address, looked up here (getaddrinfo, so mDNS for .local names; a host that gives
 no answer within LOOKUP_TIMEOUT seconds counts as not resolving), and the values of the [options]
-section in template-options.ini (next to this script) as variables.
+section in template-options.ini (next to the template) as variables.
 With --hosts-cache, each address looked up is saved to that file (INI, a section per host with
 address and the date resolved), and a host that does not resolve gets its saved address, with a
 warning on stderr (e.g. a printer that is switched off).
@@ -118,7 +118,7 @@ args = args.parse_args()
 cache = HostsCache(args.hosts_cache) if args.hosts_cache else None
 env = SandboxedEnvironment(undefined=StrictUndefined, keep_trailing_newline=True,
                            autoescape=False)
-env.globals.update(options(Path(__file__).resolve().parent / "template-options.ini"))
+env.globals.update(options(Path(args.template).resolve().parent / "template-options.ini"))
 env.globals["ip"] = lambda host: ip(host, cache)
 with open(args.template) as f:
     text = env.from_string(f.read()).render()

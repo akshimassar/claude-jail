@@ -1,6 +1,6 @@
 """The access broker (access-broker/ in the sources): its package access_broker, installed to
-~/.claude-jail/access-broker, where the launcher imports it from. The installers install
-FILES."""
+~/.claude-jail/access-broker, where the launcher imports it from. The installer of
+each host installs FILES."""
 from __future__ import annotations
 
 from . import core

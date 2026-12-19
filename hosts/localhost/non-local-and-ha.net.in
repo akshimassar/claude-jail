@@ -34,7 +34,7 @@
 -A OUTPUT -p tcp -d {{ ip("x1c.local") }} --dport 1024:65535 -j ACCEPT
 
 # Hosts on changing addresses: claude-access dynamic (run on the host) fills this chain in the
-# running sandbox from dynamic-hosts. Must precede the rejects.
+# running sandbox from dynamic-hosts (empty at home). Must precede the rejects.
 -A OUTPUT -j DYNAMIC_ALLOW
 
 # Block local/reserved destinations outright
