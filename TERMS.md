@@ -65,11 +65,22 @@ Things:
 - **Approval menu**: the part of the **Launcher menu** where the user allows or refuses a
   request of the **Access broker**.
   - Avoid: dialog box, box, approval box
-- **Autonomous mode**: a **Launcher instance**'s mode in which the **Agent** works without
-  the user for a given time.
+- **Agent phase**: what the **Agent** is doing, as far as the **Launcher** can tell:
+  starting, idle or thinking.
+  - Avoid: state, turn, working
+- **User phase**: what the user is doing, as far as the **Launcher** can tell: inputting,
+  waiting or away.
+  - Avoid: state
+- **Grace period**: how long the **Sandbox** runs after the last **Hook** that told of an
+  idle **Agent** before it may be frozen.
+- **Session state**: what the **Launcher** keeps of a **Session** over a **Restart**: the
+  **Attention** and **Autonomous mode**.
+- **Autonomous mode**: a **Session**'s mode in which the **Agent** works without the user
+  for a given time.
   - Avoid: autonomous mode for the skill (that is the autonomous skill)
-- **Attention icon**: a **Launcher instance**'s mark in the terminal title that the
-  **Agent** waits for the user, and why.
+- **Attention**: the reason the **Agent** waits for the user.
+- **Attention icon**: a **Launcher instance**'s mark in the terminal title that shows the
+  **Attention**.
   - Avoid: pending-review icon
 
 Actions:
