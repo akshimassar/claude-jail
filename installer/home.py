@@ -33,7 +33,7 @@ FILES = [
     ("claude-jail-wrapper", B, 0o755, "claude-bin"),
     ("launcher.yaml", H + "/.claude-jail", 0o644, None),
     ("jail-bin/xclip-standin", H + "/.claude-jail/bin", 0o755, "xclip"),
-    ("jail-bin/call-launcher", H + "/.claude-jail/bin", 0o755, None),
+    ("jail-bin/send-to-launcher", H + "/.claude-jail/bin", 0o755, None),
     ("claude-freeze", B, 0o755, None),
     ("hass-curl", B, 0o755, None),
     ("hass-grafana-curl", B, 0o755, None),

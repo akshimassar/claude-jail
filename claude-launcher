@@ -90,7 +90,7 @@ starts a new one (n in the menu).
 
 Launcher socket: Claude Code reaches the launcher through a socket of this instance, /tmp/<jail
 name>.launcher.sock (outside TMPDIR, so the other instances' sandboxes do not see it; passed in as
-CLAUDE_LAUNCHER_SOCKET), with jail-bin/call-launcher: one connection per call, which sends a JSON
+CLAUDE_LAUNCHER_SOCKET), with jail-bin/send-to-launcher: one connection per call, which sends a JSON
 object and then ends its side. The hooks (settings.json, below) send their input and get no answer.
 The status line command (settings.json statusLine) sends Claude Code's status JSON and prints the
 answer, the status line (claude_status_line): [host] dir @ branch | model @ effort | ctx N%
@@ -101,10 +101,10 @@ it is within the working directory, else of the working directory: read from the
 git, as the sandbox can change the repository's configuration. A call that sends no JSON object
 gets no answer and is logged. Only the Original Claude Code the launcher runs may call: another
 claude, run by the agent in the sandbox, has the same settings and environment, so each command
-passes its shell's parent, the claude it belongs to, to call-launcher, which compares it with
+passes its shell's parent, the claude it belongs to, to send-to-launcher, which compares it with
 ORIGINAL_CLAUDE_CODE_PID, set by the jail wrapper. Where that isn't set (a sandbox started by a
-wrapper older than the settings), every claude's calls pass. Without a launcher (no socket), the
-hooks do nothing and the status line is empty.
+wrapper older than the settings), every claude's calls pass. Without the socket the
+commands fail, so that the error is seen.
 
 Session name: the status JSON's session_name (Claude Code's: the --name or /rename name, else
 the title it generates; control characters and line separators left out) shows right-aligned at

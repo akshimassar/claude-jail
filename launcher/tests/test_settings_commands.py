@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-# The commands find call-launcher in PATH, as in the sandbox
+# The commands find send-to-launcher in PATH, as in the sandbox
 PATH = f"{ROOT / 'jail-bin'}:{os.environ['PATH']}"
 SETTINGS = [ROOT / "settings.json", *ROOT.glob("[!.]*/settings.json")]
 
@@ -75,7 +75,8 @@ def test_calls_pass_without_the_pid(called, command):
 
 
 @pytest.mark.parametrize("command", commands())
-def test_nothing_without_a_launcher(command):
-    env = {name: value for name, value in os.environ.items() if name != "CLAUDE_LAUNCHER_SOCKET"}
+def test_fails_without_the_socket(command, tmp_path):
+    env = {name: value for name, value in os.environ.items() if name != "ORIGINAL_CLAUDE_CODE_PID"}
+    env |= {"PATH": PATH, "CLAUDE_LAUNCHER_SOCKET": str(tmp_path / "missing")}
     r = subprocess.run(["sh", "-c", command], env=env, input=b"{}", capture_output=True, timeout=10)
-    assert (r.returncode, r.stdout, r.stderr) == (0, b"", b"")
+    assert r.returncode == 1 and r.stdout == b"" and b"No such file" in r.stderr
