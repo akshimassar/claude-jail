@@ -60,8 +60,8 @@ pass-through, and checking the status code in place is acceptable.
    too. The mechanism alone then no longer explains the behaviour: one has to know the
    exceptions as well.
 7. **Duplicated knowledge**: the same decision or format is written in several places, so
-   changing it means changing all of them. Similar code is not a duplicate if one place
-   could change while the other stays as it is.
+   changing it means changing all of them. Similar code is not a duplicate if the versions
+   may intentionally diverge.
 8. **Symptom patched**: a fix in a higher Layer for a cause that arises in a lower one.
 9. **Compensating change**: a change that needs another change in an unrelated place.
 10. **Unneeded part**: a Layer whose abstraction is not justified (item 5 of "What makes the
