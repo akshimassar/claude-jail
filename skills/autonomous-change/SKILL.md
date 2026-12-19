@@ -22,8 +22,14 @@ clarifications, decisions, approvals.
 ## Step 2: Interview
 
 Interview the user until you share an understanding of the change and of the reasons behind
-it, deep enough to represent the user at each of those points. Write it up as the *mandate*
-and get the user's agreement; after this, don't stop for the user again.
+it, deep enough to represent the user at each of those points. Settle with the user in
+particular:
+1. the Terms the change needs, as the skill `ubiquitous-language` describes;
+2. its architecture, as the skill `layered-architecture` describes: the Layers involved,
+   where the change belongs, and what is to be restructured.
+
+Write it all up as the *mandate* and get the user's agreement; after this, don't stop for the
+user again.
 
 ## Step 3: Run
 
