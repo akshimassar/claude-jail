@@ -3,7 +3,7 @@
 What the skills (`skills/`) and the agents (`agents/`) for making and reviewing changes have to
 achieve. How they do it is described in their own files.
 
-## Reviewing a change
+## Independent review
 
 1. **Independence**: a review is not influenced by the author of the change, from the choice
    of what to look at to the verdict.
@@ -27,5 +27,5 @@ achieve. How they do it is described in their own files.
 
 1. **Instructions**: they are short, rely on the agent's judgment, don't contradict each other,
    and say each thing in one place.
-2. **Setups**: everything works in each setup it is installed in, and the project's description
-   of itself matches the result.
+2. **Hosts and Application types**: everything works on each Host and in each Application type
+   it is installed in, and the project's description of itself matches the result.
