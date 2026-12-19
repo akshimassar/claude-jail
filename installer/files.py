@@ -1,6 +1,7 @@
 """The files of a table, sorted against the tree as last installed and asked about.
 
-A table entry is (name, destination dir, mode, installed name or None for name). A name ending
+A table entry is (name, destination dir, mode, installed name); None as the installed name: the
+last part of name, without the directories before it. A name ending
 in .in is a template the caller has rendered: its rendered copy (the name without .in) is
 installed; when that is missing (the render failed), the file is skipped.
 OLD is the same tree as of commit FROM, the one installed last (rendered alike), and TREE a git
@@ -79,7 +80,7 @@ def sort(table, tree, old=None, from_=None):
     updated, changed = [], []
     for name, directory, mode, dest in table:
         src = f"{tree}/{strip_in(name)}"
-        dst = f"{directory}/{dest or name}"
+        dst = f"{directory}/{dest or os.path.basename(name)}"
         if not os.path.isfile(src):
             if not name.endswith(".in"):
                 raise RuntimeError(f"Missing {src}")

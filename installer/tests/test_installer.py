@@ -163,6 +163,13 @@ def test_without_old_tree_all_differing_are_updated(repo):
     assert changed == []
 
 
+def test_installed_without_the_source_directories(tmp_path):
+    (tmp_path / "tree/sub").mkdir(parents=True)
+    (tmp_path / "tree/sub/tool").write_text("x")
+    updated, _, _ = files.sort([("sub/tool", str(tmp_path / "bin"), 0o755, None)], tmp_path / "tree")
+    assert [f.dst for f in updated] == [str(tmp_path / "bin/tool")]
+
+
 def test_unrendered_template_skipped(tmp_path):
     updated, changed, _ = files.sort([("x.in", str(tmp_path / "dst"), 0o644, "x")], tmp_path)
     assert updated == changed == []
