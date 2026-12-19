@@ -80,6 +80,8 @@ pass-through, and checking the status code in place is acceptable.
 5. Would a likely change in requirements need changes in one Layer only?
 6. Does any Layer only forward calls? Does any Actor work on two levels?
 7. Where does the problem arise, and is it fixed in that Layer?
+8. Is there a Layer, feature, option or parameter that nothing needs yet?
+9. Is any decision or format written in more than one place?
 
 ## When there is no clean option
 
