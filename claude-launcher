@@ -82,9 +82,10 @@ a in the menu again (the menu closes after the digit, and after a that turns it 
 IDLE becomes the credit left and QUIET becomes AUTONOMOUS_QUIET, the menu shows the credit left,
 and the instance's icon is "⏰" (while frozen, the usual one).
 A submitted prompt (UserPromptSubmit hook, below) turns QUIET off until the next freeze, by any
-rule, or until Esc or Ctrl-C is passed on to claude (an interrupt runs no hook): a turn may run
-without output for long (a subagent, a long command, a permission prompt from a subagent), and a
-Stop whose freeze does not come (below) means something is still running. IDLE still applies.
+rule, or until Esc or Ctrl-C is passed on to claude (the launcher acts on no hook for an
+interrupt): a turn may run without output for long (a subagent, a long command, a permission
+prompt from a subagent), and a Stop whose freeze does not come (below) means something is still
+running. IDLE still applies.
 
 Launcher socket: Claude Code reaches the launcher through a socket of this instance, /tmp/<jail
 name>.launcher.sock (outside TMPDIR, so the other instances' sandboxes do not see it; passed in
@@ -113,12 +114,14 @@ order, indented under the labels: the number as a key and the instance's name (c
 MENU_NAME_MAX cells; "(no name)" without one); this one plain, not as a key, its name in square
 brackets; or "(not running)", the whole row dimmed.
 
-Hooks: settings.json has a hook for each hook event Claude Code 2.1.299 knows (but
-WorktreeCreate and WorktreeRemove, whose hook replaces git's work), which sends its JSON input
-to the launcher socket (above); each is logged (REDACTED_FIELDS as REDACTED: content such as
-the reply text, prompts and tool calls' input and output). The hooks only logged are async; Stop,
-StopFailure, PermissionRequest, PreToolUse for AskUserQuestion and UserPromptSubmit (the QUIET
-rule above) are not, nor is SessionEnd, as claude may exit before an async hook runs.
+Hooks: settings.json has a hook for each Claude Code hook event (but WorktreeCreate and
+WorktreeRemove, whose hook replaces git's work; PreSkillShellCommand and Interrupt are newer than
+Claude Code 2.1.299, which warns of them at start), which sends its JSON input to the launcher
+socket (above); each is logged (REDACTED_FIELDS as REDACTED: content such as the reply text,
+prompts and tool calls' input and output). The hooks only logged are async; Stop, StopFailure,
+PermissionRequest, PreToolUse for AskUserQuestion and UserPromptSubmit (the QUIET rule above)
+are not, nor are SessionEnd (claude may exit before an async hook runs), PreSkillShellCommand
+(the docs ask for a hook that isn't) and Interrupt (async is ignored).
 Pending review: the instance's icon becomes the last hook event's (PENDING_ICONS: 💡
 claude finished, ❗ the turn ended on an API error, ❓ it asks for permission or asks a question;
 not for a question from an agent, with agent_id, such as the hidden one that suggests the next

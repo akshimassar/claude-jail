@@ -408,6 +408,26 @@
           }
         ]
       }
+    ],
+    "PreSkillShellCommand": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\""
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\""
+          }
+        ]
+      }
     ]
   }
 }
