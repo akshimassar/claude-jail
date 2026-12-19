@@ -15,8 +15,9 @@ from instance_state import (AWAY_AFTER, GRACE_PERIOD, NO_INPUT_LIMIT,  # noqa: E
 
 START = 1000.0
 HOUR = 3600
-RUNNING_TASK = {"background_tasks": [{"id": "1", "status": "completed"},
-                                     {"id": "2", "status": "running"}]}
+TASKS = {"background_tasks": [{"id": "1", "type": "subagent", "status": "running"},
+                              {"id": "2", "type": "shell", "status": "running"}]}
+NO_TASKS = {"background_tasks": []}
 SUBAGENT = {"agent_id": "a1"}
 
 
@@ -77,24 +78,12 @@ def test_end_of_turn_is_idle(state, event):
     assert agent_phase(state) == (AgentPhase.IDLE, START + 5)
 
 
-def test_stop_with_background_task_running_stays_thinking(state):
-    thinking(state)
-    hook(state, "Stop", START + 5, **RUNNING_TASK)
-    assert agent_phase(state) == (AgentPhase.THINKING, START + 5)
-    assert state.session_state.attention is None
-
-
-def test_stop_with_background_task_running_means_thinking(state):
-    idle(state)  # an unannounced turn: the phase is idle all through it
-    hook(state, "Stop", START + 5, **RUNNING_TASK)
-    assert state.original_claude_code.phase == AgentPhase.THINKING
-    assert state.session_state.attention is None
-
-
-def test_stop_with_finished_background_tasks_is_idle(state):
-    thinking(state)
-    hook(state, "Stop", background_tasks=[{"id": "1", "status": "completed"}])
-    assert state.original_claude_code.phase == AgentPhase.IDLE
+@pytest.mark.parametrize("before", [thinking, idle])
+def test_stop_is_idle_also_with_background_tasks(state, before):
+    before(state)
+    hook(state, "Stop", START + 5, **TASKS)
+    assert agent_phase(state) == (AgentPhase.IDLE, START + 5)
+    assert state.session_state.attention == Attention.FINISHED
 
 
 def test_manual_compaction(state):
@@ -152,6 +141,46 @@ def test_trigger_and_its_time_are_of_the_last_hook_that_tells_of_a_phase(state):
     hook(state, "PostToolUse", START + 12)  # tells of no phase
     assert agent_phase(state) == (AgentPhase.THINKING, START + 9)
     assert state.original_claude_code.last_phase_trigger == call
+
+
+# --- background tasks -----------------------------------------------------------
+
+def background_tasks(state):
+    run = state.original_claude_code
+    return run.background_tasks, run.background_tasks_time
+
+
+def test_background_tasks_as_last_listed(state):
+    assert background_tasks(state) == ([], None)
+    hook(state, "Stop", START + 1, **TASKS)
+    assert background_tasks(state) == (TASKS["background_tasks"], START + 1)
+    hook(state, "Stop", START + 2, **TASKS)  # the same ones
+    assert background_tasks(state) == (TASKS["background_tasks"], START + 1)
+    hook(state, "Stop", START + 3, **NO_TASKS)
+    assert background_tasks(state) == ([], START + 3)
+
+
+def test_background_tasks_listed_by_the_hook_of_another_agent(state):
+    idle(state)
+    hook(state, "SubagentStop", START + 1, **TASKS, **SUBAGENT)
+    assert background_tasks(state) == (TASKS["background_tasks"], START + 1)
+    assert agent_phase(state) == (AgentPhase.IDLE, START)
+
+
+@pytest.mark.parametrize("event, data", [
+    ("UserPromptSubmit", {}), ("Interrupt", {}), ("StopFailure", {}),
+    ("PreCompact", {"trigger": "manual"}), ("PostCompact", {"trigger": "manual"}),
+    ("Stop", {"background_tasks": None}), ("Stop", {"session_crons": [{"id": "c"}]})])
+def test_background_tasks_kept_when_not_listed(state, event, data):
+    hook(state, "Stop", START + 1, **TASKS)
+    hook(state, event, START + 2, **data)
+    assert background_tasks(state) == (TASKS["background_tasks"], START + 1)
+
+
+def test_background_tasks_end_with_the_sandbox(state):
+    hook(state, "Stop", **TASKS)
+    state.sandbox_started(START + 5)
+    assert background_tasks(state) == ([], None)
 
 
 # --- User phase ----------------------------------------------------------------
@@ -348,6 +377,11 @@ def test_frozen_and_thawed(state):
     assert state.next_freeze() == (START + 2 * HOUR + NO_INPUT_LIMIT, FreezeRule.NO_INPUT)
 
 
+def test_background_tasks_are_frozen_with_the_idle_agent(state):
+    hook(state, "Stop", START + 5, **TASKS)
+    assert state.next_freeze() == (START + 5 + GRACE_PERIOD, FreezeRule.AGENT_IDLE)
+
+
 # --- Autonomous mode -----------------------------------------------------------
 
 def test_credit_replaces_the_no_input_limit_only(state):
@@ -356,6 +390,41 @@ def test_credit_replaces_the_no_input_limit_only(state):
     assert state.next_freeze() == (START + HOUR, FreezeRule.NO_INPUT)
     hook(state, "Stop", START + 60)
     assert state.next_freeze() == (START + 60 + GRACE_PERIOD, FreezeRule.AGENT_IDLE)
+
+
+def test_background_tasks_go_on_for_the_credit(state):
+    state.autonomous_mode_set(HOUR)
+    hook(state, "Stop", START + 5, **TASKS)
+    assert state.next_freeze() == (START + HOUR, FreezeRule.NO_INPUT)
+    hook(state, "PreCompact", START + 20, trigger="manual")
+    hook(state, "PostCompact", START + 30, trigger="manual")
+    assert state.next_freeze() == (START + HOUR, FreezeRule.NO_INPUT)
+
+
+def test_grace_period_counts_from_the_end_of_the_background_tasks(state):
+    state.autonomous_mode_set(HOUR)
+    hook(state, "Stop", START + 5, **TASKS)
+    hook(state, "SubagentStop", START + 600, **NO_TASKS, **SUBAGENT)
+    assert state.next_freeze() == (START + 600 + GRACE_PERIOD, FreezeRule.AGENT_IDLE)
+    hook(state, "SubagentStop", START + 605, **NO_TASKS, **SUBAGENT)  # changes nothing
+    assert state.next_freeze() == (START + 600 + GRACE_PERIOD, FreezeRule.AGENT_IDLE)
+
+
+def test_mode_turned_on_and_off_with_background_tasks(state):
+    hook(state, "Stop", START, **TASKS)
+    state.sandbox_frozen(FreezeRule.AGENT_IDLE, START + GRACE_PERIOD)
+    state.user_input_received(START + 100)
+    state.sandbox_thawed(START + 100)
+    state.autonomous_mode_set(HOUR)
+    assert state.next_freeze() == (START + 100 + HOUR, FreezeRule.NO_INPUT)
+    state.autonomous_mode_set(None)
+    assert state.next_freeze() == (START + 100 + AWAY_AFTER, FreezeRule.AGENT_IDLE)
+
+
+def test_scheduled_prompts_do_not_put_the_freeze_off(state):
+    state.autonomous_mode_set(HOUR)
+    hook(state, "Stop", **NO_TASKS, session_crons=[{"id": "c"}])
+    assert state.next_freeze() == (START + GRACE_PERIOD, FreezeRule.AGENT_IDLE)
 
 
 @pytest.mark.parametrize("by", [FreezeRule.AGENT_IDLE, FreezeRule.NO_INPUT, "the user"])

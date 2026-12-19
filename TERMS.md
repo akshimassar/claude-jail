@@ -71,12 +71,12 @@ Things:
 - **User phase**: what the user is doing, as far as the **Launcher** can tell: inputting,
   waiting or away.
   - Avoid: state
-- **Grace period**: how long the **Sandbox** runs after the last **Hook** that told of an
-  idle **Agent** before it may be frozen.
+- **Grace period**: how long the **Sandbox** runs after the last **Hook event** that told of
+  an idle **Agent** or changed the **Background tasks**, before it may be frozen.
 - **Session state**: what the **Launcher** keeps of a **Session** over a **Restart**: the
   **Attention** and **Autonomous mode**, with the id of the **Session** they belong to.
-- **Autonomous mode**: a **Session**'s mode in which the **Agent** works without the user
-  for a given time.
+- **Autonomous mode**: a **Session**'s mode in which the **Agent** and its **Background
+  tasks** may work without the user for a given time.
   - Avoid: autonomous mode for the skill (that is the autonomous skill)
 - **Attention**: the reason the **Agent** waits for the user.
 - **Attention icon**: a **Launcher instance**'s mark in the terminal title that shows the
@@ -142,6 +142,10 @@ Things:
   **Hook**, e.g. `Stop`. Always called by **Original Claude Code**'s name for it.
 - **Hook**: **Original Claude Code**'s mechanism that runs a command, triggered by a **Hook
   event**.
+- **Background task**: work that goes on in **Original Claude Code** after the **Agent**'s turn
+  ends, of any type: a subagent, a shell command, a workflow, ... The name is that of the
+  list in the **Hook events** (`background_tasks`). Scheduled prompts aren't among them.
+  - Avoid: background agent, background subagent (one of the types)
 - **Status line**: the line in **Original Claude Code**'s screen that shows the state of
   the **Session**; its content is computed by the **Launcher**.
 

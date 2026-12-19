@@ -80,9 +80,10 @@ start, freeze and thaw of the sandbox. The module keeps the phases of the agent 
 the session state, and says when to freeze; its docstring has the rules and their known limits. The
 launcher freezes then, but not while the menu is up, and FREEZE_RETRY after a freeze that failed.
 Autonomous mode: in the menu, a and then a digit 1-9 give the session a credit of that many quarter
-hours (15m-2h15m) to work without input, spent and ended as the module says, or ended with a in
-the menu again (the menu closes after the digit, and after a that turns it off). Meanwhile the
-menu shows the credit left, and the instance's icon is "⏰" (while frozen, the usual one).
+hours (15m-2h15m) to work without input, background tasks included (without it, they are frozen
+once the agent is idle), spent and ended as the module says, or ended with a in the menu again (the
+menu closes after the digit, and after a that turns it off). Meanwhile the menu shows the credit
+left, and the instance's icon is "⏰" (while frozen, the usual one).
 The session state (the attention and autonomous mode) belongs to one session_id: it is kept when
 Original Claude Code or the launcher itself is restarted, and starts anew when Original Claude Code
 moves to another session (its SessionStart hook tells, e.g. after /clear or /resume) or the user
@@ -127,13 +128,13 @@ tool calls' input and output, masked: cut after the first of SECRET_KEYWORDS or
 SECRET_PREFIXES, and to MASKED_LENGTH characters at most) and passed to the instance's state
 (above). The hooks only logged are async. Those that change a phase or the attention are not, as
 an async hook can arrive after the turn's Stop: SessionStart, UserPromptSubmit, PreToolUse,
-PermissionRequest, Stop, StopFailure, Interrupt, PreCompact and PostCompact. Nor are SessionEnd
+PermissionRequest, Stop, StopFailure, Interrupt, PreCompact and PostCompact. Nor are SubagentStop
+(it lists the background tasks, and a late one would bring an old list back), SessionEnd
 (claude may exit before an async hook runs) and PreSkillShellCommand (the docs ask for a hook that
 isn't).
 Attention icon: why the agent waits for the user (ATTENTION_ICONS): 💡 its turn ended, ❗ its turn
 ended on an API error, ❓ it asks for permission or asks a question. It shows right then, until a
-key is passed on to claude, Ctrl-R marks it as read or the agent starts to work again. At a Stop
-with a background task still running the agent goes on working, so no 💡 shows.
+key is passed on to claude, Ctrl-R marks it as read or the agent starts to work again.
 Access broker (access-broker/SPEC.md): the launcher runs the broker in a thread of its own
 (access_broker.service, from the package in BROKER_DIR), started before claude's first run and
 kept across its restarts; one that has ended is started again with the next run, and one that

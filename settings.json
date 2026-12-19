@@ -231,8 +231,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "send-to-launcher \"$PPID\"",
-            "async": true
+            "command": "send-to-launcher \"$PPID\""
           }
         ]
       }

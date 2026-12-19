@@ -10,14 +10,19 @@ event. Every time is passed in, in seconds of one clock that doesn't go back; no
 clock.
 
 Of the Hooks, only those of the main Agent count (a Hook of another one has an agent_id), but
-for PermissionRequest: the user is asked whichever Agent needs the permission.
+for PermissionRequest (the user is asked whichever Agent needs the permission) and the list of the
+background tasks (always those of the Session).
 
 Agent phase (OriginalClaudeCode.phase):
   starting  from the start of the Sandbox
   idle      SessionStart (but after a compaction, which can be part of a turn); Stop,
             StopFailure, Interrupt; PostCompact of a manual compaction
-  thinking  UserPromptSubmit; PreToolUse; PreCompact of a manual compaction; a Stop that lists a
-            background task still running
+  thinking  UserPromptSubmit; PreToolUse; PreCompact of a manual compaction
+
+Background tasks (OriginalClaudeCode.background_tasks), independent of the Agent phase: the list
+that the last Hook with one gave (Stop, SubagentStop), of any type (subagent, shell, ...).
+Scheduled prompts (session_crons) aren't among them, on purpose: a Sandbox is frozen although one
+is due.
 
 User phase (User.phase), independent of the Agent phase:
   waiting    from the start of the Sandbox; UserPromptSubmit
@@ -26,7 +31,7 @@ User phase (User.phase), independent of the Agent phase:
              Sandbox
 
 Attention (SessionState.attention), the reason the Agent waits for the user:
-  finished  a Stop after which the Agent phase is idle
+  finished  Stop, also while background tasks run
   failed    StopFailure
   question  PermissionRequest of any Agent, PreToolUse of the main Agent for AskUserQuestion
   none      the user attended to it (attention_seen), or the Agent phase changed to thinking
@@ -37,16 +42,19 @@ and starts anew when SessionStart tells of another session_id or the user asks f
 (session_replaced). A session_id not known yet is taken from the next SessionStart.
 
 Freeze rules (next_freeze), while the Sandbox runs:
-  agent idle  the Agent phase is idle, the last Hook that told so came GRACE_PERIOD ago, and the
-              User phase is not inputting
+  agent idle  the Agent phase is idle, the last Hook that told so or changed the background tasks
+              came GRACE_PERIOD ago, and the User phase is not inputting; not in Autonomous mode
+              while there are background tasks
   no input    no input for NO_INPUT_LIMIT, or in Autonomous mode for the credit left, whatever
               the Agent phase
 Both count only the time since the start or last thaw of the Sandbox: while it was frozen, neither
 the Agent nor the user could do anything in it. When both apply, the earlier one freezes.
 
-Autonomous mode (SessionState.autonomous_credit): each freeze, by whatever froze the Sandbox,
-spends the time without input counted as for the rule no input. The mode ends at a freeze that
-leaves less credit than NO_INPUT_LIMIT, so that it never shortens that rule.
+Autonomous mode (SessionState.autonomous_credit) permits work without the user for a limited time,
+whatever the work is. Without it, background tasks are frozen with the idle Agent. Each freeze, by
+whatever froze the Sandbox, spends the time without input counted as for the rule no input. The
+mode ends at a freeze that leaves less credit than NO_INPUT_LIMIT, so that it never shortens that
+rule.
 
 Known limits, all from what the Hooks tell:
 1. A queued message can start a turn that no Hook announces. If that turn has no tool call or Stop
@@ -56,16 +64,18 @@ Known limits, all from what the Hooks tell:
    to it, can be frozen in the middle too.
 3. UserPromptSubmit also comes when a background task finishes: a user who is typing is taken for
    waiting until the next key.
-4. Interrupt doesn't list the background tasks: those still running are frozen after it.
+4. StopFailure and Interrupt don't list the background tasks: those started in that turn aren't
+   known until the next Stop, so even in Autonomous mode they can be frozen after it.
 """
 from __future__ import annotations
 
 import json
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 
-# How long the Sandbox runs after the last Hook that told of an idle Agent before it may be frozen
+# How long the Sandbox runs after the last Hook that told of an idle Agent, or changed the
+# background tasks, before it may be frozen
 GRACE_PERIOD = 10
 # How long without input until the user is taken for away
 AWAY_AFTER = 60
@@ -107,6 +117,9 @@ class OriginalClaudeCode:
     # time it came; both None until the first
     last_phase_trigger: dict | None = None
     last_phase_trigger_time: float | None = None
+    # As Original Claude Code last listed them, and when that list last changed (None: never)
+    background_tasks: list = field(default_factory=list)
+    background_tasks_time: float | None = None
 
 
 @dataclass
@@ -164,9 +177,6 @@ def _phase_after(hook: dict) -> AgentPhase | None:
             return AgentPhase.IDLE
         case "UserPromptSubmit" | "PreToolUse":
             return AgentPhase.THINKING
-        case "Stop" if any(isinstance(task, dict) and task.get("status") == "running"
-                           for task in hook.get("background_tasks") or []):
-            return AgentPhase.THINKING
         case "Stop" | "StopFailure" | "Interrupt":
             return AgentPhase.IDLE
         case "PreCompact" if hook.get("trigger") == "manual":
@@ -213,6 +223,7 @@ class LauncherInstanceState:
         event = data.get("hook_event_name")
         if event == "PermissionRequest":
             self.session_state.attention = Attention.QUESTION
+        self._take_background_tasks(data.get("background_tasks"), now)
         if "agent_id" in data:
             return
         if event == "SessionStart":
@@ -225,7 +236,7 @@ class LauncherInstanceState:
             run.phase, run.last_phase_trigger, run.last_phase_trigger_time = phase, data, now
         if event == "UserPromptSubmit":
             self.user.phase = UserPhase.WAITING
-        elif event == "Stop" and phase == AgentPhase.IDLE:
+        elif event == "Stop":
             self.session_state.attention = Attention.FINISHED
         elif event == "StopFailure":
             self.session_state.attention = Attention.FAILED
@@ -269,15 +280,24 @@ class LauncherInstanceState:
         credit = self.session_state.autonomous_credit
         due = [(self._no_input_since() + (NO_INPUT_LIMIT if credit is None else credit),
                 FreezeRule.NO_INPUT)]
-        if self.original_claude_code.phase == AgentPhase.IDLE:
-            idle_told_time = self.original_claude_code.last_phase_trigger_time
-            when = self._not_before_running(idle_told_time) + GRACE_PERIOD
+        run = self.original_claude_code
+        permitted_work = self.session_state.autonomous and run.background_tasks
+        if run.phase == AgentPhase.IDLE and not permitted_work:
+            last_told = max(run.last_phase_trigger_time, run.background_tasks_time or 0)
+            when = self._not_before_running(last_told) + GRACE_PERIOD
             if self.user.phase == UserPhase.INPUTTING:
                 when = max(when, self.next_phase_change())
             due.append((when, FreezeRule.AGENT_IDLE))
         return min(due)
 
     # --- inside ---------------------------------------------------------------
+
+    def _take_background_tasks(self, tasks, now: float) -> None:
+        """Original Claude Code listed its background tasks as *tasks* (anything that isn't a list
+        tells nothing)."""
+        run = self.original_claude_code
+        if isinstance(tasks, list) and tasks != run.background_tasks:
+            run.background_tasks, run.background_tasks_time = tasks, now
 
     def _take_session_id(self, session_id) -> None:
         """Original Claude Code works in the Session *session_id* from now on (anything that isn't
