@@ -1,5 +1,6 @@
 # The launcher's settings (claude-launcher: Settings file), read at its start: what of the
-# host the sandbox gets beyond the firejail profile. Values may use $VAR and ${VAR} from the
+# host the sandbox gets beyond the firejail profile (files, env), and the parts of the launcher
+# that can be switched off (api_recorder). Values may use $VAR and ${VAR} from the
 # launcher's environment; the home directory is $HOME.
 files:
   # Copied into the sandbox before each start: host file -> path in the sandbox
@@ -10,3 +11,9 @@ files:
   write: []
 # Extra environment variables in the sandbox
 env: {}
+# The recording of Original Claude Code's API requests in ~/.claude-jail/api-dumps
+# (claude-launcher: API recorder)
+api_recorder:
+  enabled: true
+  # API dumps not written to for this many days are removed, also while enabled is false
+  keep_days: 7

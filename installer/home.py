@@ -33,6 +33,10 @@ LOCALHOST = "hosts/localhost"
 FILES = [
     ("claude-launcher", B, 0o755, "claude"),
     ("launcher/instance_state.py", H + "/.claude-jail/launcher", 0o644, "instance_state.py"),
+    ("launcher/launcher_settings.py", H + "/.claude-jail/launcher", 0o644, None),
+    ("launcher/service_process.py", H + "/.claude-jail/launcher", 0o644, None),
+    ("launcher/api_recorder.py", H + "/.claude-jail/launcher", 0o644, None),
+    ("launcher/api_recorder_addon.py", H + "/.claude-jail/launcher", 0o644, None),
     ("claude-jail-wrapper", B, 0o755, "claude-bin"),
     (LOCALHOST + "/launcher.yaml", H + "/.claude-jail", 0o644, None),
     ("jail-bin/xclip-standin", H + "/.claude-jail/bin", 0o755, "xclip"),

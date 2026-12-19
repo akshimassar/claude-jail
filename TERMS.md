@@ -23,8 +23,9 @@ Things:
 
 Things:
 - **Sandbox**: the environment an **Application** runs a program in, isolated from the
-  **Host**'s files and network, whose processes are frozen and stopped as one group: one
-  per **Launcher instance**, and one for **Original Claude desktop**.
+  **Host**'s files and network, whose processes are frozen (but the **API recorder**'s
+  **Service process** in it) and stopped as one group: one per **Launcher instance**, and one
+  for **Original Claude desktop**.
   - Avoid: jail; systemd scope (the mechanism of the group)
 - **Firejail profile**: the settings a **Sandbox** starts with.
 - **Firewall rules**: the rules that limit which network addresses a **Sandbox** can reach.
@@ -65,6 +66,13 @@ Things:
 - **Approval menu**: the part of the **Launcher menu** where the user allows or refuses a
   request of the **Access broker**.
   - Avoid: dialog box, box, approval box
+- **API recorder**: the part of the **Launcher** that records the API requests of **Original
+  Claude Code** and their responses.
+  - Avoid: proxy, API dump (that is the file)
+- **API dump**: a file the **API recorder** writes: the requests from a start of **Original
+  Claude Code**, or a change of its **Session**, to the next.
+- **Service process**: a program the **Launcher** runs in the background, on the **Host** or in
+  the **Sandbox**, until it stops it.
 - **Agent phase**: what the **Agent** is doing, as far as the **Launcher** can tell:
   starting, idle or thinking (in a turn, or while there are **Background tasks**).
   - Avoid: state, turn, working

@@ -21,7 +21,8 @@ from .core import ask, header, say
 
 # The Claude Code part: the launcher, the sandbox, the helpers, the access broker, the installer
 CLAUDE_CODE = ["firejail", "tmux", "socat", "xclip", "curl", "iptables", "sudo", "openssh",
-               "procps-ng>=4", "python-jinja", "python-mcp>=2", "python-jsonschema", "python-yaml"]
+               "procps-ng>=4", "python-jinja", "python-mcp>=2", "python-jsonschema", "python-yaml",
+               "mitmproxy"]
 
 
 def combine(*lists):

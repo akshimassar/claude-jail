@@ -20,20 +20,29 @@ instead of proposing changes.
   `python3 -m pytest installer/tests`).
 - For one host only, in `hosts/<host>/`: localhost is the host install-claude.sh is started on,
   any other is named as in the ssh config. Each has its launcher.yaml (the launcher's settings:
-  which parts of the host the sandbox has access to, files copied in or shared and env; read at
-  its start from ~/.claude-jail/launcher.yaml, which no sandbox has access to), dynamic-hosts,
+  which parts of the host the sandbox has access to, files copied in or shared, env, and the
+  API recorder's switch; read at its start from ~/.claude-jail/launcher.yaml, which no sandbox has access to), dynamic-hosts,
   firejail profile, network filters, CLAUDE.host.md and the settings (automode.json: auto mode
   classifier sections, permissions.json: permission rules, settings.json: other settings, all
   merged into ~/.claude/settings.json).
 - `hosts/localhost/` also has hass-curl, hass-grafana-curl, hass-sync, curl-bambulab and
   planka-curl; claude.profile.in and non-local-and-ha.net.in are templates.
-- The launcher's module in `launcher/`: instance_state.py, the state of a launcher instance (the
+- The launcher's modules in `launcher/`, installed to ~/.claude-jail/launcher, which no sandbox
+  has access to (listed in FILES of both installers): launcher_settings.py reads launcher.yaml;
+  the API recorder's are below; instance_state.py is the state of a launcher instance (the
   agent and user phases, the session state) and the rules that decide from it when to freeze
   the sandbox. It knows nothing of the terminal, tmux, systemd or file descriptors:
-  claude-launcher passes the events to it and carries out the effects. Installed to
-  ~/.claude-jail/launcher, which no sandbox has access to (listed in FILES of both
-  installers). Tests: `python3 -m pytest launcher/tests` (also of the commands in settings.json that
-  call the launcher); what claude-launcher does with it is checked by hand.
+  claude-launcher passes the events to it and carries out the effects. Tests:
+  `python3 -m pytest launcher/tests` (also of the commands in settings.json that call the
+  launcher; needs mitmproxy and socat); what claude-launcher does with the modules is checked by
+  hand.
+- API recorder (on both hosts; api_recorder in launcher.yaml): all API requests of Claude Code go
+  through it (ANTHROPIC_BASE_URL), to a socat in the sandbox, then on the host a socat and a
+  mitmdump (Arch: mitmproxy), which records them in ~/.claude-jail/api-dumps. These files hold
+  whole conversations; no sandbox has access to them. In `launcher/`: api_recorder.py runs the
+  programs (each a ServiceProcess of service_process.py), api_recorder_addon.py is loaded by
+  mitmdump. When one of the programs ends, the launcher stops claude. What it costs and the
+  alternative: `notes/API recorder trade-offs.md`.
 - Global instructions: `CLAUDE.global.md`, installed as ~/.claude/CLAUDE.md, the same in
   every sandbox: the rules, then under "# Environment" what is true in every launcher's sandbox,
   ending with an @import of ~/.claude/CLAUDE.host.md. Each host has its own `CLAUDE.host.md`,
@@ -111,4 +120,4 @@ instead of proposing changes.
   other commits in the process is allowed as well.
 - Notes in `notes/`: to-dos and records of earlier work. Before working on a topic, look there
   for an entry on it: it may record additional details. When the work on an entry is completed,
-  remove the entry.
+  remove the entry. Notes of trade-offs stay.

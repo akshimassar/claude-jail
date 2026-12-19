@@ -160,6 +160,26 @@ redraw (one column narrower, then the real size, as after a thaw with a resize).
 waits for the answer as long as it takes, its MCP tool calls (of every server) neither move to
 the background nor end for lack of progress.
 
+API recorder (api_recorder in the settings file): the launcher records the API requests of Original
+Claude Code and their responses in API dumps, ~/.claude-jail/api-dumps/ai-<name>-<instance>_<time>.flows,
+which no sandbox sees; the login token is masked. Each start of claude
+and each other session (its SessionStart hook tells) begins a new one. API dumps not written to for
+keep_days days are removed, also while the recording is off. The module api_recorder (in STATE_DIR)
+runs what the requests pass through on the host, from before claude's first run on and across its
+restarts. ANTHROPIC_BASE_URL leads claude to a port of its sandbox, SANDBOX_API_PORT, where a socat
+that the launcher starts in the sandbox (firejail --join, at each start of one) passes them on to
+the recorder's socket in from_host. With that variable Claude Code turns some of its features off,
+Remote Control among them (notes/API recorder trade-offs.md in the sources). When the recording is
+on but cannot start (e.g. mitmproxy not installed), the launcher stops with the reason. When one of
+its programs ends, e.g. mitmdump because an API dump cannot be written, the launcher stops the
+sandbox, as claude has no API then, says why and waits for a key as after an exit; the next run
+starts them again. Not recorded: the subcommands, claude without a terminal, and requests sent while
+the API cannot be reached (mitmdump connects to it before it reads the request). Its programs' output is in
+~/.claude-jail/api-recorder and, of the socat in the sandbox, <jail name>.sandbox-socat.log in logs.
+API dumps are in mitmproxy's format: mitmweb -r <file> shows one, and
+  mitmdump -n -C <file> --modify-headers "/~q/Authorization/@<token file>"
+sends its requests again, with the header's value (Bearer ...) from the token file.
+
 Claude starts with --continue (the last conversation in this directory) when
 there is one (a transcript in ~/.claude/projects/<dir>). When claude exits, nothing happens
 until a key: Enter restarts it with this conversation, n starts a new conversation, q quits. If
@@ -186,16 +206,18 @@ directory of that name in the current directory wins: claude starts there as usu
 
 Settings file: ~/.claude-jail/launcher.yaml (SETTINGS_PATH; each setup's installer puts its own
 there), which no sandbox sees, read once at the launcher's start: what of the host every sandbox
-of this launcher gets (the subcommands' too), beyond the firejail profile.
+of this launcher gets beyond the firejail profile (files, env; the subcommands' too), and the parts of
+the launcher that can be switched off (api_recorder).
   files: copy   host file -> path in the sandbox, copied before each start
   files: read   host paths visible in the sandbox live, read-only (firejail --whitelist
                 plus --read-only)
   files: write  the same, writable (firejail --whitelist)
   env           extra environment variables in the sandbox (strings)
-The file's form is SETTINGS_SCHEMA (a JSON Schema). Values may use $VAR and ${VAR} from the
+  api_recorder  enabled, keep_days: API recorder, above
+The file's form is SETTINGS_SCHEMA (a JSON Schema) in the module launcher_settings. Values may use $VAR and ${VAR} from the
 launcher's environment (the home directory: $HOME). A missing or unreadable file or an undefined
-variable stops the launcher; a part that does not fit the schema (an unknown key, a value of the
-wrong type) is a warning and is left out; a read or write path missing at start is a warning, and it is passed on all the same.
+variable or anything that does not fit the schema (an unknown key, a value of the wrong type) stops
+the launcher; a read or write path missing at start is a warning, and it is passed on all the same.
 Before each start of a sandbox, the launcher copies each copy source to
 /tmp/ai-<name>.from-host/copy-files/<its target's path> (mode 600; the directory is the project's,
 shared by its instances, read-only in the sandboxes): the copy file. It removes the copy files
@@ -221,13 +243,9 @@ import time
 import tty
 import unicodedata
 from pathlib import Path
-from types import SimpleNamespace
 import shlex
 import socket
 import stat
-
-import jsonschema
-import yaml
 
 # Keys for the launcher, not passed on. Each plain, as tmux sends it while claude has extended
 # keys on (modifyOtherKeys: ESC [ 27 ; 5 ; <code> ~), and as CSI u.
@@ -256,6 +274,8 @@ RESIZE_NUDGE = 0.2
 HIDDEN_HOLD = 4 << 20
 # After SIGTERM to the sandbox, how long until it is killed
 STOP_TIMEOUT = 5
+# After the socat in the sandbox ended, how long until the sandbox has ended too, if it does
+SANDBOX_END_TIME = 3
 # After Ctrl-Q, how long to wait for the other launchers to stop their sandboxes
 QUIT_WAIT = 2 * STOP_TIMEOUT + 2
 # Claude Code subcommands passed through (not the background sessions, install, update)
@@ -273,95 +293,20 @@ try:
     from access_broker import panel
 except Exception:  # not installed: the menus are drawn plain
     panel = None
-# The state of this instance (launcher/instance_state.py in the sources), not visible in the
-# sandbox either
+# The launcher's modules (launcher/ in the sources), not visible in the sandbox either: the state
+# of this instance, its settings, the API recorder and the service processes
 STATE_DIR = home / ".claude-jail" / "launcher"
 sys.path.append(str(STATE_DIR))
 try:
+    import api_recorder
+    from launcher_settings import SettingsError, read_settings
+    from service_process import ServiceProcess
     from instance_state import NO_INPUT_LIMIT, Attention, LauncherInstanceState, SessionState
 except ImportError as e:
     sys.exit(f"Error: the launcher is not installed whole ({STATE_DIR}): {e}")
-cwd = Path.cwd().resolve()
-
-
 # The launcher's settings (Settings file in the docstring)
 SETTINGS_PATH = home / ".claude-jail" / "launcher.yaml"
-# What the settings file may hold; read_settings makes each object with properties a node of the
-# config tree (config.files.copy, config.env), with the missing ones empty
-STRINGS = {"type": "array", "items": {"type": "string"}}
-STRING_MAP = {"type": "object", "additionalProperties": {"type": "string"}}
-SETTINGS_SCHEMA = {
-    "type": "object", "additionalProperties": False,
-    "properties": {
-        "files": {
-            "type": "object", "additionalProperties": False,
-            "properties": {"copy": STRING_MAP, "read": STRINGS, "write": STRINGS},
-        },
-        "env": STRING_MAP,
-    },
-}
-VAR_RE = re.compile(r"\$(?:(\w+)|\{(\w+)\})", re.ASCII)
-
-
-class SettingsError(Exception):
-    """The settings file cannot be used: the launcher stops."""
-
-
-def expand(value):
-    """*value* with $VAR and ${VAR} replaced from the launcher's environment; an undefined
-    variable is a SettingsError."""
-    def var(m):
-        name = m.group(1) or m.group(2)
-        if name not in os.environ:
-            raise SettingsError(f"'{value}': ${name} is not defined")
-        return os.environ[name]
-    return VAR_RE.sub(var, value)
-
-
-def read_settings(path=SETTINGS_PATH):
-    """(config, warnings): the settings in *path* as a tree after SETTINGS_SCHEMA, the strings
-    with the variables expanded, and the warnings: on each part that does not fit the schema,
-    which is left out, and on read and write paths that are missing. A SettingsError when the
-    file cannot be read or a variable is not defined."""
-    try:
-        data = yaml.safe_load(path.read_text())
-    except (OSError, yaml.YAMLError) as e:
-        raise SettingsError(f"cannot read the launcher's settings {path}: {e}") from None
-    if data is None:  # an empty file
-        data = {}
-    warnings = []
-    validator = jsonschema.Draft202012Validator(SETTINGS_SCHEMA)
-    while error := next(validator.iter_errors(data), None):
-        where = ": ".join(map(str, error.absolute_path)) or "the top level"
-        warnings.append(f"{path}: {where}: {error.message}; ignored")
-        parent, key = data, None
-        for key in list(error.absolute_path)[:-1]:
-            parent = parent[key]
-        if error.validator == "additionalProperties":
-            node = parent[error.absolute_path[-1]] if error.absolute_path else data
-            for extra in set(node) - set(error.schema["properties"]):
-                del node[extra]
-        elif error.absolute_path:
-            del parent[error.absolute_path[-1]]
-        else:
-            data = {}
-
-    def tree(schema, value):
-        if "properties" in schema:
-            return SimpleNamespace(**{name: tree(sub, (value or {}).get(name))
-                                      for name, sub in schema["properties"].items()})
-        if schema["type"] == "object":
-            return {expand(k): expand(v) for k, v in (value or {}).items()}
-        return [expand(v) for v in value or []]
-    try:
-        config = tree(SETTINGS_SCHEMA, data)
-    except SettingsError as e:
-        raise SettingsError(f"{path}: {e}") from None
-    for key in ("read", "write"):
-        for value in getattr(config.files, key):
-            if not os.path.exists(value):
-                warnings.append(f"{path}: files: {key}: '{value}' does not exist (yet)")
-    return config, warnings
+cwd = Path.cwd().resolve()
 
 
 def validate_dir(path, home, label="directory", interactive=True):
@@ -621,7 +566,7 @@ def fail(text):
 
 
 try:
-    config, settings_warnings = read_settings()
+    config, settings_warnings = read_settings(SETTINGS_PATH)
 except SettingsError as e:
     fail(e)
 for text in settings_warnings:
@@ -771,9 +716,18 @@ def refresh_access():
 launcher_socket = None
 
 
-def build_cmd(args, mcp_config=None):
+# The port in the sandbox that claude's API requests go to when they are recorded. Each sandbox has a
+# loopback of its own
+SANDBOX_API_PORT = 18766
+# The model for Claude Code's background tasks, e.g. the session's title, while they are recorded. To be
+# updated when a new Haiku comes out
+BACKGROUND_MODEL = "claude-haiku-5-5"
+
+
+def build_cmd(args, mcp_config=None, record_api=False):
     """The sandbox command line, running claude-bin with *args*; with *mcp_config*, Claude
-    Code's MCP configuration (JSON) that names the access broker, when one runs for it."""
+    Code's MCP configuration (JSON) that names the access broker, when one runs for it; with
+    *record_api*, its API requests go to SANDBOX_API_PORT."""
     if mcp_config:
         # Last: the option takes all arguments up to the next option
         args = [*args, "--mcp-config", mcp_config]
@@ -792,6 +746,8 @@ def build_cmd(args, mcp_config=None):
         "firejail",
         "--profile=claude",
         f"--name={jail_name}",
+        # The sandbox ends with claude, though the launcher's socat (sandbox_socat) still runs in it
+        "--deterministic-shutdown",
         f"--whitelist={cwd}",
         f"--whitelist={jail_tmp}",
         f"--env=TMPDIR={jail_tmp}",
@@ -799,6 +755,11 @@ def build_cmd(args, mcp_config=None):
         *([f"--whitelist={broker_socket}"] if mcp_config else []),
         *([f"--whitelist={launcher_socket}",
            f"--env=CLAUDE_LAUNCHER_SOCKET={launcher_socket}"] if launcher_socket else []),
+        # With another API address than its own, Claude Code doesn't stream long tool inputs and uses
+        # the main model for background tasks, unless told otherwise
+        *([f"--env=ANTHROPIC_BASE_URL=http://127.0.0.1:{SANDBOX_API_PORT}",
+           "--env=CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING=1",
+           f"--env=ANTHROPIC_DEFAULT_HAIKU_MODEL={BACKGROUND_MODEL}"] if record_api else []),
         # Full-screen mode always: without it, a start can fall back to the classic one
         "--env=CLAUDE_CODE_NO_FLICKER=1",
         # A tool call of the access broker waits for the user's answer, however long: no move
@@ -1215,6 +1176,83 @@ def start_broker():
         return None, None
     log("access broker: started")
     return broker, broker_mcp_config
+
+
+API_DUMP_DIR = home / ".claude-jail" / "api-dumps"
+# How often old API dumps are removed
+API_DUMP_CLEANUP_INTERVAL = 24 * 3600
+api_dump_cleanup_due = 0
+# The API recorder running in this launcher (start_api_recorder), if any
+recorder = None
+
+
+def log_recorder(text):
+    log(f"API recorder: {text}")
+
+
+def remove_old_api_dumps(now):
+    """Remove them when that is due at *now*. Returns when it is due next."""
+    global api_dump_cleanup_due
+    if now >= api_dump_cleanup_due:
+        api_recorder.remove_old_dumps(API_DUMP_DIR, config.api_recorder.keep_days, log_recorder)
+        api_dump_cleanup_due = now + API_DUMP_CLEANUP_INTERVAL
+    return api_dump_cleanup_due
+
+
+def start_api_recorder():
+    """The API recorder for the next run of claude, with a new API dump: the one running, or a new
+    one when none runs; None when it is off in the settings. When it cannot start, the launcher
+    stops."""
+    global recorder
+    if not config.api_recorder.enabled:
+        return None
+    if recorder and (ended := recorder.how_it_ended()):  # while no claude ran
+        log_recorder(f"{ended}; starting it again")
+        stop_api_recorder()
+    new = recorder or api_recorder.ApiRecorder(
+        # Not jail_name, which several directories can share ("a b", "a_b")
+        f"{jail_tmp.name}-{instance}", API_DUMP_DIR, home / ".claude-jail" / "api-recorder",
+        from_host / f"api-{instance}.sock", log_recorder)
+    try:
+        if new is recorder:
+            new.new_dump()
+        else:
+            new.start()
+    except api_recorder.RecordingError as e:
+        cannot_start(f"cannot record the API requests (api_recorder in {SETTINGS_PATH}): {e}")
+    recorder = new
+    return recorder
+
+
+def stop_api_recorder():
+    global recorder
+    if recorder:
+        recorder.stop()
+        recorder = None
+
+
+# Joins the sandbox named $1 once it is up, and runs the rest of the arguments there
+JOIN_SCRIPT = """name=$1; shift; n=0
+until firejail --quiet --join="$name" true 2>/dev/null; do
+    n=$((n+1)); [ $n -lt 100 ] || { echo "the sandbox $name cannot be joined" >&2; exit 1; }
+    sleep 0.1
+done
+exec firejail --quiet --join="$name" "$@"
+"""
+
+
+def sandbox_socat(socket_path):
+    """The socat in this instance's sandbox that passes claude's API requests on from
+    SANDBOX_API_PORT to the API recorder's *socket_path*. The agent can get at its output file and its
+    environment, through /proc: so the file is one of its own, and the environment holds nothing
+    else of the host's."""
+    output_path = log_path.with_name(f"{jail_name}.sandbox-socat.log")
+    return ServiceProcess("socat in the sandbox", [
+        "sh", "-c", JOIN_SCRIPT, "sh", jail_name,
+        "socat", f"TCP-LISTEN:{SANDBOX_API_PORT},bind=127.0.0.1,reuseaddr,fork",
+        f"UNIX-CONNECT:{api_recorder.socat_path(socket_path)}"],
+        log_recorder, output_path,
+        env={name: os.environ[name] for name in ("PATH", "HOME", "USER") if name in os.environ})
 
 
 def systemctl(*args):
@@ -1718,11 +1756,15 @@ def continue_session(state, args, restarted):
 class SandboxRun:
     """One run of the sandbox, on its own pty."""
 
-    def __init__(self, cmd, state, broker=None):
+    def __init__(self, cmd, state, broker=None, recorder=None):
         """Run the sandbox command *cmd*; *state* is the LauncherInstanceState, told of
-        what happens in this run; *broker* is the access broker the sandbox reaches, if any."""
+        what happens in this run; *broker* is the access broker the sandbox reaches, if any, and
+        *recorder* the API recorder its API requests go through."""
         self.state = state
         self.broker = broker
+        self.recorder = recorder
+        self.failure = None         # why the API recorder cannot go on (loop)
+        self.sandbox_end_due = None  # after the socat in the sandbox ended (check_recorder)
         self.master, slave = pty.openpty()
         fcntl.ioctl(self.master, termios.TIOCSWINSZ, winsize())
 
@@ -1734,6 +1776,13 @@ class SandboxRun:
         os.set_blocking(self.master, False)
         self.started = time.monotonic()
         state.sandbox_started(self.started)
+        self.sandbox_socat = None
+        if recorder:
+            self.sandbox_socat = sandbox_socat(recorder.socket_path)
+            try:
+                self.sandbox_socat.start()
+            except OSError as e:
+                self.failure = f"socat in the sandbox cannot be started: {e}"
         self.logged_phases = None   # the phases last logged (agent, user)
         self.to_child = bytearray()
         self.alt = False            # claude is on the alternate screen
@@ -1889,7 +1938,13 @@ class SandboxRun:
             return None
         if "hook_event_name" in payload:
             log(f"hook {mask_hook(payload)}")
+            before = self.state.session_state.session_id
             self.state.hook_received(payload, time.monotonic())
+            if self.recorder and before not in (None, self.state.session_state.session_id):
+                try:
+                    self.recorder.new_dump()  # another session, e.g. after /clear
+                except api_recorder.RecordingError as e:
+                    self.failure = str(e)
             return None
         name = clean_name(payload.get("session_name"))
         if name != self.session_name:
@@ -2587,10 +2642,22 @@ class SandboxRun:
 
     # --- loop -----------------------------------------------------------------
 
+    def check_recorder(self, now):
+        """Set failure when a program of the API recorder has ended. The socat in the sandbox also
+        ends with the sandbox, which can be noticed a moment later: only when the sandbox still runs
+        after SANDBOX_END_TIME, it is a failure."""
+        if not self.recorder or self.failure:
+            return
+        self.failure = self.recorder.how_it_ended()
+        if ended := self.sandbox_socat.how_it_ended():
+            self.sandbox_end_due = self.sandbox_end_due or now + SANDBOX_END_TIME
+            if now >= self.sandbox_end_due:
+                self.failure = self.failure or ended
+
     def loop(self):
         """Run until claude exits ("exit"), the menu restarts it ("restart", "new": without
-        resuming) or quits ("quit"), or it or SIGUSR1 restarts the launcher
-        ("restart launcher")."""
+        resuming) or quits ("quit"), it or SIGUSR1 restarts the launcher
+        ("restart launcher"), or the API recorder cannot go on ("failed", failure says why)."""
         open_ = True
         broker_fd = self.broker.fileno() if self.broker else None
         while True:
@@ -2599,8 +2666,13 @@ class SandboxRun:
             now = time.monotonic()
             self.state.time_passed(now)
             self.show_state()
+            self.check_recorder(now)
+            if self.failure:
+                return "failed"
+            cleanup_due = remove_old_api_dumps(now)
             freeze = self.freeze_due()
-            due = min([t for t in (self.next_check if self.frozen else None,
+            due = min([t for t in (cleanup_due, self.sandbox_end_due,
+                                   self.next_check if self.frozen else None,
                                    freeze and freeze[0], self.state.next_phase_change(),
                                    self.menu_due, self.resize_due) if t], default=None)
             timeout = None if due is None else max(0, due - now)
@@ -2675,6 +2747,8 @@ class SandboxRun:
                 log("did not stop on SIGTERM: killing the scope")
                 systemctl("kill", "--signal=KILL", unit)
                 self.proc.wait(STOP_TIMEOUT)
+        if self.sandbox_socat:
+            self.sandbox_socat.stop()
         self.forget_prompt()  # first: claude's last output gets no box
         self.read_output()
         # What this run still sent belongs to it, not to the next one
@@ -2723,10 +2797,11 @@ def wait_restart(code, ran, state, args):
                 return split_args()
 
 
-def copy_failed(error):
-    """prepare_copy_files' *error* in the proxy: the launcher stops."""
+def cannot_start(error):
+    """What the settings ask for cannot be done, because of *error*: the launcher stops, and does
+    not start claude without it."""
     message(f"Error: {error}; stopping")
-    log(f"copy failed: {error}")
+    log(f"cannot start claude: {error}")
     sys.exit(1)
 
 
@@ -2757,8 +2832,10 @@ try:
         # The broker first: claude connects to it when it starts, and is told of it only
         # when it listens
         run_broker, mcp_config = start_broker()
-        prepare_copy_files(copy_failed)
-        run = SandboxRun(build_cmd(args, mcp_config), state, run_broker)
+        run_recorder = start_api_recorder()
+        prepare_copy_files(cannot_start)
+        run = SandboxRun(build_cmd(args, mcp_config, record_api=run_recorder is not None),
+                         state, run_broker, run_recorder)
         refresh_access()  # each start is a new sandbox
         action = run.loop()
         others = stop_others() if action == "quit" else []  # they stop while this one does
@@ -2767,6 +2844,7 @@ try:
         code = run.proc.returncode
         ran = time.monotonic() - run.started
         log(f"ended ({action}), code {code} after {fmt_secs(ran)}")
+        failure = run.failure
         run = None
         if action == "restart launcher":
             launcher_restart_args = continue_session(state, args, "the launcher, and claude")
@@ -2786,7 +2864,11 @@ try:
             state.session_replaced()
             args = split_args()
             continue
-        if other_running():
+        if action == "failed":
+            log(f"API recorder failed: {failure}")
+            message(f"Error: the API requests cannot be recorded any more: {failure}; stopped claude")
+            stop_api_recorder()  # the next run starts a new one
+        elif other_running():
             message(f"claude exited with code {code} after {fmt_secs(ran)}; "
                     f"another instance runs: closing this pane")
             close_pane = True
@@ -2809,6 +2891,7 @@ finally:
         run.reset_terminal()
     if broker:
         broker.stop(STOP_TIMEOUT)
+    stop_api_recorder()
     termios.tcsetattr(in_fd, termios.TCSADRAIN, old_tty)
     mark_pane(False)
     listener.close()
