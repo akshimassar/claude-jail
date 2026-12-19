@@ -40,14 +40,14 @@ the specs in the repository for the affected area. If there are none, ask the us
 They are followed by the focus questions, if given, as a numbered list headed "Focus
 questions:", worded as the user gave them.
 
-The FS context is the repository's working tree or, when the diff ends at another commit, the
+The readable files are the repository's working tree or, when the diff ends at another commit, the
 files of that commit. Name the repository (or worktree) by its absolute path.
 
 The prompt is exactly these three lines:
 
     Diff: `git -C <repository> diff <arguments>`
     Requirements: <the requirements>
-    FS context: <the FS context>
+    Readable files description: <which files they are, in words>
 
 When it finishes, show the user the `git diff` arguments used, with the commits they cover (short
 hash and subject), the requirements, and the agent's report. Then stop. Apart from the staging

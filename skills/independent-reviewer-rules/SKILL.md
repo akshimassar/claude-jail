@@ -17,7 +17,7 @@ A Finding is a Defect or a Suggestion. Each Defect is of one type:
 2. Architecture defect: a Violation described in the skills `layered-architecture` or
    `ubiquitous-language`.
 3. Insufficient information: an architecture defect of the layer above the diff. The
-   requirements or the FS context lack what is needed to judge a part of the diff. Name the
+   requirements or the readable files lack what is needed to judge a part of the diff. Name the
    question it leaves open; don't guess the answer.
 
 Describe each Defect's frequency and consequence in whatever terms fit the case, and what each

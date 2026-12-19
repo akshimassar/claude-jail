@@ -2,7 +2,7 @@
 
 The project's vocabulary (skill `ubiquitous-language`). Not covered yet: the **Access
 broker**'s own terms, and what happens inside an Original Claude Code process (skills,
-subagents); see `notes/To do - vocabulary.md`.
+subagents), other than the independent review; see `notes/To do - vocabulary.md`.
 
 ## Host layer
 
@@ -144,3 +144,42 @@ Things:
   event**.
 - **Status line**: the line in **Original Claude Code**'s screen that shows the state of
   the **Session**; its content is computed by the **Launcher**.
+
+## Work layer
+
+How the **Agent** makes and reviews changes, with the skills and subagents of the **Agent**
+layer.
+
+### Independent review
+
+Things:
+- **Independent reviewer**: the subagent that has a change reviewed by **Satellites**,
+  composes their reports into one and gives the **Verdict**.
+  - Avoid: composer, outer agent, upper-level agent
+- **Satellite**: a subagent that does one review of the change for the **Independent
+  reviewer**.
+  - Avoid: inner agent, panelist
+- **Readable files**: the files a review may read besides the change and the requirements.
+  - Avoid: context, FS context
+- **Readable files description**: the caller's words for which files are the **Readable
+  files**; the **Independent reviewer** makes each **Satellite**'s copy from it.
+- **Finding**: what a review reports: a **Defect** or a **Suggestion**.
+  - Avoid: issue, comment
+- **Defect**: a **Finding** that something is wrong: a **Behaviour defect**, an
+  **Architecture defect** or **Insufficient information**.
+- **Behaviour defect**: the behaviour differs from the expected one.
+- **Architecture defect**: a Violation described in the skills `layered-architecture` or
+  `ubiquitous-language`.
+- **Insufficient information**: the requirements or the **Readable files** lack what is
+  needed to judge a part of the change.
+- **Suggestion**: a **Finding** that something could be better, though nothing is wrong.
+- **Frequency**: how often a **Defect** will be encountered.
+  - Avoid: likelihood
+- **Consequence**: what goes wrong when a **Defect** is encountered.
+- **Severity**: the product of a **Defect**'s **Frequency** and **Consequence**.
+- **Verdict**: the result of a review, APPROVE or REJECT, judged by the **Severity** of the
+  **Defects**.
+
+Actions:
+- **Re-evaluate** a **Defect**: the **Independent reviewer** corrects its **Frequency** and
+  **Consequence** with what it knows beyond the **Satellite**'s **Readable files**.
