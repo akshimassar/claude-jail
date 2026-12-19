@@ -9,7 +9,7 @@ Keys (claude does not get them):
           Auto freeze does, below), d refreshes the dynamic access (claude-access dynamic, all
           sandboxes; only when ~/.config/claude-access/dynamic-hosts lists hosts), e starts a
           new instance, 1-4 switch to that instance, Ctrl-E again goes to the previous instance
-          (below), Ctrl-Q quits the whole tmux session (below), Ctrl-R reloads the launcher (as
+          (below), Ctrl-Q quits the whole tmux session (below), Ctrl-R restarts the launcher (as
           SIGUSR1 does, below), Esc goes back. The arrow keys move a highlight over the rows
           that do something in the menu (all but the 1-4 heading, this instance, instances not
           running and the hints for outside the menu), and Enter picks the one highlighted, the
@@ -31,7 +31,7 @@ clipboard reads, so its image paste works as outside the sandbox. One image per 
 by its instances: Ctrl-V writes it in the instance it is pressed in, whose claude reads it
 right away.
 The menu lists Ctrl-S and Ctrl-R too: Ctrl-S as a hint, there it does nothing; Ctrl-R there
-reloads the launcher, outside the menu it marks as read.
+restarts the launcher, outside the menu it marks as read.
 While frozen, FROZEN is written over the cursor's line, from the cursor on; the rest of claude's
 screen stays as it is. Any key thaws and is passed on as usual, except Enter (it would send the
 prompt), Ctrl-E (the menu and the switches between instances work while frozen; a restart thaws)
@@ -813,8 +813,8 @@ def resumable(session_id=None):
 
 
 if handed_over_jail_name is not None or other_running():
-    # After a reload the args are those to run with; else another instance's conversation is
-    # the last one
+    # After a restart of the launcher the args are those to run with; else another instance's
+    # conversation is the last one
     first_args = remaining_args
 elif resumable():
     first_args = continue_args
@@ -1674,15 +1674,15 @@ signal.signal(signal.SIGHUP, on_term)
 
 # SIGUSR1: restart the launcher itself, with the sandbox (it wakes the select loops through
 # wake_r, which then see this)
-reload_requested = False
+launcher_restart_requested = False
 
 
-def on_reload(signum, frame):
-    global reload_requested
-    reload_requested = True
+def on_restart_launcher(signum, frame):
+    global launcher_restart_requested
+    launcher_restart_requested = True
 
 
-signal.signal(signal.SIGUSR1, on_reload)
+signal.signal(signal.SIGUSR1, on_restart_launcher)
 
 
 def args_for_same_session(state, args):
@@ -1903,8 +1903,8 @@ class Run:
     # --- input ----------------------------------------------------------------
 
     def on_input(self, data):
-        """Pass keys on, except the launcher's. Returns "restart", "new", "quit", "reload" or
-        None."""
+        """Pass keys on, except the launcher's. Returns "restart", "new", "quit",
+        "restart launcher" or None."""
         if keylog and not (self.prompt and self.prompt.get("entry")):  # not a secret typed
             log(f"input {data.hex(' ')} {bytes(data)!r}")
         if only_reports(data):  # passed on, but not input: they neither thaw nor count as it
@@ -2183,7 +2183,8 @@ class Run:
             ("^E", "the previous instance (a second one when this is the only one)", MENU_KEYS[0]),
             ("e", f"a new instance (up to {MAX_INSTANCES})", b"e"),
             ("^Q", "quit: stop all instances, close this tmux session", QUIT_KEYS[0]),
-            ("^R", "reload: the installed launcher, claude with this conversation", READ_KEYS[0]),
+            ("^R", "restart the launcher: the installed version, with this conversation",
+             READ_KEYS[0]),
             ("^S", "(outside the menu) copy the tmux buffer to the X clipboard", None),
             ("^R", "(outside the menu) mark as read: clear the attention icon", None),
             ("Esc", "back to claude", b"\x1b")]]
@@ -2324,7 +2325,7 @@ class Run:
         return True
 
     def menu_key(self, data):
-        """A key in the menu. Returns "restart", "new", "quit", "reload" or None."""
+        """A key in the menu. Returns "restart", "new", "quit", "restart launcher" or None."""
         if self.menu.get("broker"):
             return self.broker_menu_key(data)
         if self.menu.pop("ask", False) and self.autonomous_key(data):
@@ -2337,9 +2338,9 @@ class Run:
         if data in QUIT_KEYS:
             self.close_menu()
             return "quit"
-        if data in READ_KEYS:  # Ctrl-R: in the menu, reload
+        if data in READ_KEYS:  # Ctrl-R: in the menu, restart the launcher
             self.close_menu()
-            return "reload"
+            return "restart launcher"
         if data in MENU_KEYS:
             self.close_menu()
             self.switch()
@@ -2568,7 +2569,8 @@ class Run:
 
     def loop(self):
         """Run until claude exits ("exit"), the menu restarts it ("restart", "new": without
-        resuming) or quits ("quit"), or it or SIGUSR1 reloads the launcher ("reload")."""
+        resuming) or quits ("quit"), or it or SIGUSR1 restarts the launcher
+        ("restart launcher")."""
         open_ = True
         broker_fd = self.broker.fileno() if self.broker else None
         while True:
@@ -2595,8 +2597,8 @@ class Run:
                     pass
                 if open_ and signal.SIGWINCH in sigs:  # not on SIGCHLD: tmux runs in on_resize
                     self.on_resize()
-            if reload_requested:
-                return "reload"
+            if launcher_restart_requested:
+                return "restart launcher"
             if self.menu and self.menu.pop("redraw", False):
                 self.draw_menu()  # the status came in
             if listener in r:
@@ -2673,8 +2675,8 @@ class Run:
 
 def wait_restart(code, ran, state, args):
     """Between runs, wait for a key: the args for the next run (Enter: resuming the session of
-    *state*, after the run with *args*; n: a new one, told to *state*), "reload" on SIGUSR1, or None
-    to quit."""
+    *state*, after the run with *args*; n: a new one, told to *state*), "restart launcher" on
+    SIGUSR1, or None to quit."""
     message(f"claude exited with code {code} after {fmt_secs(ran)}. "
             f"Enter: restart with this conversation, n: new conversation, q: quit.")
     while True:
@@ -2685,8 +2687,8 @@ def wait_restart(code, ran, state, args):
                     pass
             except BlockingIOError:
                 pass
-            if reload_requested:
-                return "reload"
+            if launcher_restart_requested:
+                return "restart launcher"
         if in_fd in r:
             data = os.read(in_fd, 256)
             if not only_reports(data):
@@ -2714,7 +2716,7 @@ run = None
 code = 0
 close_pane = False
 quit_session = False
-reload_args = None  # SIGUSR1 came: the args the launcher runs again with
+launcher_restart_args = None  # SIGUSR1 came: the args the launcher runs again with
 mark_pane(True)
 try:
     tty.setraw(in_fd)
@@ -2739,9 +2741,9 @@ try:
         ran = time.monotonic() - run.started
         log(f"ended ({action}), code {code} after {fmt_secs(ran)}")
         run = None
-        if action == "reload":
-            message("reloading the launcher, restarting claude with this conversation")
-            reload_args = args_for_same_session(state, args)
+        if action == "restart launcher":
+            message("restarting the launcher, and claude with this conversation")
+            launcher_restart_args = args_for_same_session(state, args)
             break
         if action == "quit":
             message("quit: stopping the other instances and closing the tmux session"
@@ -2765,9 +2767,9 @@ try:
             close_pane = True
             break
         next_args = wait_restart(code, ran, state, args)
-        if next_args == "reload":
-            message("reloading the launcher, restarting claude with this conversation")
-            reload_args = args_for_same_session(state, args)
+        if next_args == "restart launcher":
+            message("restarting the launcher, and claude with this conversation")
+            launcher_restart_args = args_for_same_session(state, args)
             break
         if next_args is None:
             message("quit")
@@ -2787,13 +2789,13 @@ finally:
     mark_pane(False)
     listener.close()
     launcher_socket.unlink(missing_ok=True)
-if reload_args is not None:
+if launcher_restart_args is not None:
     # The sandbox is stopped and this instance's jail name free: the launcher file again, the
     # same instance in the same pane (no tmux of its own)
     session_state = state.session_state.to_json()
     log(f"restart: running the launcher again, as {jail_name}, session state {session_state}")
     script = str(Path(__file__).resolve())
-    os.execve(script, [script, "--no-tmux", str(work_dir), *reload_args],
+    os.execve(script, [script, "--no-tmux", str(work_dir), *launcher_restart_args],
               {**os.environ, "CLAUDE_LAUNCHER_JAIL": jail_name,
                "CLAUDE_LAUNCHER_SESSION_STATE": session_state})
 if close_pane and tmux_pane:
