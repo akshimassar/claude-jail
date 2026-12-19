@@ -60,6 +60,7 @@ FILES = [
     for f in ["set-title.sh", "NOTES.md"]
 ] + [
     ("agents/independent-reviewer.md", APP_HOME + "/.claude/agents", 0o644, "independent-reviewer.md"),
+    ("agents/independent-reviewer-satellite.md", APP_HOME + "/.claude/agents", 0o644, "independent-reviewer-satellite.md"),
 ]
 
 # name, directory: files an earlier version installed, no longer used

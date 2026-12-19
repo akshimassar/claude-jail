@@ -61,6 +61,7 @@ FILES = [
 ] + [
     ("agents/hass-reviewer.md", H + "/.claude/agents", 0o644, "hass-reviewer.md"),
     ("agents/independent-reviewer.md", H + "/.claude/agents", 0o644, "independent-reviewer.md"),
+    ("agents/independent-reviewer-satellite.md", H + "/.claude/agents", 0o644, "independent-reviewer-satellite.md"),
 ]
 
 # name, directory: files an earlier version installed, no longer used

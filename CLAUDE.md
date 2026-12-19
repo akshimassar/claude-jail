@@ -48,7 +48,7 @@ instead of proposing changes.
   of them (chats can run commands too); "the agent" is Claude, as their opening line says. A change
   to those rules is made in this file too, without asking.
 - Skills in `skills/<name>/SKILL.md` (with any files of their own next to it).
-  Each skill file is listed by hand in SKILLS (or REVIEW_FILES, or as an entry of its own in FILES) of installer/desktop.py, which FILES of installer/home.py uses too (the desktop installer copies them and the independent-reviewer agent into the app's own ~/.claude).
+  Each skill file is listed by hand in SKILLS (or REVIEW_FILES, or as an entry of its own in FILES) of installer/desktop.py, which FILES of installer/home.py uses too (the desktop installer copies them and the independent-reviewer agents into the app's own ~/.claude).
 - Skills of the home setup only in `home-skills/<name>/SKILL.md`, listed in FILES of
   installer/home.py: bambulab-printers, planka, home-assistant. Each contains the helper usage
   and details of one system; the home CLAUDE.host.md contains only the limits on using it (its
@@ -56,13 +56,14 @@ instead of proposing changes.
 - Agents in `agents/<name>.md`, installed to ~/.claude/agents by the home install-claude.sh
   (hass-reviewer: reviews commits in the HA config clone, whose CLAUDE.md says when; the
   home-assistant skill points to that CLAUDE.md; independent-reviewer:
-  used by the Code step of the structured-change skill and by the independent-review skill, which passes it
-  the git diff command that shows the changes, the requirements and the context, and starts a
-  second one in parallel for any focus questions). Its "# General rules" are composed by hand from
+  used by the Code step of the structured-change skill and by the independent-review and
+  architecture-review skills, which pass it the git diff command that shows the changes, the
+  requirements and the FS context; it has the changes reviewed by independent-reviewer-satellite
+  agents, which it chooses, and composes their reports). Their "# General rules", the same in both, are composed by hand from
   CLAUDE.global.md without its final import, by meaning: copied where a rule means the same
   for a reviewer (mentions of the user included), adjusted where it means something else,
   left out where it means nothing. E.g. an assumption the reviewer has to make means the
-  requirements or the context lack information, which may show communication between
+  requirements or the FS context lack information, which may show communication between
   layers that shouldn't happen. A change to such a rule in CLAUDE.global.md is made in
   them too, without asking; the user is told when it was adjusted or left out.
 - Installed copies are in `~/local/bin`, `~/.config/firejail`, `~/.claude/CLAUDE.md`, `~/.claude/CLAUDE.host.md` and `~/.claude/skills`.

@@ -7,8 +7,8 @@ disable-model-invocation: true
 
 # Independent review
 
-Start the independent reviewer agent (`independent-reviewer`), which reviews the changes with a
-fresh context, and pass it nothing beyond the prompt below.
+Start the independent reviewer agent (`independent-reviewer`), which has the changes reviewed with
+fresh contexts, and pass it nothing beyond the prompt below.
 
 Which changes: `$ARGUMENTS`
 
@@ -38,28 +38,18 @@ default below applies.
 
 The requirements are the ones given, as paths or as the text itself; without them, the paths of
 the specs in the repository for the affected area. If there are none, ask the user and wait.
+They are followed by the focus questions, if given, as a numbered list headed "Focus
+questions:", worded as the user gave them; with "layers", by the request to review the
+separation into layers.
 
-The context is a copy of the repository's working tree in a new directory under TMPDIR, without
-`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude/` at any depth: the reviewer must
-receive no instructions beyond its own. Leave out what the review doesn't need either, such as
-caches, installed packages and build output. Remove the copy once the review is done.
+The FS context is the repository's working tree.
 
 The prompt is exactly these three lines:
 
     Diff: `git diff <arguments>`
     Requirements: <the requirements>
-    Context: <the copy>
+    FS context: <the FS context>
 
-Start the agents in parallel: one with the prompt above, and one more for each of these that
-is given:
-1. Focus questions: its requirements are followed by the focus questions, as a numbered list
-   headed "Focus questions:", worded as the user gave them.
-2. "layers": its requirements also include the skill file
-   `~/.claude/skills/layered-architecture/SKILL.md`, as an absolute path.
-
-When they finish, show the user the `git diff` arguments used, with the commits they cover (short
-hash and subject), the requirements, and one report: the findings of all agents merged, a
-finding several made given once, each marked with the reviews that made it (generic, focused,
-layers) so the user sees what the generic review missed; the answers to the focus questions; and
-the verdict, REJECT if any agent rejects. Then stop. Apart from the staging above, don't
-change anything or propose fixes; the user decides what to do next.
+When it finishes, show the user the `git diff` arguments used, with the commits they cover (short
+hash and subject), the requirements, and the agent's report. Then stop. Apart from the staging
+above, don't change anything or propose fixes; the user decides what to do next.

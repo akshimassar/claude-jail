@@ -10,14 +10,11 @@ Changes: `$ARGUMENTS`
 
 1. Work out which changes are meant and the requirements, as the independent review skill
    (`independent-review`) describes; without a description, the staged changes.
-2. Start one independent reviewer agent (`independent-reviewer`) with the prompt made as
-   `independent-review` describes, except:
-   1. The context is the project's working directory, not a copy.
-   2. The requirements are followed by the skill files of `layered-architecture` and
-      `ubiquitous-language` (in `~/.claude/skills/`, as absolute paths), and by these focus
-      questions:
-      1. Can the architecture be reworked into a better, cleaner one?
-      2. Can it be simplified?
+2. Start the independent reviewer agent (`independent-reviewer`) with the prompt made as
+   `independent-review` describes, except that the requirements are followed by these focus
+   questions:
+   1. Can the architecture be reworked into a better, cleaner one?
+   2. Can it be simplified?
 3. On REJECT, rework the changes by the findings you agree with, stage them, and review
    again: up to three rounds in all.
 4. Ask the user, and wait for the answer, about: a finding you are not sure about, a finding

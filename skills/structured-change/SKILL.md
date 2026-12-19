@@ -128,16 +128,13 @@ can't cover, tell the user when you find it, and again in the Report.
 
 1. Change the code according to the established architecture.
 2. Stage the changes and have them reviewed by the independent reviewer agent
-   (`independent-reviewer`): against the Brief and the Spec, with a copy of the repository
-   as the context, made as the independent review skill (`independent-review`) describes,
-   with the review of the layers. On REJECT:
+   (`independent-reviewer`), with the prompt made as the independent review skill
+   (`independent-review`) describes: against the Brief and the Spec, with the review of the
+   layers. On REJECT:
    1. If there is an architecture defect or insufficient information, present the findings to
       the user and wait for their decision.
    2. Otherwise, rework the code and run the review again. If its verdict is still REJECT, stop
       and ask the user to decide.
-
-   On APPROVE, apply the suggestions you agree with and note the ones you skipped for the
-   Report.
 
 ### Step 6: Report
 
@@ -148,7 +145,8 @@ Present the result to the user and get their approval:
 2. Each choice made on your own recommendation: the options and why this one.
 3. The steps skipped, and why.
 4. What the tests don't cover.
-5. The verdict of the independent review and the suggestions you did not apply.
+5. The verdict of the independent review, and the findings left as they are, each defect with
+   its frequency and consequence.
 
 ### Step 7: Commit
 
