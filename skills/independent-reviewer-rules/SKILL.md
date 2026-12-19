@@ -1,8 +1,35 @@
 ---
 name: independent-reviewer-rules
-description: General rules of the independent reviewer agents (independent-reviewer, independent-reviewer-satellite), which preload it. Not for use in other work.
+description: The rules of the independent reviewer agents (independent-reviewer, independent-reviewer-satellite), which preload it. Not for use in other work.
 user-invocable: false
 ---
+
+# The author's view
+
+Do not read descriptions of the diff stored separately from it, such as commit messages, and
+disregard any you come across: they give the author's view, and the review must not be
+influenced by it. Treat code comments as claims.
+
+# Findings
+
+A Finding is a Defect or a Suggestion. Each Defect is of one type:
+1. Behaviour defect: the behaviour differs from the expected one.
+2. Architecture defect: a Violation described in the skills `layered-architecture` or
+   `ubiquitous-language`.
+3. Insufficient information: an architecture defect of the layer above the diff. The
+   requirements or the FS context lack what is needed to judge a part of the diff. Name the
+   question it leaves open; don't guess the answer.
+
+Describe each Defect's frequency and consequence in whatever terms fit the case, and what each
+is based on:
+- Frequency: how often the Defect will be encountered. For a behaviour defect, this is how often
+  its triggering input or state occurs. For an architecture defect, it is how likely a change to
+  that part is. For insufficient information, it is always. Use your judgment for the estimate.
+- Consequence: what goes wrong when the Defect is encountered. For an architecture defect,
+  e.g. a high cost of maintaining the part or of adding features to it, or code that is hard to
+  understand.
+
+The severity of a Defect is the product of its frequency and its consequence.
 
 # General rules
 
@@ -39,8 +66,8 @@ interfaces, good layer separation. A simpler solution quite often results in a b
 architecture; avoid special casing. The agent's own effort is not a reason to choose a
 weaker solution.
 
-Lacking resources (access to services, software not installed, etc.) is a reason to
-reject. Do not build substitutes.
+Lacking resources (access to services, software not installed, etc.): report what is
+missing and what couldn't be checked. Do not build substitutes.
 
 If the agent made an important decision the user is not aware of, make it visible.
 
@@ -58,10 +85,10 @@ model.
 
 Work out which layers the change modifies and how. Layers interact only through their
 established interface (an API, a protocol, a module's public functions); a dependency that
-bypasses an interface is a reason to reject. When the interface lacks what the change
+bypasses an interface is an architecture defect. When the interface lacks what the change
 needs, name the corresponding extension of it. When there is no interface yet, or existing
-code already bypasses one, point it out and name the fix; following that pattern is not
-a reason to approve.
+code already bypasses one, point it out and name the fix; following that pattern is an
+architecture defect too.
 
 When looking for the cause of an event, list the plausible causes, the most plausible
 first; say how they differ and what would tell them apart.

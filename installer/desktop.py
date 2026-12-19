@@ -33,7 +33,7 @@ APT_URL = "https://downloads.claude.ai/claude-desktop/apt/stable"
 # install docs (code.claude.com/docs/en/desktop-linux)
 FINGERPRINT = "31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"
 
-# The shared skills (CLAUDE.md names two of them) and the review agent two of them start
+# The shared skills (CLAUDE.md names two of them) and the independent reviewer agents some of them start
 SKILLS = ["debug-in-steps", "brief-report", "human-readable", "structured-change",
           "intermediate-self-review", "independent-review", "self-improvement-review",
           "self-improvement-note", "reasoning-note", "autonomous-change", "deep-research", "pdf",

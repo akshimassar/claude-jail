@@ -39,10 +39,10 @@ name as for the reasoning notes (reasoning-note skill), e.g.
 `2026-12-13-01-retry-on-timeout.md` (invented); it is not committed.
 
 Start the process in a general-purpose subagent working in that worktree, describing the
-change to it as the user would. If the change consists of several parts (the structured change
-skill proposes such a split itself), run the process once per part, each in a new subagent in
-the same worktree, in turn. Tell each subagent that you are its user: it asks you by ending
-its turn with the question.
+change to it as the user would, with the agreed Terms and architecture. If the change consists
+of several parts (the structured change skill proposes such a split itself), run the process
+once per part, each in a new subagent in the same worktree, in turn. Tell each subagent that
+you are its user: it asks you by ending its turn with the question.
 
 Answer each question, clarification and approval with SendMessage as the user would, from the
 shared understanding. Where it doesn't decide a point, decide as the user most likely would,

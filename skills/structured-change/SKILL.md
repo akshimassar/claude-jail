@@ -47,8 +47,8 @@ user's approval of each one; the user approves the Report, and the change is com
 
 ### Skipping steps
 
-Skip a step when the change has nothing to settle in it, and tell the user in one line which
-ones you skip and why. The Brief is never skipped; for a small change, it is a sentence or two.
+Skip Vocabulary, Spec, Tests or Architecture when the change needs nothing there, and tell the
+user in one line which ones you skip and why. For a small change, the Brief is a sentence or two.
 
 ### Self-review
 
@@ -131,12 +131,13 @@ can't cover, tell the user when you find it, and again in the Report.
 1. Change the code according to the established architecture.
 2. Stage the changes and have them reviewed by the independent reviewer agent
    (`independent-reviewer`), with the prompt made as the independent review skill
-   (`independent-review`) describes: against the Brief and the Spec, with the review of the
-   layers. On REJECT:
-   1. If there is an architecture defect or insufficient information, present the findings to
-      the user and wait for their decision.
+   (`independent-review`) describes: against the Brief and the Spec. On REJECT:
+   1. If an architecture defect or insufficient information is a reason for it, present the
+      findings to the user and wait for their decision.
    2. Otherwise, rework the code and run the review again. If its verdict is still REJECT, stop
       and ask the user to decide.
+
+   On APPROVE, fix the findings you consider worth fixing.
 
 ### Step 7: Report
 

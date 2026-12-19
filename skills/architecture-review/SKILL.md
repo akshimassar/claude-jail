@@ -11,8 +11,8 @@ Changes: `$ARGUMENTS`
 1. Work out which changes are meant and the requirements, as the independent review skill
    (`independent-review`) describes; without a description, the staged changes.
 2. Start the independent reviewer agent (`independent-reviewer`) with the prompt made as
-   `independent-review` describes, except that the requirements are followed by these focus
-   questions:
+   `independent-review` describes. The requirements also say that only the architecture is to
+   be judged, as the implementation may still be missing, and end with these focus questions:
    1. Can the architecture be reworked into a better, cleaner one?
    2. Can it be simplified?
 3. On REJECT, rework the changes by the findings you agree with, stage them, and review
