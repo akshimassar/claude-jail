@@ -11,6 +11,13 @@ instead of proposing changes.
   jail-bin/ (utilities only the jail uses, installed to ~/.claude-jail/bin, read-only in the jail and first in its PATH via claude-bin; xclip-standin, installed as xclip: outputs the image the launcher saves on Ctrl-V), claude.profile.in (a template), non-local*.net (non-local-and-ha.net.in a template), CLAUDE.global.md and CLAUDE.host.md (see below), grafana-dashboard-rules.md (installed to ~/.claude), installer/ (the Python package the installers run, see its __init__.py; tests: `python3 -m pytest installer/tests`), the settings (automode.json: auto mode
   classifier sections, permissions.json: permission rules, settings.json: other settings, all
   merged into ~/.claude/settings.json).
+- The launcher's module in `launcher/`: instance_state.py, the state of a launcher instance (the
+  agent and user phases, the session state) and the rules that decide from it when to freeze
+  the sandbox. It knows nothing of the terminal, tmux, systemd or file descriptors:
+  claude-launcher passes the events to it and carries out the effects. Installed to
+  ~/.claude-jail/launcher, which no sandbox has access to (listed in FILES of both
+  installers). Tests: `python3 -m pytest launcher/tests`; what claude-launcher does with it
+  is checked by hand.
 - Global instructions: `CLAUDE.global.md`, installed as ~/.claude/CLAUDE.md, the same in
   every setup: the rules, then under "# Environment" what is true in every launcher's sandbox,
   ending with an @import of ~/.claude/CLAUDE.host.md. Each setup has its own `CLAUDE.host.md`

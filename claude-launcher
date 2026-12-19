@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """claude, with the launcher staying in between: it runs the sandbox on a pty of its own, passes
-keys and output through, restarts claude when it exits and freezes the sandbox when idle (as
-claude-freeze watch, so the tmux session has no freeze window).
+keys and output through, restarts claude when it exits and freezes the sandbox while neither the
+agent nor the user needs it (Auto freeze, below; the tmux session has no freeze window).
 
 Keys (claude does not get them):
   Ctrl-E  the launcher's menu, in place of claude's screen: r restarts claude (with the last
@@ -20,7 +20,7 @@ Keys (claude does not get them):
           Claude's screen comes back unchanged (the terminal's alternate screen, or a tmux
           capture-pane copy when claude is on it).
   Ctrl-S  copy tmux's most recent paste buffer to the X clipboard and primary selection.
-  Ctrl-R  mark as read: clear this instance's pending-review icon (below), if any.
+  Ctrl-R  mark as read: clear this instance's attention icon (below), if any.
 Ctrl-V is passed on to claude, but first the image in the X clipboard (PNG, else BMP: what claude
 asks for), if any, is saved to /tmp/ai-<name>.from-host/clipboard-image.png (or .bmp), the
 one before removed: a directory the sandbox sees read-only, so it cannot put a symlink there for
@@ -35,17 +35,17 @@ reloads the launcher, outside the menu it marks as read.
 While frozen, FROZEN is written over the cursor's line, from the cursor on; the rest of claude's
 screen stays as it is. Any key thaws and is passed on as usual, except Enter (it would send the
 prompt), Ctrl-E (the menu and the switches between instances work while frozen; a restart thaws)
-and Ctrl-S and Ctrl-R (neither thaws). Focus events (window or tab switched), mouse moves without
-a button (hover) and theme change reports are passed on but neither thaw nor count as input. On
-thaw, the line is painted back from a copy taken with tmux capture-pane (outside tmux: no FROZEN
-line). If the window was resized while frozen, claude is made to redraw on thaw: one column
-narrower, then after RESIZE_NUDGE the real size (a frozen claude gets the resizes as one, and
-when the size ends where it started, it would not redraw at all). While its pane is hidden
-behind another instance's zoomed one, claude keeps its size (the pane is narrower then), and its
-output is held (up to HIDDEN_HOLD) instead of written into the narrow pane, where tmux would
-wrap it; when the pane shows again, the held output goes out first, at full width again, so the
-screen comes out right even when claude froze meanwhile (a freeze while hidden draws its FROZEN
-line then). Claude is also made to redraw the same way (on thaw, if frozen), as tmux cut its
+and Ctrl-S and Ctrl-R (neither thaws). Reports the terminal sends by itself (REPORT_RE: focus
+events, mouse moves without a button, theme changes, replies to claude's queries) are passed on but
+neither thaw nor count as input. On thaw, the line is painted back from a copy taken with tmux
+capture-pane (outside tmux: no FROZEN line). If the window was resized while frozen, claude is made
+to redraw on thaw: one column narrower, then after RESIZE_NUDGE the real size (a frozen claude gets
+the resizes as one, and when the size ends where it started, it would not redraw at all). While its
+pane is hidden behind another instance's zoomed one, claude keeps its size (the pane is narrower
+then), and its output is held (up to HIDDEN_HOLD) instead of written into the narrow pane, where
+tmux would wrap it; when the pane shows again, the held output goes out first, at full width again,
+so the screen comes out right even when claude froze meanwhile (a freeze while hidden draws its
+FROZEN line then). Claude is also made to redraw the same way (on thaw, if frozen), as tmux cut its
 screen.
 
 Up to MAX_INSTANCES instances, numbered: instance N runs in its own sandbox, ai-<name>-N (instance
@@ -63,29 +63,29 @@ only on thaw, would show up with rows missing. When claude exits while another i
 runs, the launcher closes its pane (tmux unzooms the window then: the panes left are side by side
 again and one is zoomed, the one Ctrl-E twice would go to, or the one shown if this was hidden);
 the last one left asks as below. The session name in the terminal title and the status bar gets
-one icon per instance (INSTANCE_FLAGS): its pending-review icon (below), else "⏰" while it runs as
-autonomous agent and is not frozen, else "🗿", but no 🗿 while it is the only instance. They come
-in the order of the instances' numbers, so each keeps its place; while more than one runs, the
-one shown is in square brackets: 🗿[💡]⏰.
+one icon per instance (INSTANCE_FLAGS): its own (instance_icon: ❓ while the access broker asks,
+else its attention icon, below, else "⏰" in autonomous mode while not frozen), else "🗿", but no 🗿
+while it is the only instance. They come in the order of the instances' numbers, so each keeps its
+place; while more than one runs, the one shown is in square brackets: 🗿[💡]⏰.
 
 Ctrl-Q in the menu: SIGTERM to the launchers in the session's other panes (each stops its sandbox
 as on any exit: thaw, SIGTERM, after STOP_TIMEOUT kill), this one stops its own, waits up to
 QUIT_WAIT for the others to end, then kills the tmux session (all its windows, the terminal too).
 Outside tmux it only stops this claude and quits.
 
-Auto freeze: after QUIET without input or output, or after IDLE without input even with output
-(0 disables a rule). In the menu, a (autonomous agent) and then a digit 1-9: an autonomous credit
-time of that many quarter hours (15m-2h15m), for this instance only. Each freeze, by any rule,
-spends the time from the last input (or thaw) to the freeze; the mode ends at a freeze that leaves
-less credit than IDLE (so a short rest cannot cut the next turn off), when claude restarts, or with
-a in the menu again (the menu closes after the digit, and after a that turns it off). Meanwhile
-IDLE becomes the credit left and QUIET becomes AUTONOMOUS_QUIET, the menu shows the credit left,
-and the instance's icon is "⏰" (while frozen, the usual one).
-A submitted prompt (UserPromptSubmit hook, below) turns QUIET off until the next freeze, by any
-rule, or until Esc or Ctrl-C is passed on to claude (the launcher acts on no hook for an
-interrupt): a turn may run without output for long (a subagent, a long command, a permission
-prompt from a subagent), and a Stop whose freeze does not come (below) means something is still
-running. IDLE still applies.
+Auto freeze: the sandbox runs only while the user interacts with it or the agent works. The
+launcher tells the module instance_state (in STATE_DIR) of each event: the hooks (below), the
+user's input (any key, click or scroll in the window, the launcher's own keys included), each
+start, freeze and thaw of the sandbox. The module keeps the phases of the agent and the user and
+the session state, and says when to freeze; its docstring has the rules and their known limits. The
+launcher freezes then, but not while the menu is up, and FREEZE_RETRY after a freeze that failed.
+Autonomous mode: in the menu, a and then a digit 1-9 give the session a credit of that many quarter
+hours (15m-2h15m) to work without input, spent and ended as the module says, or ended with a in
+the menu again (the menu closes after the digit, and after a that turns it off). Meanwhile the
+menu shows the credit left, and the instance's icon is "⏰" (while frozen, the usual one).
+The session state (the attention and autonomous mode) is kept when claude is restarted with the same
+conversation, and starts anew with a new one (n). Not yet: a reload of the launcher itself loses
+it, and /clear and /resume in claude don't reset it.
 
 Launcher socket: Claude Code reaches the launcher through a socket of this instance, /tmp/<jail
 name>.launcher.sock (outside TMPDIR, so the other instances' sandboxes do not see it; passed in
@@ -119,23 +119,16 @@ WorktreeRemove, whose hook replaces git's work; PreSkillShellCommand and Interru
 Claude Code 2.1.299, which warns of them at start), which sends its JSON input to the launcher
 socket (above); each is logged (MASKED_FIELDS, content such as the reply text, prompts and
 tool calls' input and output, masked: cut after the first of SECRET_KEYWORDS or
-SECRET_PREFIXES, and to MASKED_LENGTH characters at most). The hooks only logged are async; Stop,
-StopFailure, PermissionRequest, PreToolUse for AskUserQuestion and UserPromptSubmit (the QUIET
-rule above) are not, nor are SessionEnd (claude may exit before an async hook runs),
-PreSkillShellCommand (the docs ask for a hook that isn't) and Interrupt (async is ignored).
-Pending review: the instance's icon becomes the last hook event's (PENDING_ICONS: 💡
-claude finished, ❗ the turn ended on an API error, ❓ it asks for permission or asks a question;
-not for a question from an agent, with agent_id, such as the hidden one that suggests the next
-prompt) until a key is passed on to claude or Ctrl-R marks it as read. Stop's 💡 and
-StopFailure's ❗ show only when their own freeze (below) comes, as only then the reply is final;
-when it does not come, claude goes on (a queued message, background tasks) and the next hook
-brings the icon.
-Stop and StopFailure also freeze HOOK_DELAY + HOOK_QUIET later, unless a key is passed on to
-claude first or claude writes anything after HOOK_DELAY (e.g. a message queued during the reply,
-which Claude Code starts as a new turn right after the Stop; the event does not show it);
-Stop only while no background task (shell or subagent) has status running, else it cancels a
-freeze still due. This is on top of QUIET and IDLE. Output in HOOK_DELAY is claude still
-drawing, so it is skipped: the last status update and the suggested next prompt.
+SECRET_PREFIXES, and to MASKED_LENGTH characters at most) and passed to the instance's state
+(above). The hooks only logged are async. Those that change a phase or the attention are not, as
+an async hook can arrive after the turn's Stop: SessionStart, UserPromptSubmit, PreToolUse,
+PermissionRequest, Stop, StopFailure, Interrupt, PreCompact and PostCompact. Nor are SessionEnd
+(claude may exit before an async hook runs) and PreSkillShellCommand (the docs ask for a hook that
+isn't).
+Attention icon: why the agent waits for the user (ATTENTION_ICONS): 💡 its turn ended, ❗ its turn
+ended on an API error, ❓ it asks for permission or asks a question. It shows right then, until a
+key is passed on to claude, Ctrl-R marks it as read or the agent starts to work again. At a Stop
+with a background task still running the agent goes on working, so no 💡 shows.
 Access broker (access-broker/SPEC.md): the launcher runs the broker in a thread of its own
 (access_broker.service, from the package in BROKER_DIR), started before claude's first run and
 kept across its restarts; one that has ended is started again with the next run, and one that
@@ -229,26 +222,16 @@ MENU_KEYS = (b"\x05", b"\x1b[27;5;101~", b"\x1b[101;5u")
 COPY_KEYS = (b"\x13", b"\x1b[27;5;115~", b"\x1b[115;5u")
 # Ctrl-V, passed on: claude pastes an image; the launcher saves the X clipboard's first
 PASTE_IMAGE_KEYS = (b"\x16", b"\x1b[27;5;118~", b"\x1b[118;5u")
-# Ctrl-R: mark as read, clear the pending-review icon
+# Ctrl-R: mark as read, clear the Attention
 READ_KEYS = (b"\x12", b"\x1b[27;5;114~", b"\x1b[114;5u")
 # In the menu, Ctrl-Q: stop all instances and close the tmux session
 QUIT_KEYS = (b"\x11", b"\x1b[27;5;113~", b"\x1b[113;5u")
-# Esc and Ctrl-C, passed on: they interrupt claude, so QUIET applies again (Auto freeze)
-INTERRUPT_KEYS = (b"\x1b", b"\x1b[27u", b"\x03", b"\x1b[27;5;99~", b"\x1b[99;5u")
 # After Ctrl-E, how long to wait for a second one (switch to the previous instance) before the menu
 MENU_WAIT = 0.4
 # How many instances can run in one directory (Ctrl-E e, Ctrl-E 1-4)
 MAX_INSTANCES = 4
-QUIET = 60
-IDLE = 15 * 60
-# Autonomous agent (menu: a): QUIET instead; IDLE becomes the autonomous credit time left
-AUTONOMOUS_QUIET = 5 * 60
-# After a Stop or StopFailure hook (Pending review): output is ignored for HOOK_DELAY, as claude
-# still draws then: the last update of its status (right at the Stop) and the suggested next
-# prompt in the input line (dim, 1.4-2s after it); then any output in the next HOOK_QUIET cancels
-# the freeze, which comes at the end of it
-HOOK_DELAY = 3
-HOOK_QUIET = 1
+# After a failed freeze, how long until the next try
+FREEZE_RETRY = 60
 # While frozen, how often to check for an external thaw (claude-freeze thaw)
 FROZEN_RECHECK = 5
 # After a thaw with a resize while frozen: how long claude sees one column less, so it redraws
@@ -275,6 +258,14 @@ try:
     from access_broker import panel
 except Exception:  # not installed: the menus are drawn plain
     panel = None
+# The state of this instance (launcher/instance_state.py in the sources), not visible in the
+# sandbox either
+STATE_DIR = home / ".claude-jail" / "launcher"
+sys.path.append(str(STATE_DIR))
+try:
+    from instance_state import NO_INPUT_LIMIT, Attention, InstanceState
+except ImportError as e:
+    sys.exit(f"Error: the launcher is not installed whole ({STATE_DIR}): {e}")
 cwd = Path.cwd().resolve()
 
 
@@ -859,23 +850,31 @@ INPUT_MODES = (b"1000", b"1002", b"1003", b"1006", b"1004", b"2004")
 OTHER_KEYS_RE = re.compile(rb"\x1b\[>4(?:;\d*)?m")
 KITTY_RE = re.compile(rb"\x1b\[([>=<])(\d*)(?:;\d*)?u")
 PASTE_START, PASTE_END = b"\x1b[200~", b"\x1b[201~"
-# Focus events, sent while claude has them on (?1004h)
-FOCUS_IN, FOCUS_OUT = b"\x1b[I", b"\x1b[O"
+# What the terminal sends by itself, without the user doing anything in the window: reports. No key
+# sends any of these: CSI ? starts only reports, and the others are whole strings.
+#   ESC [ I, ESC [ O    focus events, while claude has them on (?1004h)
+#   ESC [ ? ...         a theme change (?997;n n), and the replies to claude's queries at its start:
+#                       device attributes (c), keyboard protocol (u), a mode ($y)
+#   ESC ] n ; ... BEL   the replies on the background colour (11) and OSC 7501 (or ESC \ at the end)
+#   ESC P > | ... ESC \ the reply on the terminal's version
+# Not here: the cursor position (ESC [ y ; x R), as claude doesn't ask for it and Shift-F3 looks
+# the same
+REPORT_RE = re.compile(rb"\x1b\[[IO]|\x1b\[\?[0-9;]*\$?[a-z]"
+                       rb"|\x1b\][0-9]+;[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP>\|[^\x1b]*\x1b\\")
 # Mouse reports (SGR: ESC [ < b;x;y M|m, legacy: ESC [ M b x y); b with the motion bit (32) and
-# button bits 3 (none) is a move without a button: hover
-# Terminal reports of a light/dark theme change (ESC [ ? 997 ; n n), after claude asked for them
-THEME_RE = re.compile(rb"\x1b\[\?997;\d+n")
+# button bits 3 (none) is a move without a button, hover, which is a report as those above
 MOUSE_RE = re.compile(rb"\x1b\[<(\d+);\d+;\d+[Mm]|\x1b\[M([\x20-\xff])[\x20-\xff]{2}")
 
 
-def passive(data):
-    """Only focus events, hover and theme reports: not input from the user."""
+def only_reports(data):
+    """Only reports the terminal sends by itself: not input from the user."""
     def is_hover(m):
         b = int(m[1]) if m[1] is not None else m[2][0] - 32
         return b & 32 and b & 3 == 3
-    rest = THEME_RE.sub(b"", data.replace(FOCUS_IN, b"").replace(FOCUS_OUT, b""))
-    rest = MOUSE_RE.sub(lambda m: b"" if is_hover(m) else m[0], rest)
-    return not rest
+    rest = MOUSE_RE.sub(lambda m: b"" if is_hover(m) else m[0], data)
+    return not REPORT_RE.sub(b"", rest)
+
+
 # Terminal modes claude may leave on when it dies: mouse, focus events, bracketed paste,
 # modifyOtherKeys, kitty keyboard flags; then the cursor back on
 TERM_RESET = (b"\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l"
@@ -917,26 +916,6 @@ WORD_END = r"(?:(?![^\W\d_])|(?<=[a-z])(?=[A-Z]))"
 SECRET_RE = re.compile(
     WORD_START + "(?i:(?:" + "|".join(k.replace(" ", "[ _-]?") for k in SECRET_KEYWORDS) + ")s?)"
     + WORD_END + "|" + "|".join(map(re.escape, SECRET_PREFIXES)))
-
-
-# Escape sequences in claude's output: CSI, OSC (its text after the first ;), other ESC x
-ESC_RE = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][0-9]*;?|\x1b[^\[\]]")
-# Bytes of claude's output (or of the input) to log, masked: when it cancels a hook freeze or
-# resets the QUIET timer
-LOG_BYTES = 100
-# While QUIET applies, how often at most to log what resets its timer
-RESET_LOG_EVERY = 30
-
-
-def mask_bytes(data):
-    """Claude's output or the input for the log: escape sequences kept (but an OSC's text),
-    letters, digits and other non-ASCII bytes outside them as x, so the text is left out."""
-    out, pos = bytearray(), 0
-    for m in ESC_RE.finditer(data):
-        out += re.sub(rb"[A-Za-z0-9\x80-\xff]", b"x", data[pos:m.start()]) + m[0]
-        pos = m.end()
-    out += re.sub(rb"[A-Za-z0-9\x80-\xff]", b"x", data[pos:])
-    return bytes(out)
 
 
 def to_json(value):
@@ -1368,10 +1347,8 @@ PANE_MARK = "@claude-launcher"
 PANE_PID = "@claude-launcher-pid"
 # Which instance the last switch in a window came from (window option, its pane id; Ctrl-E twice)
 WINDOW_PREVIOUS = "@claude-previous"
-# Marks a pane whose instance runs as autonomous agent (menu: a)
-PANE_AUTONOMOUS = "@claude-autonomous"
-# A pane's pending-review icon (pane option, the icon as value)
-PANE_PENDING = "@claude-pending"
+# A pane's icon (pane option, the icon as value; instance_icon)
+PANE_ICON = "@claude-icon"
 # A pane's session name (pane option, the name as value; Session name)
 PANE_NAME = "@claude-session-name"
 # The status line ends this many columns short of claude's width: Claude Code cuts a longer one
@@ -1384,28 +1361,28 @@ MENU_NAME_MAX = 40
 MENU_SIZE = (141, 38)
 # The session name's style in the status line: bright white, not dimmed
 NAME_STYLE = "\x1b[22;97m"
-# The icon for each hook event, as hook_event_name gives it; for PreToolUse, by tool_name
-PENDING_ICONS = {"Stop": "💡", "StopFailure": "❗", "PermissionRequest": "❓",
-                 "AskUserQuestion": "❓"}
-# And while the access broker asks the user
+# The Attention icons
+ATTENTION_ICONS = {Attention.FINISHED: "💡", Attention.FAILED: "❗", Attention.QUESTION: "❓"}
+# While the access broker asks the user
 BROKER_ICON = "❓"
-# One icon per instance, for the session name in the terminal title and the status bar: the
-# pending-review one, else "⏰" for the autonomous agent, else "🗿" when more than one runs
+# In Autonomous mode, while not frozen
+AUTONOMOUS_ICON = "⏰"
+# One icon per instance, for the session name in the terminal title and the status bar: its
+# PANE_ICON, else "🗿" when more than one runs
 MARKS = "#{W:#{P:#{?#{" + PANE_MARK + "},x,}}}"
 MANY = "#{m:*x*x*," + MARKS + "}"  # more than one instance runs
-INSTANCE_ICON = ("#{?#{" + PANE_PENDING + "},#{" + PANE_PENDING + "},#{?#{" + PANE_AUTONOMOUS
-                 + "},⏰,#{?" + MANY + ",🗿,}}}")
+SHOWN_ICON = ("#{?#{" + PANE_ICON + "},#{" + PANE_ICON + "},#{?" + MANY + ",🗿,}}")
 
 
-def instance_icon(name):
+def instance_flag(name):
     """The icon of the instance whose sandbox is *name*, when a pane of the window runs it: in
     square brackets when it is the one shown and more than one runs."""
     return ("#{P:#{?#{==:#{" + PANE_MARK + "}," + name + "},#{?#{&&:#{pane_active}," + MANY
-            + "},[" + INSTANCE_ICON + "]," + INSTANCE_ICON + "},}}")
+            + "},[" + SHOWN_ICON + "]," + SHOWN_ICON + "},}}")
 
 
 # In the order of the instances' numbers
-INSTANCE_FLAGS = "#{W:" + "".join(instance_icon(name) for name in JAIL_NAMES) + "}"
+INSTANCE_FLAGS = "#{W:" + "".join(instance_flag(name) for name in JAIL_NAMES) + "}"
 # The session name as shown in the terminal title and the status bar: "👾 " in place of its
 # "AI-" prefix (the session itself keeps the typeable name)
 SESSION_LABEL = "#{s/^AI-/👾 /:session_name}"
@@ -1423,19 +1400,9 @@ def mark_pane(on):
                               ("status-left", f"[{SESSION_LABEL}{flags}] ")):
             subprocess.run(["tmux", "set-option", "-t", tmux_pane, option, value],
                            capture_output=True)
-    else:
-        for option in (PANE_AUTONOMOUS, PANE_PENDING, PANE_NAME):
-            subprocess.run(["tmux", "set-option", "-p", "-u", "-t", tmux_pane, option],
-                           capture_output=True)
-    refresh_clients()
-
-
-def mark_autonomous(on):
-    """Mark this pane as the autonomous agent's (its icon: "⏰")."""
-    if not tmux_pane:
-        return
-    subprocess.run(["tmux", "set-option", "-p", *([] if on else ["-u"]), "-t", tmux_pane,
-                    PANE_AUTONOMOUS, *(["1"] if on else [])], capture_output=True)
+    for option in (PANE_ICON, PANE_NAME):  # at the start too: a killed launcher leaves them
+        subprocess.run(["tmux", "set-option", "-p", "-u", "-t", tmux_pane, option],
+                       capture_output=True)
     refresh_clients()
 
 
@@ -1447,12 +1414,31 @@ def mark_name(name):
                     PANE_NAME, *([name] if name else [])], capture_output=True)
 
 
-def mark_pending(icon):
-    """This pane's pending-review icon (None: none)."""
+def instance_icon(state, broker_asks):
+    """This instance's icon by its *state* and whether the access broker asks the user
+    (*broker_asks*), or None."""
+    if broker_asks:
+        return BROKER_ICON
+    if state.session_state.attention:
+        return ATTENTION_ICONS[state.session_state.attention]
+    if state.session_state.autonomous and not state.sandbox.frozen:
+        return AUTONOMOUS_ICON
+    return None
+
+
+shown_icon = None  # what PANE_ICON holds
+
+
+def show_icon(icon):
+    """Make *icon* (None: none) this pane's."""
+    global shown_icon
+    if icon == shown_icon:
+        return
+    shown_icon = icon
     if not tmux_pane:
         return
     subprocess.run(["tmux", "set-option", "-p", *([] if icon else ["-u"]), "-t", tmux_pane,
-                    PANE_PENDING, *([icon] if icon else [])], capture_output=True)
+                    PANE_ICON, *([icon] if icon else [])], capture_output=True)
     refresh_clients()
 
 
@@ -1641,7 +1627,7 @@ MENU = [
     (b"r", "restart claude (with this conversation)", "restart"),
     (b"n", "new conversation: restart claude without resuming", "new"),
     (b"f", "freeze now", "freeze"),
-    (b"a", "autonomous agent: N quarter hours of autonomous credit time", "autonomous"),
+    (b"a", "autonomous mode: N quarter hours of credit", "autonomous"),
 ] + ([(b"d", "network: refresh dynamic access (all sandboxes)", lambda: access_cmd("dynamic"))]
      if dynamic_hosts() else []) + (
     [(b"b", "access broker: edit its settings", "broker")] if panel else [])
@@ -1690,9 +1676,10 @@ def resumed(session_id):
 class Run:
     """One run of the sandbox, on its own pty."""
 
-    def __init__(self, cmd, broker=None):
-        """Run the sandbox command *cmd*; *broker* is the access broker it reaches, if
-        any."""
+    def __init__(self, cmd, state, broker=None):
+        """Run the sandbox command *cmd*; *state* is the InstanceState, told of what happens in
+        this run; *broker* is the access broker the sandbox reaches, if any."""
+        self.state = state
         self.broker = broker
         self.master, slave = pty.openpty()
         fcntl.ioctl(self.master, termios.TIOCSWINSZ, winsize())
@@ -1704,7 +1691,8 @@ class Run:
         os.close(slave)
         os.set_blocking(self.master, False)
         self.started = time.monotonic()
-        self.last_in = self.last_out = self.started
+        state.sandbox_started(self.started)
+        self.logged_phases = None   # the phases last logged (agent, user)
         self.to_child = bytearray()
         self.alt = False            # claude is on the alternate screen
         self.cursor_hidden = False  # claude hid the cursor
@@ -1713,7 +1701,7 @@ class Run:
         self.kitty_flags = None     # the kitty keyboard flags claude has on (as text)
         self.tail = b""             # end of the last output, for sequences split across reads
         self.paste = False          # inside a bracketed paste: the prefix does not count
-        self.frozen = None          # (rule, wall-clock time) while frozen
+        self.freeze_retry = 0       # after a failed freeze: when to try again
         self.covered = False        # our FROZEN line is up
         self.saved = None           # what it covers (tmux_cursor_line)
         self.held = bytearray()     # claude's output that arrived while covered, in the menu or
@@ -1728,21 +1716,11 @@ class Run:
         self.calls = {}             # the launcher socket's open calls: fd: (socket, input)
         self.claude_status = None   # the latest status JSON (Launcher socket)
         self.session_name = None    # its session name (Session name)
-        self.pending = None         # this instance's pending-review icon
-        self.icon = None            # the icon shown: that one, or the access broker's
-        self.hook_freeze = None     # (when, rule) after a hook that freezes (HOOK_DELAY + HOOK_QUIET)
-        self.hook_icon = None       # the icon hook_freeze shows
-        self.hook_watch = 0         # from then on, output cancels hook_freeze
-        self.working = False        # a prompt was submitted: no QUIET until a freeze, Esc, Ctrl-C
-        self.resets = {"input": 0, "output": 0}  # QUIET timer resets not logged yet
-        self.resets_logged = 0      # when they were last logged
-        self.credit = None          # autonomous credit time left (autonomous agent: menu a)
         # Draws the box of the access broker's prompt into claude's output, and holds the
         # prompt
         self.overlay = broker_box.Overlay(term_size) if broker else None
         self.box_seen = False       # the box was up, the last time track_box looked
         self.cursor_taken = False   # the box hid the cursor, not shown again yet
-        self.set_credit(None)
         log(f"started pid {self.proc.pid}")
 
     # --- output ---------------------------------------------------------------
@@ -1780,13 +1758,6 @@ class Run:
                 + (b"\x1b[=%s;1u" % self.kitty_flags if self.kitty_flags else b""))
 
     def on_output(self, data):
-        self.last_out = time.monotonic()
-        self.note_reset("output", data)
-        if self.hook_freeze and self.last_out >= self.hook_watch:
-            log(f"{self.hook_freeze[1]} freeze cancelled: output"
-                f" {self.last_out - self.hook_watch + HOOK_DELAY:.1f}s after it, {len(data)} bytes:"
-                f" {mask_bytes(data[:LOG_BYTES])!r}")
-            self.hook_freeze = None
         self.track_modes(data)
         if self.hidden:
             if self.dropped or len(self.held) + len(data) > HIDDEN_HOLD:
@@ -1866,8 +1837,8 @@ class Run:
         self.calls.clear()
 
     def on_call(self, data):
-        """A call's JSON object: a hook's input (hook_event_name; on_hook), no answer; else the
-        status JSON, kept, and the status line as the answer."""
+        """A call's JSON object: a hook's input (hook_event_name), passed to the state, no
+        answer; else the status JSON, kept, and the status line as the answer."""
         try:
             payload = json.loads(data)
         except (ValueError, RecursionError):
@@ -1877,7 +1848,7 @@ class Run:
             return None
         if "hook_event_name" in payload:
             log(f"hook {mask_hook(payload)}")
-            self.on_hook(payload)
+            self.state.hook(payload, time.monotonic())
             return None
         self.claude_status = payload
         name = clean_name(payload.get("session_name"))
@@ -1898,63 +1869,20 @@ class Run:
         return int.from_bytes(fcntl.ioctl(self.master, termios.TIOCGWINSZ, b"\0" * 8)[2:4],
                               "little") or 80
 
-    def on_hook(self, data):
-        """A hook's input: the icon it brings, the QUIET rule, the freeze after Stop."""
-        event = data.get("hook_event_name")
-        # PreToolUse only from the main conversation: an agent's (agent_id, e.g. the hidden one
-        # that suggests the next prompt) is not shown
-        if event == "PreToolUse":
-            icon = None if "agent_id" in data else PENDING_ICONS.get(data.get("tool_name"))
-        else:
-            icon = PENDING_ICONS.get(event)
-        if icon and event not in ("Stop", "StopFailure"):
-            self.set_pending(icon)
-        if event == "UserPromptSubmit":
-            self.set_working(True, "prompt submitted")
-        if event in ("Stop", "StopFailure"):
-            self.hook_watch = time.monotonic() + HOOK_DELAY
-            self.hook_freeze = ((self.hook_watch + HOOK_QUIET, f"hook {event}")
-                                if self.hook_freezes(event, data) else None)
-            self.hook_icon = icon
+    # --- state ----------------------------------------------------------------
 
-    @staticmethod
-    def hook_freezes(event, data):
-        """A StopFailure, or a Stop with no background task running."""
-        return event == "StopFailure" or not any(
-            isinstance(t, dict) and t.get("status") == "running"
-            for t in data.get("background_tasks") or [])
+    @property
+    def frozen(self):
+        return self.state.sandbox.frozen
 
-    def note_reset(self, kind, data):
-        """Input or output reset the QUIET timer: logged at most every RESET_LOG_EVERY, with the
-        resets since the last line and this one's bytes."""
-        if not self.quiet or self.working or self.frozen:
-            return
-        self.resets[kind] += 1
-        now = time.monotonic()
-        if now - self.resets_logged < RESET_LOG_EVERY:
-            return
-        counts = ", ".join(f"{k} {n}" for k, n in self.resets.items() if n)
-        log(f"quiet timer reset by {kind} ({counts} since the last such line), {len(data)} bytes:"
-            f" {mask_bytes(bytes(data[:LOG_BYTES]))!r}")
-        self.resets = {"input": 0, "output": 0}
-        self.resets_logged = now
-
-    def set_working(self, on, reason):
-        if on != self.working:
-            self.working = on
-            log(f"quiet rule {'off' if on else 'on again'}: {reason}")
-
-    def set_pending(self, icon):
-        self.pending = icon
-        self.show_icon()
-
-    def show_icon(self):
-        """Show this instance's icon: the access broker's while its prompt waits (whatever the
-        hooks report meanwhile, and Ctrl-R), else the pending-review one."""
-        icon = BROKER_ICON if self.prompt else self.pending
-        if icon != self.icon:
-            self.icon = icon
-            mark_pending(icon)
+    def show_state(self):
+        """Log the phases when they changed, and show this instance's icon."""
+        agent, user = self.state.original_claude_code, self.state.user
+        phases = (agent.phase, user.phase)
+        if phases != self.logged_phases:
+            self.logged_phases = phases
+            log(f"agent {agent.phase}, user {user.phase}")
+        show_icon(instance_icon(self.state, bool(self.prompt)))
 
     # --- input ----------------------------------------------------------------
 
@@ -1963,13 +1891,10 @@ class Run:
         None."""
         if keylog and not (self.prompt and self.prompt.get("entry")):  # not a secret typed
             log(f"input {data.hex(' ')} {bytes(data)!r}")
-        if passive(data):
-            # Only focus events (terminal window or tab switched), hover or theme reports: passed
-            # on, but they are not input, so they neither thaw nor count for the auto freeze
+        if only_reports(data):  # passed on, but not input: they neither thaw nor count as it
             self.to_child += data
             return None
-        self.last_in = time.monotonic()
-        self.note_reset("input", data)
+        self.state.user_input(time.monotonic())
         if self.menu_due:
             # Ctrl-E again before the menu showed: switch; another key: the menu, with that key
             self.menu_due = None
@@ -2009,7 +1934,7 @@ class Run:
                     continue
                 r = next((r for r in READ_KEYS if data.startswith(r, i)), None)
                 if r is not None:
-                    self.set_pending(None)
+                    self.state.attention_seen()
                     i += len(r)
                     continue
             if data.startswith(PASTE_START, i):
@@ -2020,10 +1945,7 @@ class Run:
             i += 1
         self.to_child += out
         if out:
-            self.set_pending(None)  # reviewed
-            self.hook_freeze = None
-        if out in INTERRUPT_KEYS:
-            self.set_working(False, "interrupt")
+            self.state.attention_seen()
         if menu:
             self.menu_due = time.monotonic() + MENU_WAIT
         return None
@@ -2046,7 +1968,7 @@ class Run:
         elif data in COPY_KEYS:
             copy_buffer()
         elif data in READ_KEYS:
-            self.set_pending(None)
+            self.state.attention_seen()
         else:
             return False
         return True
@@ -2080,7 +2002,6 @@ class Run:
         if ended and self.frozen:
             # Not by an answer here: claude has to take the result, and to redraw under the box
             self.thaw("access request ended")
-        self.show_icon()
         self.sync_box()
 
     def track_box(self):
@@ -2125,7 +2046,6 @@ class Run:
         """Claude ends: the requests it made end with it, the box goes."""
         if self.overlay:
             self.overlay.prompt = None
-            self.show_icon()
 
     # --- freeze ---------------------------------------------------------------
 
@@ -2136,31 +2056,28 @@ class Run:
         col = min(x, cols - len(text))  # from the cursor on, moved left if it would not fit
         term_write(f"\x1b[{y + 1};{col + 1}H\x1b[0;1;7m{text}\x1b[0m\x1b[{y + 1};{x + 1}H")
 
-    def freeze(self, rule):
+    def freeze(self, by):
+        """Freeze the sandbox, *by* a freeze rule or what else asks for it."""
         r = systemctl("freeze", unit)
         if r.returncode != 0:
             log(f"freeze failed: {r.stderr.strip()}")
-            self.last_in = time.monotonic()  # try again after the next interval
+            self.freeze_retry = time.monotonic() + FREEZE_RETRY
             return
-        self.frozen = (rule, time.time())
-        if self.hook_freeze and rule == self.hook_freeze[1]:
-            self.set_pending(self.hook_icon)
-        self.hook_freeze = None
-        self.set_working(False, "freeze")
-        if self.autonomous():
-            self.spend_credit(time.monotonic() - self.last_in)
-            mark_autonomous(False)  # the usual icon while frozen
+        autonomous = self.autonomous()
+        self.state.sandbox_frozen(by, time.monotonic())
+        if autonomous:
+            self.log_credit()
         self.next_check = time.monotonic() + FROZEN_RECHECK
         # Output written just before the freeze goes out first, so the copy of the line has it
         self.read_output()
         if self.hidden:
-            log(f"frozen by {rule} rule (pane hidden: the FROZEN line when it shows)")
+            log(f"frozen: {by} (pane hidden: the FROZEN line when it shows)")
             return
         if not self.cover():
-            log(f"frozen by {rule} rule (no tmux: no FROZEN line)")
+            log(f"frozen: {by} (no tmux: no FROZEN line)")
             return
         x, y, _ = self.saved
-        log(f"frozen by {rule} rule (cursor {x},{y}, "
+        log(f"frozen: {by} (cursor {x},{y}, "
             f"{'hidden' if self.cursor_hidden else 'shown'})")
 
     def cover(self):
@@ -2252,7 +2169,7 @@ class Run:
             ("^Q", "quit: stop all instances, close this tmux session", QUIT_KEYS[0]),
             ("^R", "reload: the installed launcher, claude with this conversation", READ_KEYS[0]),
             ("^S", "(outside the menu) copy the tmux buffer to the X clipboard", None),
-            ("^R", "(outside the menu) mark as read: clear the pending-review icon", None),
+            ("^R", "(outside the menu) mark as read: clear the attention icon", None),
             ("Esc", "back to claude", b"\x1b")]]
         return rows
 
@@ -2363,37 +2280,23 @@ class Run:
             self.uncover()  # thawed from outside while the menu was up
         self.sync_box()
 
-    def set_credit(self, credit):
-        """The autonomous credit time (None: the autonomous agent is off, the rules are QUIET and
-        IDLE), "⏰" in the name while on and not frozen."""
-        self.credit = credit
-        mark_autonomous(self.autonomous() and not self.frozen)
-        log(f"auto freeze: quiet {self.quiet}s, idle {self.idle}s"
-            + (" (autonomous credit)" if self.autonomous() else ""))
-
-    def spend_credit(self, secs):
-        """At a freeze: *secs* worked since the last input; the agent ends when less than IDLE is
-        left (the next turn then gets the usual rules instead of a shorter idle time)."""
-        left = self.credit - secs
-        log(f"autonomous credit: -{fmt_secs(secs)}, {fmt_secs(max(left, 0))} left")
-        self.set_credit(left if left > 0 and left >= IDLE else None)
-
-    @property
-    def quiet(self):
-        return AUTONOMOUS_QUIET if self.autonomous() else QUIET
-
-    @property
-    def idle(self):
-        return self.credit if self.autonomous() else IDLE
-
     def autonomous(self):
-        return self.credit is not None
+        return self.state.session_state.autonomous
+
+    def set_credit(self, credit):
+        """Autonomous mode on, with *credit* seconds, or off (None)."""
+        self.state.autonomous_mode_set(credit)
+        self.log_credit()
+
+    def log_credit(self):
+        credit = self.state.session_state.autonomous_credit
+        log("autonomous mode: " + ("off" if credit is None else f"{fmt_secs(credit)} of credit left"))
 
     def autonomous_note(self):
         if not self.autonomous():
             return ""
-        return (f" (on: autonomous credit {fmt_secs(self.credit)} left, {fmt_secs(self.quiet)}"
-                " quiet; a turns it off)")
+        credit = self.state.session_state.autonomous_credit
+        return f" (on: {fmt_secs(credit)} of credit left; a turns it off)"
 
     def autonomous_key(self, data):
         """After a in the menu: the quarter hours (1-9). False for another key (it is then handled
@@ -2445,7 +2348,7 @@ class Run:
             if action == "freeze":
                 self.close_menu()
                 if not self.frozen:
-                    self.freeze("menu")
+                    self.freeze("the menu")
                 return None
             if action == "broker":
                 self.menu["broker"] = True
@@ -2460,9 +2363,9 @@ class Run:
             if action == "autonomous":
                 self.menu["ask"] = True
                 self.menu["output"] = [
-                    " autonomous agent: type the quarter hours of autonomous credit time,"
-                    " 1-9 (15m-2h15m) ",
-                    f" (quiet becomes {fmt_secs(AUTONOMOUS_QUIET)}; Esc: back to claude) "]
+                    " autonomous mode: type the quarter hours of credit, 1-9 (15m-2h15m) ",
+                    f" (it replaces the {fmt_secs(NO_INPUT_LIMIT)} without input; Esc: back to"
+                    " claude) "]
                 self.draw_menu()
                 return None
             self.menu["output"] = [f"{label}: running..."]
@@ -2566,21 +2469,18 @@ class Run:
                 "The settings read fine."], True
 
     def thaw(self, reason):
-        if self.frozen is None:
+        if not self.frozen:
             return
         if reason != "external":
             r = systemctl("thaw", unit)
             if r.returncode != 0:
                 log(f"thaw failed: {r.stderr.strip()}")
-        self.frozen = None
+        self.state.sandbox_thawed(time.monotonic())
         log(f"thawed ({reason})")
-        if self.autonomous():
-            mark_autonomous(True)
         if self.resized and not self.hidden:  # hidden: when the pane shows
             self.resized = False
             self.nudge()
         self.uncover()
-        self.last_in = self.last_out = time.monotonic()
 
     def nudge(self):
         """Make claude redraw: one column less now, the real size after RESIZE_NUDGE."""
@@ -2642,16 +2542,11 @@ class Run:
         if state != "frozen":
             self.thaw("external")
 
-    def deadline(self):
-        """(time, rule) of the next auto freeze, or None."""
-        rules = []
-        if self.quiet and not self.working:
-            rules.append((max(self.last_in, self.last_out) + self.quiet, "quiet"))
-        if self.idle:
-            rules.append((self.last_in + self.idle, "idle"))
-        if self.hook_freeze:
-            rules.append(self.hook_freeze)
-        return min(rules) if rules else None
+    def freeze_due(self):
+        """(when, rule) of the next freeze by the freeze rules, or None. Not while the menu is
+        up, or about to be: the FROZEN line would be drawn into it."""
+        due = None if self.menu or self.menu_due else self.state.next_freeze()
+        return due and (max(due[0], self.freeze_retry), due[1])
 
     # --- loop -----------------------------------------------------------------
 
@@ -2664,14 +2559,12 @@ class Run:
             if self.overlay:
                 self.track_box()
             now = time.monotonic()
-            if self.frozen:
-                due = self.next_check
-            elif self.menu:
-                due = None  # no auto freeze while the menu is up
-            else:
-                d = self.deadline()
-                due = None if d is None or self.menu_due else d[0]
-            due = min([t for t in (due, self.menu_due, self.resize_due) if t], default=None)
+            self.state.time_passed(now)
+            self.show_state()
+            freeze = self.freeze_due()
+            due = min([t for t in (self.next_check if self.frozen else None,
+                                   freeze and freeze[0], self.state.next_phase_change(),
+                                   self.menu_due, self.resize_due) if t], default=None)
             timeout = None if due is None else max(0, due - now)
             rlist = [in_fd, wake_r, listener, *self.calls] + ([self.master] if open_ else []) \
                 + ([broker_fd] if broker_fd is not None else [])
@@ -2724,10 +2617,10 @@ class Run:
                 self.open_menu()
             if self.frozen:
                 self.check_frozen()
-            elif not self.menu:
-                d = self.deadline()
-                if d is not None and time.monotonic() >= d[0]:
-                    self.freeze(d[1])
+            else:
+                freeze = self.freeze_due()
+                if freeze and time.monotonic() >= freeze[0]:
+                    self.freeze(freeze[1])
 
     def stop(self):
         """Thaw, then stop the sandbox: SIGTERM, after STOP_TIMEOUT kill the whole scope."""
@@ -2746,9 +2639,14 @@ class Run:
                 self.proc.wait(STOP_TIMEOUT)
         self.forget_prompt()  # first: claude's last output gets no box
         self.read_output()
-        os.close(self.master)
+        # What this run still sent belongs to it, not to the next one
+        self.accept_calls()
+        for fd in list(self.calls):
+            self.read_call(fd)
         self.close_calls()
+        os.close(self.master)
         mark_name(None)
+        self.show_state()
 
     def reset_terminal(self):
         self.uncover()
@@ -2757,9 +2655,10 @@ class Run:
         term_write((b"\x1b[?1049l" if self.alt else b"") + TERM_RESET)
 
 
-def wait_restart(code, ran, session_id):
+def wait_restart(code, ran, session_id, state):
     """Between runs, wait for a key: the args for the next run (Enter: resuming the
-    conversation *session_id*), "reload" on SIGUSR1, or None to quit."""
+    conversation *session_id*; n: a new one, told to *state*), "reload" on SIGUSR1, or None to
+    quit."""
     message(f"claude exited with code {code} after {fmt_secs(ran)}. "
             f"Enter: restart with this conversation, n: new conversation, q: quit.")
     while True:
@@ -2773,12 +2672,16 @@ def wait_restart(code, ran, session_id):
             if reload_requested:
                 return "reload"
         if in_fd in r:
-            key = os.read(in_fd, 256)[:1]
+            data = os.read(in_fd, 256)
+            if not only_reports(data):
+                state.user_input(time.monotonic())
+            key = data[:1]
             if key in (b"q", b"Q", b"\x03", b"\x04"):
                 return None
             if key in (b"\r", b"\n"):
                 return resumed(session_id)
             if key in (b"n", b"N"):
+                state.new_session()
                 return split_args()
 
 
@@ -2803,12 +2706,13 @@ try:
                f"instance, Ctrl-Q quit; twice: the previous instance), Ctrl-S: copy the tmux "
                f"buffer to X, Ctrl-R: mark as read\r\n")
     args = first_args
+    state = InstanceState(time.monotonic())
     while True:
         # The broker first: claude connects to it when it starts, and is told of it only
         # when it listens
         run_broker, mcp_config = start_broker()
         prepare_copy_files(copy_failed)
-        run = Run(build_cmd(args, mcp_config), run_broker)
+        run = Run(build_cmd(args, mcp_config), state, run_broker)
         refresh_access()  # each start is a new sandbox
         action = run.loop()
         others = stop_others() if action == "quit" else []  # they stop while this one does
@@ -2836,6 +2740,7 @@ try:
             continue
         if action == "new":
             message("restarting claude with a new conversation")
+            state.new_session()
             args = split_args()
             continue
         if other_running():
@@ -2843,7 +2748,7 @@ try:
                     f"another instance runs: closing this pane")
             close_pane = True
             break
-        args = wait_restart(code, ran, session_id)
+        args = wait_restart(code, ran, session_id, state)
         if args == "reload":
             message("reloading the launcher, restarting claude with this conversation")
             reload_args = resumed(session_id)

@@ -28,6 +28,7 @@ SKILLS = H + "/.claude/skills"
 # name, destination dir, mode, installed name (None: name)
 FILES = [
     ("claude-launcher", B, 0o755, "claude"),
+    ("launcher/instance_state.py", H + "/.claude-jail/launcher", 0o644, "instance_state.py"),
     ("claude-jail-wrapper", B, 0o755, "claude-bin"),
     ("launcher.yaml", H + "/.claude-jail", 0o644, None),
     ("jail-bin/xclip-standin", H + "/.claude-jail/bin", 0o755, "xclip"),

@@ -21,8 +21,7 @@ Options a launcher sets:
 |---|---|---|
 | `@claude-launcher` | its pane | its sandbox name, so its instance number |
 | `@claude-launcher-pid` | its pane | its pid (Ctrl-Q stops the others through it) |
-| `@claude-pending` | its pane | its pending-review icon |
-| `@claude-autonomous` | its pane | `1` while it runs as autonomous agent |
+| `@claude-icon` | its pane | its icon: the access broker's, its attention icon or the autonomous mode's; unset when it has none |
 | `@claude-session-name` | its pane | Claude Code's session name |
 | `@claude-previous` | window | the pane a double Ctrl-E goes back to; set at each switch |
 | `set-titles-string` | session | the terminal title: the format `SESSION_LABEL` + `INSTANCE_FLAGS` |

@@ -106,21 +106,10 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "AskUserQuestion",
         "hooks": [
           {
             "type": "command",
             "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\""
-          }
-        ]
-      },
-      {
-        "matcher": "^(?!AskUserQuestion$)",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
-            "async": true
           }
         ]
       }
@@ -130,8 +119,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
-            "async": true
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\""
           }
         ]
       }
@@ -339,8 +327,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
-            "async": true
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\""
           }
         ]
       }
@@ -350,8 +337,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\"",
-            "async": true
+            "command": "[ ! -S \"$CLAUDE_LAUNCHER_SOCKET\" ] || socat -u - \"UNIX-CONNECT:$CLAUDE_LAUNCHER_SOCKET\""
           }
         ]
       }
