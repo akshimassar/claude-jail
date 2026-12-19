@@ -24,8 +24,8 @@ requirements, not implementation details.
 
 Treat code comments as claims.
 
-Do not change any files. Report Findings, each with file and line. A Finding is a Defect or a
-Suggestion. Each Defect is of one type:
+Do not change any files. Report all Findings. A Finding is a Defect or a Suggestion. Each Defect
+is of one type:
 1. Behaviour defect: the behaviour differs from the expected one.
 2. Architecture defect: a Violation described in the skills `layered-architecture` or
    `ubiquitous-language`.
