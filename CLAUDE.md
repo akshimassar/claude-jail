@@ -54,6 +54,8 @@ instead of proposing changes.
   them. They are the rules of CLAUDE.global.md before its "# Environment", word for word, all
   of them (chats can run commands too); "the agent" is Claude, as their opening line says. A change
   to those rules is made in this file too, without asking.
+- What the skills and the agents for making and reviewing changes have to achieve: `skills/SPEC.md`,
+  not installed.
 - Skills in `skills/<name>/SKILL.md` (with any files of their own next to it).
   Each skill file is listed by hand in SKILLS (or REVIEW_FILES, or as an entry of its own in FILES) of installer/desktop.py, which FILES of installer/home.py uses too (the desktop installer copies them and the independent-reviewer agents into the app's own ~/.claude).
 - Skills of the home setup only in `home-skills/<name>/SKILL.md`, listed in FILES of
