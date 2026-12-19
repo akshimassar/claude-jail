@@ -80,9 +80,7 @@ or issue), if there is one.
    the Spec step.
 2. Find out how the program is tested: an established way (a test suite, CI, a documented
    command) or none.
-3. Write the Brief and get the user's approval; after that it is not changed. A Brief that
-   does not modify the Spec is only shown; go on without waiting, unless you had to ask for
-   the Rationale or there are Terms to agree.
+3. Write the Brief and get the user's approval; after that it is not changed.
 4. Ask the round of questions described in "The user's part".
 
 ### Step 3: Spec
