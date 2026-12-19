@@ -1,8 +1,7 @@
 ---
 name: independent-review
-description: Review changes with the independent reviewer agent; the argument describes in words which changes, optionally what they are reviewed against and focus questions; default the staged changes, else the current work.
+description: Review changes with the independent reviewer agent; the argument describes in words which changes, optionally what they are reviewed against and focus questions; default the staged changes, else the current work. Use only when the user asks for an independent review, or when another skill says to make the prompt as this one describes.
 argument-hint: "[which changes, in words, e.g. the last two commits, my uncommitted changes in skills/; default: the current work] [against: the requirements, e.g. a spec; default: the specs in the repository for the affected area] [focus: questions to check in particular]"
-disable-model-invocation: true
 ---
 
 # Independent review
