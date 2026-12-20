@@ -16,6 +16,7 @@ from mitmproxy.io import FlowReader
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "launcher"))
 import api_recorder  # noqa: E402
+import api_recorder_addon  # noqa: E402
 
 EVENTS = [b"data: 0\n\n", b"data: 1\n\n", b"data: 2\n\n"]
 
@@ -32,7 +33,8 @@ def wait_for(condition, timeout=15):
 @pytest.fixture
 def make_server():
     """A function that starts an HTTP server; its received: the (Host, Authorization) of each
-    request. It answers with EVENTS, each once the test has released it."""
+    request, its body_received: how many bytes of the current request's body it got so far. It
+    answers with EVENTS, each once the test has released it."""
     servers = []
 
     def make():
@@ -40,7 +42,11 @@ def make_server():
             protocol_version = "HTTP/1.1"
 
             def do_POST(self):
-                self.rfile.read(int(self.headers["content-length"]))
+                server.body_received = 0
+                length = int(self.headers["content-length"])
+                while server.body_received < length:
+                    server.body_received += len(
+                        self.rfile.read1(length - server.body_received))
                 server.received.append((self.headers["host"], self.headers["authorization"]))
                 self.send_response(200)
                 self.send_header("content-type", "text/event-stream")
@@ -55,6 +61,7 @@ def make_server():
                 pass
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         server.received, server.release = [], threading.Semaphore(0)
+        server.body_received = 0
         server.address = f"127.0.0.1:{server.server_port}"
         threading.Thread(target=server.serve_forever, daemon=True).start()
         servers.append(server)
@@ -114,6 +121,29 @@ def test_recorded_whole_and_passed_on_live(recorder, api):
     response.read()
     flow = only_flow(recorder)
     assert flow.request.content == b"{}"
+    assert flow.response.content == b"".join(EVENTS)
+
+
+@pytest.mark.parametrize("size", [api_recorder_addon.STREAM_REQUEST_OVER,
+                                  api_recorder_addon.STREAM_REQUEST_OVER + 1])
+def test_request_body_passed_on_live_only_over_the_limit(recorder, api, size):
+    recorder.start()
+    body = bytes(range(256)) * (size // 256) + b"x" * (size % 256)
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(15)
+    s.connect(str(recorder.socket_path))
+    s.sendall(b"POST /v1/messages HTTP/1.1\r\nHost: sandbox\r\n"
+              b"Content-Length: %d\r\n\r\n%s" % (size, body[:-1]))
+    if size > api_recorder_addon.STREAM_REQUEST_OVER:
+        wait_for(lambda: api.body_received == size - 1)
+    else:
+        time.sleep(1)
+        assert api.body_received == 0
+    s.sendall(body[-1:])
+    api.release.release(3)
+    flow = only_flow(recorder)
+    s.close()
+    assert flow.request.content == body
     assert flow.response.content == b"".join(EVENTS)
 
 
