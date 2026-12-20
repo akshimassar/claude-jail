@@ -212,6 +212,12 @@ def test_a_key_counts_only_after_a_while_without_keys():
     assert key(b"x", QUIET * 1.1) == ("x", None)
 
 
+def test_esc_gives_the_answer_the_prompt_names_for_it():
+    prompt = {"id": "q", "title": "Go on?", "waiting": 1, "fields": [], "esc": "n",
+              "answers": [[{"key": "n", "label": "no"}], [{"key": "y", "label": "yes"}]]}
+    assert overlay(prompt).answer_key(b"\x1b") == ("n", None)
+
+
 # --- the program's output ---------------------------------------------------------
 
 

@@ -492,13 +492,14 @@ class Overlay:
         self.quiet_from = self.clock()
 
     def answer_key(self, data: bytes) -> tuple[str, str | None] | None:
-        """The user's key *data* while the box is up: the answer to the prompt it is the key
-        of, if any, with the text typed (on a prompt that takes one, else None): Enter
-        answers with the one highlighted, the arrow keys move the highlight, and Esc denies
-        (x). None while the box does not show the prompt whole (the terminal is too small),
-        and for a key that comes less than QUIET after the box appeared or after the key
-        before it (once a key that answers nothing yet has counted, the next ones count at
-        once). On a prompt that takes a text, the other keys edit it (Entry.key)."""
+        """The user's key *data* while the box is up: the answer to the prompt it is the key of,
+        if any, with the text typed (on a prompt that takes one, else None): Enter answers with
+        the one highlighted, the arrow keys move the highlight, and Esc gives the prompt's
+        answer "esc", if it has one, else denies (x). None while the box does not show the
+        prompt whole (the terminal is too small), and for a key that comes less than QUIET after
+        the box appeared or after the key before it (once a key that answers nothing yet has
+        counted, the next ones count at once). On a prompt that takes a text, the other keys
+        edit it (Entry.key)."""
         since, self.quiet_from = self.quiet_from, self.clock()
         if not self.prompt or self.quiet_from - since < QUIET and not self.engaged \
                 or not box_rows(self.shown(), *self.size())[1]:
@@ -512,7 +513,8 @@ class Overlay:
             if data in ENTER_KEYS:
                 return keys[self.chosen], None
             if data in ESC_KEYS:
-                return ("x", None) if "x" in keys else None
+                esc = self.prompt.get("esc", "x")
+                return (esc, None) if esc in keys else None
             key = answer_key(self.prompt, data)
             return (key, None) if key else None
         self.engaged = True

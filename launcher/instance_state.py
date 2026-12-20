@@ -1,5 +1,6 @@
 """What a Launcher instance knows of its Agent, its user and its Sandbox, and the rules that
-decide from it when to freeze the Sandbox. TERMS.md defines the capitalized terms.
+decide from it when to freeze the Sandbox and whether a Restart would interrupt the Agent. TERMS.md
+defines the capitalized terms.
 
 It is told of events (the methods of LauncherInstanceState named after them) and changes its facts
 by them. Those methods are named by what happened, in the past tense: first what it happened to,
@@ -66,6 +67,10 @@ whatever the work is. It changes only the time of the rule no input, not the Age
 freeze, by whatever froze the Sandbox, spends the time without input counted as for that rule. The
 mode ends at a freeze that leaves less credit than NO_INPUT_LIMIT, so that it never shortens that
 rule.
+
+A Restart interrupts the Agent (restart_interrupts) while the Agent phase is thinking and for
+GRACE_PERIOD after, as a queued message or the end of a Background task can start the next turn; but
+not while the Sandbox is frozen.
 
 Known limits, all from what the Hooks tell:
 1. A queued message can start a turn that no Hook announces. If that turn has no tool call or Stop
@@ -295,14 +300,26 @@ class LauncherInstanceState:
                 FreezeRule.NO_INPUT)]
         run = self.original_claude_code
         if run.phase == AgentPhase.IDLE:
-            last_told = max(run.last_turn_trigger_time, run.background_tasks_time or 0)
-            when = self._not_before_running(last_told) + GRACE_PERIOD
+            when = self._not_before_running(self._idle_last_told()) + GRACE_PERIOD
             if self.user.phase == UserPhase.INPUTTING:
                 when = max(when, self.next_phase_change())
             due.append((when, FreezeRule.AGENT_IDLE))
         return min(due)
 
+    def restart_interrupts(self, now: float) -> bool:
+        """Whether a Restart *now* would interrupt the Agent."""
+        phase = self.original_claude_code.phase
+        if self.sandbox.frozen or phase == AgentPhase.STARTING:
+            return False
+        return phase == AgentPhase.THINKING or now < self._idle_last_told() + GRACE_PERIOD
+
     # --- inside ---------------------------------------------------------------
+
+    def _idle_last_told(self) -> float:
+        """While the Agent phase is idle: when a Hook last told of a turn or changed the Background
+        tasks."""
+        run = self.original_claude_code
+        return max(run.last_turn_trigger_time, run.background_tasks_time or 0)
 
     def _take_background_tasks(self, tasks, now: float) -> None:
         """Original Claude Code listed its background tasks as *tasks* (anything that isn't a list

@@ -64,8 +64,9 @@ sandbox runs, the launcher closes its pane (tmux unzooms the window then: the pa
 again and one is zoomed, the one Ctrl-E twice would go to, or the one shown if this was hidden);
 the last one left asks as below, and so does one whose claude exited with another code, so that its
 error stays on the screen. The session name in the terminal title and the status bar gets
-one icon per instance (INSTANCE_FLAGS): its own (instance_icon: ❓ while the access broker asks,
-else its attention icon, below, else "⏰" in autonomous mode while not frozen), else "🗿", but no 🗿
+one icon per instance (INSTANCE_FLAGS): its own (instance_icon: ❓ while the access broker or the
+launcher asks, else its attention icon, below, else "⏰" in autonomous mode while not frozen), else
+"🗿", but no 🗿
 while it is the only instance. They come in the order of the instances' numbers, so each keeps its
 place; while more than one runs, the one shown is in square brackets: 🗿[💡]⏰.
 
@@ -156,7 +157,8 @@ the box asks for a secret, the keys type it in instead (Enter saves it, Esc decl
 key that moves the highlight or types has counted, the next ones count at once. Ctrl-E,
 Ctrl-S and Ctrl-R work as always, other keys do nothing. The box is not
 shown while the menu is up or the pane is hidden, and comes back after. The instance's icon is ❓
-meanwhile. A freeze leaves the box up, and an answer thaws. When the box goes, claude is made to
+meanwhile (also while the launcher asks whether to restart). A freeze leaves the box up, and an
+answer thaws. When the box goes, claude is made to
 redraw (one column narrower, then the real size, as after a thaw with a resize). So that claude
 waits for the answer as long as it takes, its MCP tool calls (of every server) neither move to
 the background nor end for lack of progress.
@@ -191,7 +193,13 @@ own. While the session_id isn't known yet (claude is still starting), the argume
 are used again; a new session starts when the session has no transcript in this directory's folder:
 nothing was sent in it, or, a known limit, /resume picked one kept in another folder. SIGUSR1 (the
 installers send it to every running launcher, installer/launchers.py), or Ctrl-R in the Ctrl-E menu,
-restarts the launcher itself with the sandbox: it stops the sandbox as on quit, then runs the
+restarts the launcher itself with the sandbox. Ctrl-R does it at once; so does SIGUSR1, unless that
+would interrupt the agent (restart_interrupts in instance_state): then the launcher asks the
+user, in a box as the access broker's (RESTART_QUESTION; the broker's requests go first): Enter
+restarts, Esc doesn't. No leaves the launcher as it is until the next SIGUSR1 or
+Ctrl-R; nothing but the user answers, also when the agent finishes meanwhile. When claude ends
+before the answer, the launcher restarts, as there is nothing to interrupt any more. For a restart
+it stops the sandbox as on quit, then runs the
 launcher file again (the installed one, new code included) in the same pane, as the same instance
 (jail name, in CLAUDE_LAUNCHER_JAIL) with the same session state (JSON, in
 CLAUDE_LAUNCHER_SESSION_STATE; missing or unreadable: a new one), resuming the session the same way.
@@ -300,6 +308,8 @@ try:
     from access_broker import panel
 except Exception:  # not installed: the menus are drawn plain
     panel = None
+# The box over claude's screen: the access broker's requests and the launcher's own questions
+from access_broker import box as broker_box  # noqa: E402
 # The launcher's modules (launcher/ in the sources), not visible in the sandbox either: the state
 # of this instance, its settings, the API recorder and the service processes
 STATE_DIR = home / ".claude-jail" / "launcher"
@@ -1179,7 +1189,7 @@ def term_size():
 # The access broker running in this launcher (start_broker), if any, and its package's
 # modules, once imported
 broker = None
-broker_box = broker_service = None
+broker_service = None
 
 
 def start_broker():
@@ -1187,12 +1197,12 @@ def start_broker():
     names it: the one running, or a new one when none runs (the first run, or the one before
     ended). (None, None) without one (not installed, or it does not start), which a line on
     the terminal says."""
-    global broker, broker_box, broker_service
+    global broker, broker_service
     if not broker_service:
         try:
-            from access_broker import box as broker_box, service as broker_service
+            from access_broker import service as broker_service
         except Exception as e:  # not installed (whole), the MCP SDK missing or of another version
-            broker_box = broker_service = None
+            broker_service = None
             message(f"no access broker in this run: it cannot be loaded from {BROKER_DIR} "
                     f"({type(e).__name__}: {e})")
             return None, None
@@ -1472,8 +1482,8 @@ MENU_SIZE = (141, 38)
 NAME_STYLE = "\x1b[22;97m"
 # The Attention icons
 ATTENTION_ICONS = {Attention.FINISHED: "💡", Attention.FAILED: "❗", Attention.QUESTION: "❓"}
-# While the access broker asks the user
-BROKER_ICON = "❓"
+# While the access broker or the launcher asks the user
+ASKS_ICON = "❓"
 # In Autonomous mode, while not frozen
 AUTONOMOUS_ICON = "⏰"
 # One icon per instance, for the session name in the terminal title and the status bar: its
@@ -1523,11 +1533,11 @@ def mark_name(name):
                     PANE_NAME, *([name] if name else [])], capture_output=True)
 
 
-def instance_icon(state, broker_asks):
-    """This instance's icon by its *state* and whether the access broker asks the user
-    (*broker_asks*), or None."""
-    if broker_asks:
-        return BROKER_ICON
+def instance_icon(state, asks):
+    """This instance's icon by its *state* and whether the access broker or the launcher asks the
+    user (*asks*), or None."""
+    if asks:
+        return ASKS_ICON
     if state.session_state.attention:
         return ATTENTION_ICONS[state.session_state.attention]
     if state.session_state.autonomous and not state.sandbox.frozen:
@@ -1763,8 +1773,19 @@ signal.signal(signal.SIGTERM, on_term)
 signal.signal(signal.SIGHUP, on_term)
 
 # SIGUSR1: restart the launcher itself, with the sandbox (it wakes the select loops through
-# wake_r, which then see this)
+# wake_r, which then see this); until it restarts or the user refuses
 launcher_restart_requested = False
+# What the launcher asks when that restart would interrupt the agent: a prompt as the access
+# broker's. Enter gives the first answer, Esc the one under "esc"
+RESTART_QUESTION = {
+    "id": "restart", "title": "Restart the launcher?", "waiting": 1,
+    "fields": [{"label": "Installed", "whole": True,
+                "text": "a new version of the launcher and its sandbox"},
+               {"label": "A restart", "whole": True,
+                "text": "interrupts the agent: its turn and background tasks are lost, the "
+                        "session is resumed"}],
+    "answers": [[{"key": "y", "label": "yes, restart now"}], [{"key": "n", "label": "no"}]],
+    "esc": "n"}
 
 
 def on_restart_launcher(signum, frame):
@@ -1843,9 +1864,11 @@ class SandboxRun:
         self.next_check = 0
         self.calls = {}             # the launcher socket's open calls: fd: (socket, input)
         self.session_name = None    # its session name (Session name)
-        # Draws the box of the access broker's prompt into claude's output, and holds the
-        # prompt
-        self.overlay = broker_box.Overlay(term_size) if broker else None
+        # Draws the box of the prompt for the user into claude's output, and holds the prompt:
+        # the access broker's, else the launcher's question
+        self.overlay = broker_box.Overlay(term_size)
+        self.broker_prompt = None
+        self.restart_question = None  # RESTART_QUESTION until it is answered
         self.box_seen = False       # the box was up, the last time track_box looked
         self.cursor_taken = False   # the box hid the cursor, not shown again yet
         log(f"started pid {self.proc.pid}")
@@ -1892,8 +1915,7 @@ class SandboxRun:
             if self.dropped or len(self.held) + len(data) > HIDDEN_HOLD:
                 self.dropped = True
                 self.held.clear()
-                if self.overlay:
-                    self.overlay.forget_stream()
+                self.overlay.forget_stream()
             else:
                 self.held += data
         elif self.covered or self.menu:
@@ -1904,7 +1926,7 @@ class SandboxRun:
     def show_output(self, data):
         """Claude's output to the terminal: all of it goes through here, in order, so that
         the access broker's box stays over it."""
-        term_write(self.overlay.feed(data) if self.overlay else data)
+        term_write(self.overlay.feed(data))
 
     def read_output(self):
         """Pass on what claude wrote. False when the pty is closed (claude is gone)."""
@@ -2034,8 +2056,7 @@ class SandboxRun:
         if self.menu:
             return self.handle_launcher_menu_key(data)
         if self.prompt and not self.hidden:
-            self.handle_launcher_key(data) or self.handle_approval_menu_key(data)
-            return None
+            return None if self.handle_launcher_key(data) else self.handle_box_key(data)
         if self.frozen and self.handle_launcher_key(data):  # these do not thaw
             return None
         if self.frozen:
@@ -2102,12 +2123,38 @@ class SandboxRun:
             return False
         return True
 
-    # --- access broker --------------------------------------------------------
+    # --- box: access broker, restart question ---------------------------------
 
     @property
     def prompt(self):
-        """The access broker's prompt for the user, which the box shows (None: none)."""
-        return self.overlay.prompt if self.overlay else None
+        """The prompt for the user, which the box shows (None: none)."""
+        return self.overlay.prompt
+
+    def choose_prompt(self):
+        """Give the box the prompt it is to show: the access broker's goes first."""
+        self.overlay.prompt = self.broker_prompt or self.restart_question
+        if self.overlay.prompt:
+            self.cursor_taken = True
+
+    def ask_restart(self):
+        """Ask the user whether to restart the launcher although it interrupts the agent."""
+        log("restart requested while the agent works: asking the user")
+        self.restart_question = RESTART_QUESTION
+        self.choose_prompt()
+        self.sync_box()
+
+    def restart_answered(self, key):
+        """The user's answer to the restart question. Returns "restart launcher" or None."""
+        global launcher_restart_requested
+        log(f"restart question: answer {key}")
+        if key == "y":
+            return "restart launcher"
+        launcher_restart_requested = False
+        self.restart_question = None
+        self.choose_prompt()
+        self.thaw("restart question answered")  # if frozen: claude has to redraw under the box
+        self.sync_box()
+        return None
 
     def read_broker(self):
         """Take the prompts that came from the broker; False when it has ended (it is
@@ -2121,13 +2168,12 @@ class SandboxRun:
 
     def set_prompt(self, prompt):
         """The broker's prompt for the user changed (None: it has none any more)."""
-        if prompt and (not self.prompt or prompt["id"] != self.prompt["id"]):
+        before, self.broker_prompt = self.broker_prompt, prompt
+        if prompt and (not before or prompt["id"] != before["id"]):
             log(f"access request {prompt['id']}: {prompt['title']}"
                 + "".join(f" {field['text']}" for field in prompt["fields"][:1]))
-        ended = self.prompt and (not prompt or prompt["id"] != self.prompt["id"])
-        self.overlay.prompt = prompt
-        if prompt:
-            self.cursor_taken = True
+        ended = before and (not prompt or prompt["id"] != before["id"])
+        self.choose_prompt()
         if ended and self.frozen:
             # Not by an answer here: claude has to take the result, and to redraw under the box
             self.thaw("access request ended")
@@ -2145,7 +2191,7 @@ class SandboxRun:
         """Bring the screen in line with the prompt: draw its box, and make claude redraw
         what a box that is gone, or was higher, leaves behind. Not while the menu is up or
         the pane is hidden: called again after."""
-        if not self.overlay or self.menu or self.hidden:
+        if self.menu or self.hidden:
             return
         term_write(self.overlay.paint())
         if self.cursor_taken and not self.prompt:
@@ -2158,23 +2204,27 @@ class SandboxRun:
             else:
                 self.nudge()
 
-    def handle_approval_menu_key(self, data):
+    def handle_box_key(self, data):
         """A key while the box is up: an answer to the prompt, or typed into the text it
-        takes; any other does nothing."""
+        takes; any other does nothing. Returns "restart launcher" or None."""
         answer = self.overlay.answer_key(bytes(data))
         if not answer:
             self.sync_box()  # the text typed may have changed
-            return
+            return None
+        key, text = answer
+        if not self.broker_prompt:
+            return self.restart_answered(key)
         if self.frozen:
             self.thaw("access request answered")
-        key, text = answer
         log(f"access request {self.prompt['id']}: answer {key}")  # not the text: a secret
         self.broker.answer(self.prompt["id"], key, text)
+        return None
 
     def forget_prompt(self):
-        """Claude ends: the requests it made end with it, the box goes."""
-        if self.overlay:
-            self.overlay.prompt = None
+        """Claude ends: the requests it made end with it, and so does the restart question, as
+        there is nothing to interrupt any more; the box goes."""
+        self.broker_prompt = self.restart_question = None
+        self.overlay.prompt = None
 
     # --- freeze ---------------------------------------------------------------
 
@@ -2700,8 +2750,7 @@ class SandboxRun:
         open_ = True
         broker_fd = self.broker.fileno() if self.broker else None
         while True:
-            if self.overlay:
-                self.track_box()
+            self.track_box()
             now = time.monotonic()
             self.state.time_passed(now)
             self.show_state()
@@ -2728,8 +2777,10 @@ class SandboxRun:
                     pass
                 if open_ and signal.SIGWINCH in sigs:  # not on SIGCHLD: tmux runs in on_resize
                     self.on_resize()
-            if launcher_restart_requested:
-                return "restart launcher"
+            if launcher_restart_requested and not self.restart_question:
+                if not self.state.restart_interrupts(time.monotonic()):
+                    return "restart launcher"
+                self.ask_restart()
             if self.menu and self.menu.pop("redraw", False):
                 self.draw_menu()  # the status came in
             if listener in r:
@@ -2741,8 +2792,7 @@ class SandboxRun:
             if self.master in r and not self.read_output():
                 open_ = False
             if in_fd in r:
-                if self.overlay:
-                    self.track_box()  # the menu or the pane may have changed since the top
+                self.track_box()  # the menu or the pane may have changed since the top
                 data = os.read(in_fd, 65536)
                 if not data:  # the terminal is gone
                     raise SystemExit(0)
@@ -2813,6 +2863,8 @@ def wait_restart(code, ran, state, args):
     message(f"claude exited with code {code} after {fmt_secs(ran)}. "
             f"Enter: restart with this conversation, n: new conversation, q: quit.")
     while True:
+        if launcher_restart_requested:  # maybe since before claude ended
+            return "restart launcher"
         r, _, _ = select.select([in_fd, wake_r], [], [])
         if wake_r in r:
             try:
@@ -2820,8 +2872,6 @@ def wait_restart(code, ran, state, args):
                     pass
             except BlockingIOError:
                 pass
-            if launcher_restart_requested:
-                return "restart launcher"
         if in_fd in r:
             data = os.read(in_fd, 256)
             if not contains_only_terminal_reports(data):

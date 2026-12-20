@@ -452,6 +452,32 @@ def test_background_tasks_go_on_for_the_no_input_limit(state):
     assert state.next_freeze() == (START + NO_INPUT_LIMIT, FreezeRule.NO_INPUT)
 
 
+# --- Restart -------------------------------------------------------------------
+
+def test_restart_interrupts_a_turn_and_the_grace_period_after_it(state):
+    assert not state.restart_interrupts(START)  # starting
+    thinking(state)
+    assert state.restart_interrupts(START + HOUR)
+    hook(state, "Stop", START + HOUR)
+    assert state.restart_interrupts(START + HOUR + GRACE_PERIOD - 1)
+    assert not state.restart_interrupts(START + HOUR + GRACE_PERIOD)
+
+
+def test_restart_interrupts_background_tasks_and_the_grace_period_after_them(state):
+    hook(state, "Stop", **TASKS)
+    assert state.restart_interrupts(START + 600)
+    hook(state, "SubagentStop", START + 600, **NO_TASKS, **SUBAGENT)
+    assert state.restart_interrupts(START + 600 + GRACE_PERIOD - 1)
+    assert not state.restart_interrupts(START + 600 + GRACE_PERIOD)
+
+
+@pytest.mark.parametrize("prepare", [thinking, idle])
+def test_restart_interrupts_nothing_while_frozen(state, prepare):
+    prepare(state)
+    state.sandbox_frozen("the user", START + 1)
+    assert not state.restart_interrupts(START + 2)
+
+
 # --- Autonomous mode -----------------------------------------------------------
 
 def test_credit_replaces_the_no_input_limit_only(state):

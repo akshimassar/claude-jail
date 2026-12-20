@@ -1,6 +1,6 @@
 """The running Launchers (the program claude, claude-launcher in the sources): after an install,
-each is restarted to run the installed version. A Launcher restarts itself on SIGUSR1, with its
-Sandbox: it resumes its Session, but a running turn is lost.
+each is told to restart, to run the installed version. A Launcher restarts itself on SIGUSR1, with
+its Sandbox, and resumes its Session; when that would interrupt the Agent, it asks the user first.
 
 SIGUSR1 ends a process that has no handler for it, so only the Launchers that have one are
 matched, by all of these:
@@ -38,8 +38,8 @@ def restartable() -> list[int]:
 
 
 def restart_running() -> None:
-    """Restart the running Launchers, without asking. A failure is a warning: the install is
-    done by then."""
+    """Tell the running Launchers to restart, without asking here. A failure is a warning: the
+    install is done by then."""
     try:
         pids = restartable()
     except (OSError, RuntimeError) as e:
@@ -54,4 +54,4 @@ def restart_running() -> None:
         except OSError as e:
             core.warn(f"Warning: the launcher (pid {pid}) is not restarted: {e}")
             continue
-        core.say(f"restarting launcher (pid {pid})")
+        core.say(f"restarting launcher (pid {pid}); it asks first if its agent is working")

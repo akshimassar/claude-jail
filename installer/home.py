@@ -13,7 +13,7 @@ Then the questions on the files no longer installed (OBSOLETE, desktop.OBSOLETE)
 (automode.json, permissions.json and settings.json, those that exist; see settings.py) and the
 desktop app's old versions. Then everything is written, the desktop app installed (a failure
 is a warning) and the local branch installed set to the commit installed from. Last, the running
-Launchers are restarted, without asking (see launchers.py)."""
+Launchers are told to restart (see launchers.py)."""
 from __future__ import annotations
 
 import os
