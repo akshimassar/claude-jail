@@ -59,10 +59,11 @@ new one is zoomed) and 1-4 switch to that instance. Started while another one ru
 --continue (the command line's conversation options are dropped for a new pane). Side by side, not
 tiled: a hidden pane then only gets narrower, and tmux keeps the cells beyond its width, while rows
 cut off claude's alternate screen are lost (no scrollback there), so a frozen claude, which redraws
-only on thaw, would show up with rows missing. When claude exits while another instance's sandbox
-runs, the launcher closes its pane (tmux unzooms the window then: the panes left are side by side
+only on thaw, would show up with rows missing. When claude exits with code 0 while another instance's
+sandbox runs, the launcher closes its pane (tmux unzooms the window then: the panes left are side by side
 again and one is zoomed, the one Ctrl-E twice would go to, or the one shown if this was hidden);
-the last one left asks as below. The session name in the terminal title and the status bar gets
+the last one left asks as below, and so does one whose claude exited with another code, so that its
+error stays on the screen. The session name in the terminal title and the status bar gets
 one icon per instance (INSTANCE_FLAGS): its own (instance_icon: ❓ while the access broker asks,
 else its attention icon, below, else "⏰" in autonomous mode while not frozen), else "🗿", but no 🗿
 while it is the only instance. They come in the order of the instances' numbers, so each keeps its
@@ -195,7 +196,9 @@ launcher file again (the installed one, new code included) in the same pane, as 
 (jail name, in CLAUDE_LAUNCHER_JAIL) with the same session state (JSON, in
 CLAUDE_LAUNCHER_SESSION_STATE; missing or unreadable: a new one), resuming the session the same way.
 The new launcher takes both variables out of its environment, so that no process it starts gets
-them. Events and claude's screen mode switches are logged to ~/.claude-jail/logs/<jail name>.log,
+them. Events, claude's screen mode switches and, when claude exits with an error code, the last
+lines of its output (LAST_OUTPUT_LINES, masked as hook input) are logged to
+~/.claude-jail/logs/<jail name>.log,
 which no sandbox sees (in TMPDIR the sandbox could put a link there and have the log written into a
 host file); with CLAUDE_KEYLOG=1 in the environment, every input chunk too (all that is typed, so
 off by default).
@@ -276,6 +279,10 @@ HIDDEN_HOLD = 4 << 20
 STOP_TIMEOUT = 5
 # After the socat in the sandbox ended, how long until the sandbox has ended too, if it does
 SANDBOX_END_TIME = 3
+# When claude exits with an error code, how many of the last lines of its output are logged, taken
+# from how many of the last bytes
+LAST_OUTPUT_LINES = 10
+LAST_OUTPUT_BYTES = 16384
 # After Ctrl-Q, how long to wait for the other launchers to stop their sandboxes
 QUIT_WAIT = 2 * STOP_TIMEOUT + 2
 # Claude Code subcommands passed through (not the background sessions, install, update)
@@ -860,6 +867,35 @@ TERMINAL_REPORT_RE = re.compile(rb"\x1b\[[IO]|\x1b\[\?[0-9;]*\$?[a-z]"
 # Mouse reports (SGR: ESC [ < b;x;y M|m, legacy: ESC [ M b x y); b with the motion bit (32) and
 # button bits 3 (none) is a move without a button, hover, which is a terminal report as those above
 MOUSE_RE = re.compile(rb"\x1b\[<(\d+);\d+;\d+[Mm]|\x1b\[M([\x20-\xff])[\x20-\xff]{2}")
+
+
+# Escape sequences (CSI, OSC, DCS, two-byte ones), which last_lines leaves out; it takes those
+# that move the cursor to another line as line breaks (CSI H, f, d, A, B, E, F: on the alternate
+# screen claude draws with them; leaving the alternate screen, after which claude's last words come
+# on the normal one), and one that moves it forward (CSI C) as a space
+LINE_MOVE_RE = re.compile(rb"\x1b\[[0-9;]*[HfdABEF]|\x1b\[\?(?:1049|1047|47)l")
+FORWARD_RE = re.compile(rb"\x1b\[[0-9]*C")
+ESCAPE_RE = re.compile(rb"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)"
+                       rb"|P[^\x1b]*\x1b\\|[ -/]*[0-~])")
+
+
+def last_lines(output):
+    """The last lines of terminal *output* (bytes) that have text, without escape sequences and other
+    control characters: at most LAST_OUTPUT_LINES, and only as many as fit in MASKED_LENGTH
+    characters together (the last one cut at its start), so that masking them as one value keeps
+    the last of them."""
+    output = FORWARD_RE.sub(b" ", LINE_MOVE_RE.sub(b"\n", output))
+    text = ESCAPE_RE.sub(b"", output).decode(errors="replace")
+    lines = ("".join(c for c in line if c.isprintable()).strip()
+             for line in re.split(r"\r\n|\r|\n", text))
+    lines = [line for line in lines if line][-LAST_OUTPUT_LINES:]
+    kept, room = [], MASKED_LENGTH
+    for line in reversed(lines):
+        if room <= 0:
+            break
+        kept.insert(0, line[-room:])
+        room -= len(line) + 1
+    return kept
 
 
 def contains_only_terminal_reports(data):
@@ -1791,6 +1827,7 @@ class SandboxRun:
         self.other_keys = None      # claude's last modifyOtherKeys sequence
         self.kitty_flags = None     # the kitty keyboard flags claude has on (as text)
         self.tail = b""             # end of the last output, for sequences split across reads
+        self.output_end = bytearray()  # the last LAST_OUTPUT_BYTES of claude's output
         self.paste = False          # inside a bracketed paste: the prefix does not count
         self.freeze_retry = 0       # after a failed freeze: when to try again
         self.covered = False        # our FROZEN line is up
@@ -1849,6 +1886,8 @@ class SandboxRun:
 
     def on_output(self, data):
         self.track_modes(data)
+        self.output_end += data
+        del self.output_end[:-LAST_OUTPUT_BYTES]
         if self.hidden:
             if self.dropped or len(self.held) + len(data) > HIDDEN_HOLD:
                 self.dropped = True
@@ -2844,6 +2883,10 @@ try:
         code = run.proc.returncode
         ran = time.monotonic() - run.started
         log(f"ended ({action}), code {code} after {fmt_secs(ran)}")
+        if action == "exit" and code != 0:
+            # One value: a keyword on one line masks what follows on the next ones too
+            for line in mask_value("\n".join(last_lines(run.output_end))).split("\n"):
+                log(f"claude's last output: {line}")
         failure = run.failure
         run = None
         if action == "restart launcher":
@@ -2868,7 +2911,7 @@ try:
             log(f"API recorder failed: {failure}")
             message(f"Error: the API requests cannot be recorded any more: {failure}; stopped claude")
             stop_api_recorder()  # the next run starts a new one
-        elif other_running():
+        elif code == 0 and other_running():
             message(f"claude exited with code {code} after {fmt_secs(ran)}; "
                     f"another instance runs: closing this pane")
             close_pane = True
