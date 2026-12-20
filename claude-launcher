@@ -143,7 +143,7 @@ and ❗ also until the agent works again.
 Access broker (access-broker/SPEC.md): the launcher runs the broker in a thread of its own
 (access_broker.service, from the package in BROKER_DIR), started before claude's first run and
 kept across its restarts; one that has ended is started again with the next run, and one that
-is not installed or does not start is reported in a [launcher] line. Claude reaches it as the
+does not start is reported in a [launcher] line. Claude reaches it as the
 MCP server access-broker (named in the JSON passed with --mcp-config): socat in the sandbox
 connects to the broker's socket, /tmp/<jail name>.sock, which only this sandbox sees. Its settings
 (~/.claude-jail/broker/global.json, ~/.claude-jail/broker/projects/) hold the resources'
@@ -300,14 +300,11 @@ SUBCOMMANDS = {"auth", "auto-mode", "doctor", "gateway", "import", "mcp", "plugi
 home = Path.home().resolve()
 CLAUDE_BIN = str(home / "local" / "bin" / "claude-bin")
 # The access broker's package (access-broker/ in the sources), not visible in the sandbox;
-# the broker is imported only for a run that has one (start_broker): the MCP SDK takes a
+# the broker is imported when the first run starts it (start_broker): the MCP SDK takes a
 # while to load. Its panel module, which draws the menus, loads nothing else.
 BROKER_DIR = home / ".claude-jail" / "access-broker"
 sys.path.append(str(BROKER_DIR))
-try:
-    from access_broker import panel
-except Exception:  # not installed: the menus are drawn plain
-    panel = None
+from access_broker import panel  # noqa: E402
 # The box over claude's screen: the access broker's requests and the launcher's own questions
 from access_broker import box as broker_box  # noqa: E402
 # The launcher's modules (launcher/ in the sources), not visible in the sandbox either: the state
@@ -1186,8 +1183,8 @@ def term_size():
     return rows or 24, cols or 80
 
 
-# The access broker running in this launcher (start_broker), if any, and its package's
-# modules, once imported
+# The access broker running in this launcher (start_broker), if any, and its service module,
+# once imported
 broker = None
 broker_service = None
 
@@ -1195,17 +1192,10 @@ broker_service = None
 def start_broker():
     """The access broker for the next run of claude, and Claude Code's MCP configuration that
     names it: the one running, or a new one when none runs (the first run, or the one before
-    ended). (None, None) without one (not installed, or it does not start), which a line on
-    the terminal says."""
+    ended). (None, None) when it does not start, which a line on the terminal says."""
     global broker, broker_service
     if not broker_service:
-        try:
-            from access_broker import service as broker_service
-        except Exception as e:  # not installed (whole), the MCP SDK missing or of another version
-            broker_service = None
-            message(f"no access broker in this run: it cannot be loaded from {BROKER_DIR} "
-                    f"({type(e).__name__}: {e})")
-            return None, None
+        from access_broker import service as broker_service
     if broker and broker.thread.is_alive():
         return broker, broker_mcp_config
     if broker:
@@ -1749,7 +1739,7 @@ MENU = [
     (b"a", "autonomous mode: N quarter hours of credit", "autonomous"),
 ] + ([(b"d", "network: refresh dynamic access (all sandboxes)", lambda: access_cmd("dynamic"))]
      if dynamic_hosts() else []) + (
-    [(b"b", "access broker: edit its settings", "broker")] if panel else [])
+    [(b"b", "access broker: edit its settings", "broker")])
 # The access broker's menu (b in the Ctrl-E menu): key, label, the settings file it edits
 BROKER_MENU = [(b"g", "edit the global settings", "global"),
                (b"p", "edit this project's settings (workdir)", "project")]
@@ -2373,12 +2363,10 @@ class SandboxRun:
         # The output of what was chosen; the question for the quarter hours stands out
         output = [("key" if self.menu.get("ask") else "text", line)
                   for line in self.menu["output"]]
-        status = self.status_lines(cols - 4 if panel else cols)  # a panel's frame takes 4
-        term_write(f"\x1b[0m\x1b[2J\x1b[?25l".encode() + (
-            self.menu_panel("claude launcher", keys, output, status, rows, cols,
-                            self.menu["chosen"], MENU_SIZE) if panel
-            else self.menu_plain("claude launcher", keys, output, status, rows, cols,
-                                 self.menu["chosen"])))
+        status = self.status_lines(cols - 4)  # the panel's frame takes 4
+        term_write(f"\x1b[0m\x1b[2J\x1b[?25l".encode()
+                   + self.menu_panel("claude launcher", keys, output, status, rows, cols,
+                                     self.menu["chosen"], MENU_SIZE))
 
     @staticmethod
     def menu_panel(title, keys, output, status, rows, cols, chosen, least=(0, 0)):
@@ -2408,19 +2396,6 @@ class SandboxRun:
         lines += [[]] * (min(least[1], rows) - 2 - len(lines))  # the frame takes 2
         width = min(cols, max([least[0] - 4] + [panel.line_width(line) for line in lines]) + 4)
         return panel.centred(panel.panel(title, "", lines, width), rows, cols)
-
-    @staticmethod
-    def menu_plain(title, keys, output, status, rows, cols, chosen):
-        """menu_panel without the access broker's package: the lines from the top left."""
-        styles = {"text": "", "title": "\x1b[1m", "label": "\x1b[2m", "key": "\x1b[1;7m"}
-        lines = [("\x1b[1;7m", f" {title} "), ("", "")]
-        lines += [("\x1b[7m" if n == chosen else styles[kind] if kind else "",
-                   f"{'':7}{key}  {label}" if under else f"  {key:<4} {label}")
-                  for n, (key, label, kind, under) in enumerate(keys)]
-        lines += ([("", "")] + [(styles[kind], text) for kind, text in output] if output else [])
-        lines += ([("", "")] + [(styles[kind], text) for kind, text in status] if status else [])
-        return "".join(f"\x1b[{n + 1};1H{style}{text[:cols]}\x1b[0m"
-                       for n, (style, text) in enumerate(lines[:rows])).encode()
 
     def status_lines(self, cols):
         """The STATUS columns side by side, or one under the other if they do not fit: lines of
@@ -2562,11 +2537,10 @@ class SandboxRun:
 
     def menu_moved(self, picks, data):
         """Move the menu's highlight over the rows *picks* (their numbers, in order) on an
-        arrow key *data*, and draw it; the row it went to, or None for another key (and
-        without the access broker's package, which knows the keys)."""
+        arrow key *data*, and draw it; the row it went to, or None for another key."""
         picks = list(picks)
         at = picks.index(self.menu["chosen"]) if self.menu["chosen"] in picks else 0
-        step = panel.moved(at, len(picks), data) if panel else None
+        step = panel.moved(at, len(picks), data)
         if step is None:
             return None
         self.menu["chosen"] = picks[step]
