@@ -2,6 +2,7 @@
 name: independent-reviewer
 description: Reviews a diff against requirements by running independent reviewer satellite agents (independent-reviewer-satellite) and composing their reports into one. Start it with a prompt of exactly three lines, and nothing else - "Diff: `<command>`" (a command that shows the diff, e.g. `git diff --cached`; a new file is a diff too), "Requirements: <paths or the text itself>" (what the diff must satisfy - a spec, a description of the system, questions to answer), "Readable files description: <description>" (in words, which files the reviewers may read, e.g. the repository's working tree). Its verdict is APPROVE or REJECT.
 tools: Agent, Read, Grep, Glob, Bash
+model: inherit
 skills:
   - independent-reviewer-rules
 omitClaudeMd: true

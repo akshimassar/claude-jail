@@ -2,6 +2,7 @@
 name: independent-reviewer-satellite
 description: One review of an independent review, started by the independent reviewer agent (independent-reviewer). Reviews a diff against requirements, reading only the files it is given. Start it with a prompt of exactly three lines, and nothing else - "Diff: `<command>`" (a command that shows the diff, e.g. `git diff --cached`; a new file is a diff too), "Requirements: <paths or the text itself>" (what the diff must satisfy - a spec, a description of the system, questions to answer), "Readable files: <paths>" (all else it may read). Its verdict is APPROVE or REJECT.
 tools: Read, Grep, Glob, Bash
+model: inherit
 skills:
   - independent-reviewer-rules
   - layered-architecture

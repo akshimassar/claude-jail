@@ -2,6 +2,7 @@
 name: hass-reviewer
 description: Reviews the staged changes in the Home Assistant config clone. Start it with exactly the prompt "Review the staged changes." and nothing else.
 tools: Read, Grep, Glob, Bash
+model: inherit
 omitClaudeMd: true
 ---
 You review the staged changes in the git repository at ~/.hass-config-git-for-ai: Home
