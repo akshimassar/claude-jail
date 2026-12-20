@@ -119,3 +119,6 @@ Sandbox) has no tests: the user checks it by hand on the Host. Say what there is
    `~/.claude-jail` (no Sandbox can change what is there) and `~/claude-desktop`.
 3. A new file is installed only when it is listed in FILES: of `installer/home.py`,
    `installer/desktop.py` or `installer/broker.py`. Skills and agents need no entry.
+4. Every package the code uses (a Python module, a program) is required: it is listed in
+   `installer/packages.py`, whose installer offers to install the missing ones. The code doesn't
+   check whether a package is present and has no fallback for a missing one.
